@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Correctness + benchmark scenarios for rcache on a generated 6-module Maven project.
-# Usage: scripts/scenarios.sh [work-dir]
+# Correctness + benchmark scenarios for cacheteria on a generated 6-module Maven project.
+# Usage: scripts/scenarios.sh [parent-dir]
 # Set MVN=/path/to/mvn to test another Maven version (e.g. 4.x).
-# Requires: rcache release binary built, extension installed in ~/.m2 (mvn install).
+# Requires: cacheteria release binary built, extension installed in ~/.m2 (mvn install).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-WORK=${1:-$(mktemp -d)}
-export RCACHE_BIN=${RCACHE_BIN:-$HERE/rcache/target/release/rcache}
-export RCACHE_DIR=$WORK/cache
+PARENT=${1:-${TMPDIR:-/tmp}}
+mkdir -p "$PARENT"
+WORK=$(mktemp -d "$PARENT/cacheteria-scenarios.XXXXXX")
+echo "Scenario workspace: $WORK"
+export CACHETERIA_BIN=${CACHETERIA_BIN:-$HERE/engine/target/release/cacheteria}
+export CACHETERIA_DIR=$WORK/cache
 MODULES="core util api service web app"
 TOTAL=18 # 6 modules x (compile, testCompile, surefire:test)
 FAILED=0
@@ -17,7 +20,7 @@ generate() {
   local p=$1 prev=""
   mkdir -p "$p/.mvn"
   cat > "$p/.mvn/extensions.xml" <<'EOF'
-<extensions><extension><groupId>dev.rcache</groupId><artifactId>rcache-maven-extension</artifactId><version>0.1.0-SNAPSHOT</version></extension></extensions>
+<extensions><extension><groupId>io.github.jdubois.cacheteria</groupId><artifactId>cacheteria-maven-extension</artifactId><version>0.1.0-SNAPSHOT</version></extension></extensions>
 EOF
   cat > "$p/pom.xml" <<EOF
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -59,20 +62,20 @@ EOF
 build() {
   local dir=$1 expected=$2 desc=$3; shift 3
   local start end log hits status r got
-  start=$(date +%s.%N)
-  log=$(cd "$dir" && ${MVN:-mvn} -B clean verify "$@" 2>&1) && status=ok || status=fail
-  end=$(date +%s.%N)
-  hits=$(grep -o '\[rcache\] [0-9]* hits' <<<"$log" | grep -o '[0-9]*' || echo 0)
+  start=$SECONDS
+  log=$(cd "$dir" && "${MVN:-mvn}" -B -ntp clean verify "$@" 2>&1) && status=ok || status=fail
+  end=$SECONDS
+  printf '%s\n' "$log" > "$dir.build.log"
+  hits=$(grep -o '\[cacheteria\] [0-9]* hits' <<<"$log" | grep -o '[0-9]*' || echo 0)
   got=$hits; [ "$status" = fail ] && got=fail
   if [ "$got" = "$expected" ]; then r=PASS; else r=FAIL; FAILED=1; fi
-  printf '%-4s %-52s hits=%-4s expected=%-4s %5.1fs\n' "$r" "$desc" "$got" "$expected" "$(echo "$end - $start" | bc)"
+  printf '%-4s %-52s hits=%-4s expected=%-4s %5ds\n' "$r" "$desc" "$got" "$expected" "$((end - start))"
   if [ "$r" = FAIL ]; then grep -E 'MISS|ERROR' <<<"$log" | head -20; fi
   return 0
 }
 
 reset() { git -C "$1" checkout -q -- .; }
 
-rm -rf "$WORK/main" "$WORK/wt1" "$WORK/wt2" "$RCACHE_DIR"
 mkdir -p "$WORK/main"
 generate "$WORK/main"
 git -C "$WORK/main" worktree add -q "$WORK/wt1" -b wt1
@@ -118,6 +121,6 @@ if grep -q FAIL "$WORK/c1.log" "$WORK/c2.log"; then FAILED=1; fi
 reset "$WORK/wt1"; reset "$WORK/wt2"
 build "$WORK/wt2" $TOTAL "after concurrent run, original sources still hit"
 
-"$RCACHE_BIN" stats
+"$CACHETERIA_BIN" stats
 [ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"
 exit $FAILED

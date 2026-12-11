@@ -1,19 +1,19 @@
 use anyhow::{Result, bail};
+use cacheteria::server::Server;
+use cacheteria::store::{Store, default_root};
 use clap::{Parser, Subcommand};
-use rcache::server::Server;
-use rcache::store::{Store, default_root};
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Parser)]
 #[command(
-    name = "rcache",
+    name = "cacheteria",
     version,
     about = "Local, content-addressed build cache for Maven"
 )]
 struct Cli {
-    /// Cache directory (default: $RCACHE_DIR or ~/.cache/rcache)
+    /// Cache directory (default: $CACHETERIA_DIR or ~/.cache/cacheteria)
     #[arg(long, global = true)]
     dir: Option<PathBuf>,
     #[command(subcommand)]

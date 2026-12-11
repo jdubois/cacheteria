@@ -1,7 +1,13 @@
 [package]
-name = "rcache"
+name = "cacheteria"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100"
+description = "A local, worktree-friendly Maven build cache"
+license = "Apache-2.0"
+repository = "https://github.com/jdubois/cacheteria"
+readme = "../README.md"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"

@@ -1,143 +1,153 @@
-# rcache — a per-mojo build cache for Maven, with a Rust engine
+# Cacheteria
 
-Prototype of a local, Gradle-style build cache for Maven, designed for developers and AI agents
-working in multiple **git worktrees**, persisted on disk, and reusable on **GitHub Actions** through
-`actions/cache`.
+**A shared build cache for Maven. Built in Rust, served locally.**
 
-```
-mvn ──(.mvn/extensions.xml)──▶ rcache-maven-extension (Java, ~500 lines)
-          replaces Maven's MojosExecutionStrategy:
-          for allow-listed mojos → lookup key → HIT: restore outputs, skip mojo
-                                              → MISS: run mojo, store new outputs
-                     │ JSON lines over stdin/stdout (one process per build)
-                     ▼
-               rcache serve (Rust)
-          ├─ BLAKE3 fingerprints: sources, classpath, normalized mojo config, plugin, JVM
-          ├─ jars hashed by entry content (timestamps ignored), memoized per session
-          ├─ content-addressed store: cas/ (zstd blobs), ac/ (manifests), idx/ (last key per mojo)
-          ├─ atomic tmp+rename writes → safe for concurrent builds in several worktrees
-          ├─ blobs verified on restore (corruption ⇒ miss, never bad output)
-          └─ CLI: stats, gc --max-size (LRU), clear
-```
+Cacheteria reuses individual Maven build steps across builds and git worktrees.
+A small Java core extension coordinates Maven; a Rust engine fingerprints inputs
+and stores compressed outputs on disk. The store survives restarts and can be
+archived with GitHub Actions' cache.
 
-## Why not just use the Apache Maven Build Cache Extension?
+> **Experimental prototype.** Only compiler `compile`, compiler `testCompile`
+> and Surefire `test` are cached. Hidden inputs and plugin side effects are not
+> fully modeled. Use only with trusted projects and cache writers, and compare
+> against uncached builds before relying on results. See [limitations](#limitations).
 
-We benchmarked the official extension (1.3.0) first on a 6-module chain
-(`core ← util ← api ← service ← web ← app`, 480 classes, 240 tests):
+## Why Cacheteria?
 
-| Scenario | Apache extension | rcache |
-|---|---|---|
-| Warm rebuild in another **git worktree** | 6/6 modules cached ✅ | 18/18 mojos ✅ |
-| Concurrent builds in 2 worktrees, shared cache | ✅ | ✅ |
-| **Comment-only change** in root module | **0/6** — everything rebuilt and retested | 17/18 (only `core compile` runs) |
-| **Test-only change** in root module | **0/6** | 17/18 (only `core testCompile` runs) |
+- **Per-step reuse:** a source edit that produces identical bytecode need not
+  invalidate downstream compilation and tests.
+- **Worktree-friendly:** location-independent keys and a machine-local shared
+  store let developers and parallel agents reuse the same outputs.
+- **Persistent and inspectable:** content-addressed, zstd-compressed files,
+  integrity checks, miss explanations and size-bounded garbage collection.
+- **No cache server:** a local CLI process communicates with Maven over JSON lines.
 
-The Apache extension already handles worktrees well. Its main gap is **granularity**: a module's key
-includes its upstream modules' *sources*, so any change at the bottom of the graph re-runs every
-downstream test suite. rcache keys each mojo on its upstream *outputs* (classes/jars content), like
-Gradle, so an unchanged compilation result stops the invalidation wave.
+This is a **build-output cache**, not a replacement for Maven's dependency cache
+in `~/.m2`, and not a Maven daemon.
 
-## Results (Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7, macOS arm64)
+## Quick start
 
-`scripts/scenarios.sh` generates the project, creates two worktrees and asserts hit counts — all
-15 scenarios pass on **Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7** (the run below is from 3.10.2):
+Prerequisites: Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
+The extension targets Java 17 bytecode. No binaries or Maven artifacts are
+published yet; build both components from source:
 
-```
-PASS cold build                                           hits=0    expected=0      7.0s
-PASS warm rebuild, same checkout                          hits=18   expected=18     2.2s
-PASS warm rebuild, other git worktree                     hits=18   expected=18     2.3s
-PASS comment-only change in root module (core)            hits=17   expected=17     2.8s
-PASS test-only change in root module (core)               hits=17   expected=17     2.6s
-PASS comment-only change in leaf module (app)             hits=17   expected=17     2.6s
-PASS bytecode change in core invalidates all dependents   hits=0    expected=0      7.2s
-PASS breaking change fails the build (not cached)         hits=fail expected=fail   3.5s
-PASS ...and fails again on rebuild                        hits=fail expected=fail   2.2s
-PASS -DskipTests re-keys surefire only                    hits=12   expected=12     2.3s
-PASS test-scope dependency upgrade (junit)                hits=6    expected=6      7.1s
-PASS back to original dependency version                  hits=18   expected=18     2.2s
-PASS concurrent: agent 1 (edits api)                      hits=17   expected=17     3.3s
-PASS concurrent: agent 2 (edits web)                      hits=17   expected=17     3.0s
-PASS after concurrent run, original sources still hit     hits=18   expected=18     4.8s
+```sh
+git clone https://github.com/jdubois/cacheteria.git
+cd cacheteria
+cargo build --locked --release --manifest-path engine/Cargo.toml
+mvn -B -ntp -f maven-extension/pom.xml install
+export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
-- `clean verify`: **5.7 s without cache → 1.5 s fully cached**; cold-cache overhead ≈ 0.5 s.
-- A cache archived, extracted elsewhere and used by a fresh clone at another path gives 100% hits
-  (this is what `actions/cache` does between runners). Store size for this project: ~2 MiB.
+In the Maven project you want to cache, merge this into `.mvn/extensions.xml`:
 
-## Usage
+```xml
+<extensions>
+  <extension>
+    <groupId>io.github.jdubois.cacheteria</groupId>
+    <artifactId>cacheteria-maven-extension</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </extension>
+</extensions>
+```
 
-```bash
-# 1. Build the engine and install the extension
-cargo build --release --manifest-path rcache/Cargo.toml
-mvn -f maven-extension/pom.xml install
-export RCACHE_BIN=$PWD/rcache/target/release/rcache   # or put `rcache` on PATH
-
-# 2. In your project: .mvn/extensions.xml
-#   <extensions><extension>
-#     <groupId>dev.rcache</groupId><artifactId>rcache-maven-extension</artifactId>
-#     <version>0.1.0-SNAPSHOT</version>
-#   </extension></extensions>
-
+```sh
 mvn clean verify
-# [rcache] MISS core compiler:compile (changed: sources > src/main/java) -> stored 40 files
-# [rcache] HIT  util compiler:compile (40 files restored)
-# [rcache] 17 hits, 1 misses (94% hit rate), 920 files restored
-
-rcache stats                 # location, entries, size
-rcache gc --max-size 2G      # LRU eviction
+mvn clean verify  # reuses eligible steps from the first build
+"$CACHETERIA_BIN" stats
+"$CACHETERIA_BIN" gc --max-size 2G
 ```
 
-| Setting | Default | |
+Windows users should set `CACHETERIA_BIN` to the absolute path of `cacheteria.exe`
+using their shell's environment syntax. The commands above use a POSIX shell.
+
+| Setting | Default | Purpose |
 |---|---|---|
-| `-Drcache.enabled=false` | `true` | Bypass the cache entirely |
-| `-Drcache.bin=…` / `RCACHE_BIN` | `rcache` on PATH | Engine binary; if missing, the build runs uncached with a warning |
-| `-Drcache.dir=…` / `RCACHE_DIR` | `~/.cache/rcache` | Store location; shared by every worktree on the machine |
-| `RCACHE_TRACE=1` | off | Print engine timing per operation |
+| `-Dcacheteria.enabled=false` | enabled | Run Maven without caching |
+| `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
+| `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
+| `CACHETERIA_TRACE=1` | off | Engine operation timings on stderr |
 
-**GitHub Actions**: see [`examples/github-workflow.yml`](examples/github-workflow.yml) and the
-composite action [`.github/actions/setup-rcache`](.github/actions/setup-rcache/action.yml)
-(builds the engine, restores the store with `actions/cache`, keyed per commit with branch → any-branch
-fallback; run `rcache gc --max-size …` as the last step to bound each saved entry).
+System/user Maven properties take precedence over the corresponding environment
+variables. Engine startup failures log a warning and leave Maven running uncached.
+Use separate stores for unrelated trust boundaries. Stop builds using a store
+before running the destructive `clear` command.
 
-## How keys are built
+## GitHub Actions
 
-Per mojo execution (`groupId:artifactId:plugin:goal:executionId`), the key hashes:
+The [setup action](.github/actions/setup-cacheteria/action.yml) builds the Rust
+engine, exports `CACHETERIA_BIN` and `CACHETERIA_DIR`, and uses `actions/cache` to
+restore/save the store. Install the Java extension separately.
 
-- **plugin** — plugin GAV and goal
-- **jvm** — vendor, version, OS, architecture
-- **config** — every parameter of the effective mojo configuration, *evaluated* (so `-DskipTests`,
-  `-Dtest=…`, profiles and properties count), with `$BASEDIR`, `$ROOT`, `$M2`, `$HOME` placeholders
-  instead of absolute paths (relocatable across worktrees and machines)
-- **sources** — content of each source root, by relative path
-- **classpath** — ordered; directories by content, jars by entry names + contents (timestamps ignored)
+See the [consumer workflow](examples/github-workflow.yml). **This repository is
+private:** a different repository normally needs a read-scoped token or GitHub
+App token to check it out. The example uses `CACHETERIA_READ_TOKEN`; fork PRs
+without that secret cannot run the example unchanged. Pin the checkout to a
+reviewed commit. Never give untrusted PR code a privileged token.
 
-Outputs are the files created/changed under the mojo's output directories, stored relative to the
-module. Misses are explained against the previous key of the same mojo
-(`changed: classpath > core-1.0-SNAPSHOT.jar`).
+Cache snapshots use OS, architecture, branch, commit and run identifiers, with
+branch/platform restore fallbacks. Each run can save a new immutable snapshot.
+Use `gc --max-size` to bound one snapshot; repository-wide Actions cache quotas,
+eviction and access policy are controlled by GitHub, not Cacheteria.
 
-Cached mojos (allow-list): `compiler:compile`, `compiler:testCompile`, `surefire:test`.
-Everything else (resources, jar, install, any other plugin) always runs.
+## Development
 
-## Risks and known limitations
+Read [AGENTS.md](AGENTS.md) for executable checks and correctness invariants,
+[CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow, and
+[architecture](docs/architecture.md) for keys, storage and the Java/Rust protocol.
 
-| Risk | Status in prototype |
-|---|---|
-| **False hits** (undeclared inputs) | Allow-list only; dependency-resolution fail-safe (bypasses the cache if a declared dependency is not resolved — added after the miss diagnostics exposed a real false-hit bug where reactor dependencies were missing from keys); failures never cached. **Not covered**: environment variables read by tests, files read by tests outside `src/test`, network/database state, toolchains (`maven-toolchains-plugin`), annotation processors loaded from the compile classpath with external inputs. |
-| Mojos with side effects beyond files | compiler/surefire only; `jacoco` agent data (`target/jacoco.exec`) is **not** restored on a surefire hit, and project-state changes by the compiler (adding `generated-sources/annotations` as a source root) are not replayed. |
-| Incremental (non-`clean`) builds | On a miss, previous `.class` files are deleted so the compiler does a full, cacheable compilation (avoids storing an empty “up to date” result). Stale classes from deleted sources remain on a hit, as with plain Maven. |
-| No ABI-aware keys | A method-body change in `core` re-runs all downstream compilations (Gradle only re-runs them if `core`'s ABI changes). Parsing class files in Rust to hash only public signatures is the next big win. |
-| Cache size | `gc` is LRU with a size budget on blobs; GitHub's 10 GB/repo limit and immutable keys are handled by per-commit keys + restore-keys. |
-| Two-language distribution | Engine must be on the machine. Prebuilt binaries per OS/arch (and auto-download by the extension) are not done yet; Windows is untested (CI matrix included). |
-| Maven internals | Uses `MojosExecutionStrategy` and `LifecycleDependencyResolver` (internal APIs, also used by the Apache extension). Verified on Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7 (older 3.9.x releases untested); may break on future releases. |
-| Competition with Apache | The ABI/output-based keying could instead be proposed upstream to `maven-build-cache-extension`. |
-
-## Layout
-
+```sh
+cargo test --locked --manifest-path engine/Cargo.toml
+mvn -B -ntp -f maven-extension/pom.xml verify
+# After building the release engine and installing the extension:
+scripts/scenarios.sh
 ```
-rcache/                    Rust engine + CLI (cargo test: unit + integration tests)
-maven-extension/           Maven core extension (Java 17, no runtime dependencies)
-scripts/scenarios.sh       End-to-end correctness & benchmark suite (MVN=… to pick Maven version)
-.github/actions/setup-rcache   Composite action for GitHub Actions
-.github/workflows/ci.yml   CI: Linux/macOS/Windows
-examples/github-workflow.yml   Example consumer workflow
-```
+
+The scenario runner generates six Maven modules and two git worktrees in a fresh
+temporary workspace, with its own store. It checks cold/warm builds, relocation,
+source and dependency changes, failed tests and concurrent writers.
+Set `MVN=/absolute/path/to/mvn` to choose another Maven installation.
+
+The original prototype passed all 15 scenarios on macOS arm64 with Maven 3.9.9,
+3.9.16, 3.10.2 and 4.0.0-rc-7. Those results are not a guarantee of other Maven
+versions or plugin configurations. CI checks Rust and Java on Linux, macOS and
+Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
+
+## Limitations
+
+- **Hidden inputs:** tests may read environment variables, external files,
+  databases or network state that are not in the key. Toolchains and annotation
+  processors with external inputs are not fully modeled.
+- **Maven state and plugin side effects:** JaCoCo execution data is not restored
+  on Surefire hits; generated-source-root mutations are not replayed.
+- **Incremental builds:** a compiler miss removes previous class files to force
+  a cacheable full compilation. A hit does not remove all stale outputs.
+  Prefer `clean verify` for evaluation.
+- **No ABI awareness:** method-body changes invalidate downstream compilation
+  even when public signatures are unchanged.
+- **Internal Maven APIs:** interception depends on `MojosExecutionStrategy` and
+  `LifecycleDependencyResolver`, which can change between Maven releases.
+- **Not a security boundary:** stored hashes check integrity, not provenance.
+  Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
+- **Prototype protocol and distribution:** no stable cache/protocol compatibility
+  promise, prebuilt native binaries, auto-download or remote cache service.
+
+## Alternatives and initial findings
+
+The Apache Maven Build Cache Extension already supports shared local stores and
+worktree reuse. Cacheteria explores finer-grained, output-based reuse instead:
+
+| Six-module fixture | Apache extension 1.3.0 | Original Cacheteria prototype |
+|---|---|---|
+| Warm build in another worktree | 6/6 modules reused | 18/18 steps reused |
+| Comment-only change in root module | 0/6 modules reused | 17/18 steps reused |
+| Test-only change in root module | 0/6 modules reused | 17/18 steps reused |
+| Concurrent worktree builds | supported | passed fixture |
+
+These are exploratory fixture results, not a general performance claim.
+Contributing the techniques upstream remains an alternative to maintaining a
+separate implementation.
+
+## License
+
+[Apache License 2.0](LICENSE).

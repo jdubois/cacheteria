@@ -1,0 +1,24 @@
+name: Bug report
+description: Report incorrect cache behavior or a build failure.
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Cacheteria commit, OS/architecture, java -version and mvn -version.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal project or steps, expected behavior and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: uncached
+    attributes:
+      label: Uncached comparison
+      description: What happens with -Dcacheteria.enabled=false? Include relevant HIT/MISS logs with sensitive details removed.
+    validations:
+      required: true

@@ -168,7 +168,7 @@ impl Hasher {
     ) -> Result<(String, BTreeMap<String, String>)> {
         let mut parts = BTreeMap::new();
         let mut h = blake3::Hasher::new();
-        h.update(b"rcache-v1\0");
+        h.update(b"cacheteria-v1\0");
         h.update(id.as_bytes());
         let mut tops = BTreeMap::new();
         for c in components {

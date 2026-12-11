@@ -1,11 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>dev.rcache</groupId>
-  <artifactId>rcache-maven-extension</artifactId>
+  <groupId>io.github.jdubois.cacheteria</groupId>
+  <artifactId>cacheteria-maven-extension</artifactId>
   <version>0.1.0-SNAPSHOT</version>
-  <name>rcache Maven extension</name>
-  <description>Per-mojo build cache for Maven, backed by the rcache Rust engine</description>
+  <name>Cacheteria Maven extension</name>
+  <description>Per-mojo build cache for Maven, backed by the Cacheteria Rust engine</description>
+  <url>https://github.com/jdubois/cacheteria</url>
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+  <scm>
+    <connection>scm:git:https://github.com/jdubois/cacheteria.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/jdubois/cacheteria.git</developerConnection>
+    <url>https://github.com/jdubois/cacheteria</url>
+  </scm>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
@@ -48,6 +61,26 @@
 
   <build>
     <plugins>
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <version>2.44.3</version>
+        <configuration>
+          <java>
+            <googleJavaFormat>
+              <version>1.24.0</version>
+            </googleJavaFormat>
+            <removeUnusedImports/>
+          </java>
+        </configuration>
+        <executions>
+          <execution>
+            <id>format-check</id>
+            <phase>validate</phase>
+            <goals><goal>check</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
       <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
       <plugin><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
       <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>

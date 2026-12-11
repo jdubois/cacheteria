@@ -1,5 +1,5 @@
-use rcache::server::Server;
-use rcache::store::Store;
+use cacheteria::server::Server;
+use cacheteria::store::Store;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;

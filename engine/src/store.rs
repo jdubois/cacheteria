@@ -79,13 +79,13 @@ pub fn par_map<T: Sync, R: Send>(
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn default_root() -> PathBuf {
-    if let Some(d) = std::env::var_os("RCACHE_DIR") {
+    if let Some(d) = std::env::var_os("CACHETERIA_DIR") {
         return PathBuf::from(d);
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .unwrap_or_else(|| ".".into());
-    PathBuf::from(home).join(".cache").join("rcache")
+    PathBuf::from(home).join(".cache").join("cacheteria")
 }
 
 fn shard(dir: &Path, hex: &str, ext: &str) -> PathBuf {
