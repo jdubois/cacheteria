@@ -41,7 +41,7 @@ runs:
     # Each run gets an immutable snapshot; restore the latest compatible branch snapshot first.
     - name: Restore Cacheteria store
       id: cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.setup.outputs.dir }}
         key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
