@@ -1,0 +1,47 @@
+name: Setup rcache
+description: >
+  Install the rcache engine and restore the rcache build cache with actions/cache.
+  The cache is saved automatically at the end of the job (post step of actions/cache).
+  Run `rcache gc --max-size <size>` as the last step of your job to keep entries small.
+inputs:
+  cache-dir:
+    description: Directory holding the rcache store (default $RUNNER_TEMP/rcache).
+    default: ""
+  key-prefix:
+    description: Prefix of the actions/cache key (change it to start from an empty cache).
+    default: rcache-v1
+  rcache-source:
+    description: Path to the rcache crate to build (default the crate next to this action).
+    default: ""
+outputs:
+  cache-hit:
+    description: Whether an exact cache entry was restored.
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Build rcache engine
+      id: setup
+      shell: bash
+      env:
+        SRC: ${{ inputs.rcache-source }}
+        DIR: ${{ inputs.cache-dir }}
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+      run: |
+        SRC=${SRC:-$GITHUB_ACTION_PATH/../../../rcache}
+        DIR=${DIR:-$RUNNER_TEMP/rcache}
+        cargo build --release --quiet --manifest-path "$SRC/Cargo.toml"
+        echo "RCACHE_BIN=$SRC/target/release/rcache$EXE" >> "$GITHUB_ENV"
+        echo "RCACHE_DIR=$DIR" >> "$GITHUB_ENV"
+        echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+    # Keys are immutable, so each run saves a new entry keyed by commit; restore-keys fall back
+    # to the latest entry of the same branch, then of any branch (usually the default branch).
+    - name: Restore rcache store
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.setup.outputs.dir }}
+        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-
+          ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-

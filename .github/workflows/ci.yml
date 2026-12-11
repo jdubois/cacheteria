@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Rust engine
+        run: cargo test --manifest-path rcache/Cargo.toml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Build and install Maven extension
+        run: mvn -B -f maven-extension/pom.xml install
+      - name: Correctness scenarios (Maven 3)
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --release --manifest-path rcache/Cargo.toml
+          scripts/scenarios.sh "$RUNNER_TEMP/scenarios"

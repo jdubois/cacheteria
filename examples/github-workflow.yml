@@ -1,0 +1,28 @@
+# Example: using rcache in a Maven project's GitHub Actions workflow.
+# Copy to .github/workflows/ in your project, and add the extension to .mvn/extensions.xml:
+#   <extension><groupId>dev.rcache</groupId><artifactId>rcache-maven-extension</artifactId><version>0.1.0-SNAPSHOT</version></extension>
+name: Build with rcache
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven # dependency cache (~/.m2), independent from the rcache build cache
+      - uses: actions/checkout@v4
+        with:
+          repository: jdubois/maven-rcache # where this prototype would be published
+          path: .rcache
+      - name: Install rcache Maven extension
+        run: mvn -B -q -f .rcache/maven-extension/pom.xml install
+      - uses: ./.rcache/.github/actions/setup-rcache
+      - run: mvn -B verify
+      - name: Bound the size of the saved cache entry
+        if: always()
+        run: $RCACHE_BIN gc --max-size 1G

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Correctness + benchmark scenarios for rcache on a generated 6-module Maven project.
+# Usage: scripts/scenarios.sh [work-dir]
+# Set MVN=/path/to/mvn to test another Maven version (e.g. 4.x).
+# Requires: rcache release binary built, extension installed in ~/.m2 (mvn install).
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${1:-$(mktemp -d)}
+export RCACHE_BIN=${RCACHE_BIN:-$HERE/rcache/target/release/rcache}
+export RCACHE_DIR=$WORK/cache
+MODULES="core util api service web app"
+TOTAL=18 # 6 modules x (compile, testCompile, surefire:test)
+FAILED=0
+
+generate() {
+  local p=$1 prev=""
+  mkdir -p "$p/.mvn"
+  cat > "$p/.mvn/extensions.xml" <<'EOF'
+<extensions><extension><groupId>dev.rcache</groupId><artifactId>rcache-maven-extension</artifactId><version>0.1.0-SNAPSHOT</version></extension></extensions>
+EOF
+  cat > "$p/pom.xml" <<EOF
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId><artifactId>parent</artifactId><version>1.0-SNAPSHOT</version><packaging>pom</packaging>
+  <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><junit.version>5.11.4</junit.version></properties>
+  <modules>$(for m in $MODULES; do echo "<module>$m</module>"; done)</modules>
+  <dependencyManagement><dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>\${junit.version}</version><scope>test</scope></dependency></dependencies></dependencyManagement>
+  <build><pluginManagement><plugins>
+    <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
+    <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+    <plugin><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
+    <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+  </plugins></pluginManagement></build>
+</project>
+EOF
+  for m in $MODULES; do
+    mkdir -p "$p/$m/src/main/java/demo/$m" "$p/$m/src/test/java/demo/$m"
+    local dep=""
+    [ -n "$prev" ] && dep="<dependency><groupId>demo</groupId><artifactId>$prev</artifactId><version>\${project.version}</version></dependency>"
+    cat > "$p/$m/pom.xml" <<EOF
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>demo</groupId><artifactId>parent</artifactId><version>1.0-SNAPSHOT</version></parent>
+  <artifactId>$m</artifactId>
+  <dependencies>$dep<dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId></dependency></dependencies>
+</project>
+EOF
+    for i in $(seq 1 40); do
+      printf 'package demo.%s;\npublic class C%s { public int f(int x){ int s=0; for(int k=0;k<x;k++) s+=k*%s; return s; } }\n' "$m" "$i" "$i" > "$p/$m/src/main/java/demo/$m/C$i.java"
+      printf 'package demo.%s;\nimport org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*;\nclass C%sTest { @Test void t(){ assertEquals(0, new C%s().f(1)); } }\n' "$m" "$i" "$i" > "$p/$m/src/test/java/demo/$m/C${i}Test.java"
+    done
+    prev=$m
+  done
+  (cd "$p" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init)
+}
+
+# build <dir> <expected-hits|fail> <description> [mvn args...]
+build() {
+  local dir=$1 expected=$2 desc=$3; shift 3
+  local start end log hits status r got
+  start=$(date +%s.%N)
+  log=$(cd "$dir" && ${MVN:-mvn} -B clean verify "$@" 2>&1) && status=ok || status=fail
+  end=$(date +%s.%N)
+  hits=$(grep -o '\[rcache\] [0-9]* hits' <<<"$log" | grep -o '[0-9]*' || echo 0)
+  got=$hits; [ "$status" = fail ] && got=fail
+  if [ "$got" = "$expected" ]; then r=PASS; else r=FAIL; FAILED=1; fi
+  printf '%-4s %-52s hits=%-4s expected=%-4s %5.1fs\n' "$r" "$desc" "$got" "$expected" "$(echo "$end - $start" | bc)"
+  if [ "$r" = FAIL ]; then grep -E 'MISS|ERROR' <<<"$log" | head -20; fi
+  return 0
+}
+
+reset() { git -C "$1" checkout -q -- .; }
+
+rm -rf "$WORK/main" "$WORK/wt1" "$WORK/wt2" "$RCACHE_DIR"
+mkdir -p "$WORK/main"
+generate "$WORK/main"
+git -C "$WORK/main" worktree add -q "$WORK/wt1" -b wt1
+git -C "$WORK/main" worktree add -q "$WORK/wt2" -b wt2
+M=$WORK/main W=$WORK/wt1
+
+build "$M" 0      "cold build"
+build "$M" $TOTAL "warm rebuild, same checkout"
+build "$W" $TOTAL "warm rebuild, other git worktree"
+
+echo "// comment" >> "$W/core/src/main/java/demo/core/C1.java"
+build "$W" 17     "comment-only change in root module (core)"
+reset "$W"
+echo "// comment" >> "$W/core/src/test/java/demo/core/C1Test.java"
+build "$W" 17     "test-only change in root module (core)"
+reset "$W"
+echo "// comment" >> "$W/app/src/main/java/demo/app/C1.java"
+build "$W" 17     "comment-only change in leaf module (app)"
+reset "$W"
+
+# Bytecode change in core: every downstream classpath contains core -> nothing may hit.
+sed -i.bak 's/s+=k\*1;/s+=k*1+0;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
+build "$W" 0      "bytecode change in core invalidates all dependents"
+reset "$W"
+# Behaviour change that breaks a test: the failure must surface, never be served from cache.
+sed -i.bak 's/s+=k\*1;/s+=k*1+1;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
+build "$W" fail   "breaking change fails the build (not cached)"
+build "$W" fail   "...and fails again on rebuild"
+reset "$W"
+
+build "$W" 12     "-DskipTests re-keys surefire only" -DskipTests
+build "$W" 6      "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
+build "$W" $TOTAL "back to original dependency version"
+
+# Two agents building concurrently in two worktrees, sharing one cache.
+echo "// a" >> "$WORK/wt1/api/src/main/java/demo/api/C2.java"
+echo "// b" >> "$WORK/wt2/web/src/main/java/demo/web/C3.java"
+build "$WORK/wt1" 17 "concurrent: agent 1 (edits api)" > "$WORK/c1.log" &
+build "$WORK/wt2" 17 "concurrent: agent 2 (edits web)" > "$WORK/c2.log" &
+wait
+cat "$WORK/c1.log" "$WORK/c2.log"
+if grep -q FAIL "$WORK/c1.log" "$WORK/c2.log"; then FAILED=1; fi
+reset "$WORK/wt1"; reset "$WORK/wt2"
+build "$WORK/wt2" $TOTAL "after concurrent run, original sources still hit"
+
+"$RCACHE_BIN" stats
+[ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"
+exit $FAILED
