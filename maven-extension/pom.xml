@@ -23,7 +23,7 @@
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <maven.version>3.9.9</maven.version>
+    <maven.version>3.10.3</maven.version>
   </properties>
 
   <dependencies>
