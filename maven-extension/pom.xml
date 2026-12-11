@@ -67,11 +67,25 @@
         <version>3.12.0</version>
         <configuration>
           <java>
-            <googleJavaFormat>
-              <version>2.0.0</version>
-            </googleJavaFormat>
+            <palantirJavaFormat>
+              <version>2.94.0</version>
+            </palantirJavaFormat>
             <removeUnusedImports/>
           </java>
+          <formats>
+            <format>
+              <includes>
+                <include>pom.xml</include>
+                <include>src/**/*.json</include>
+                <include>src/**/*.properties</include>
+                <include>src/**/*.xml</include>
+                <include>src/**/*.yaml</include>
+                <include>src/**/*.yml</include>
+              </includes>
+              <trimTrailingWhitespace/>
+              <endWithNewline/>
+            </format>
+          </formats>
         </configuration>
         <executions>
           <execution>

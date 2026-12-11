@@ -13,23 +13,23 @@ import org.slf4j.LoggerFactory;
 @Singleton
 public class CacheteriaLifecycleParticipant extends AbstractMavenLifecycleParticipant {
 
-  private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
-  private final CacheteriaClient client;
+    private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
+    private final CacheteriaClient client;
 
-  @Inject
-  public CacheteriaLifecycleParticipant(CacheteriaClient client) {
-    this.client = client;
-  }
-
-  @Override
-  public void afterSessionEnd(MavenSession session) {
-    int hits = client.hits.get();
-    int misses = client.misses.get();
-    if (hits + misses > 0) {
-      LOG.info(
-          "[cacheteria] {} hits, {} misses ({}% hit rate), {} files restored",
-          hits, misses, 100 * hits / (hits + misses), client.restoredFiles.get());
+    @Inject
+    public CacheteriaLifecycleParticipant(CacheteriaClient client) {
+        this.client = client;
     }
-    client.close();
-  }
+
+    @Override
+    public void afterSessionEnd(MavenSession session) {
+        int hits = client.hits.get();
+        int misses = client.misses.get();
+        if (hits + misses > 0) {
+            LOG.info(
+                    "[cacheteria] {} hits, {} misses ({}% hit rate), {} files restored",
+                    hits, misses, 100 * hits / (hits + misses), client.restoredFiles.get());
+        }
+        client.close();
+    }
 }
