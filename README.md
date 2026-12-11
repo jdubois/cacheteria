@@ -37,10 +37,10 @@ includes its upstream modules' *sources*, so any change at the bottom of the gra
 downstream test suite. rcache keys each mojo on its upstream *outputs* (classes/jars content), like
 Gradle, so an unchanged compilation result stops the invalidation wave.
 
-## Results (Maven 3.10.2 and 4.0.0-rc-7, macOS arm64)
+## Results (Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7, macOS arm64)
 
 `scripts/scenarios.sh` generates the project, creates two worktrees and asserts hit counts — all
-15 scenarios pass on **both Maven 3 and Maven 4**:
+15 scenarios pass on **Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7** (the run below is from 3.10.2):
 
 ```
 PASS cold build                                           hits=0    expected=0      7.0s
@@ -128,7 +128,7 @@ Everything else (resources, jar, install, any other plugin) always runs.
 | No ABI-aware keys | A method-body change in `core` re-runs all downstream compilations (Gradle only re-runs them if `core`'s ABI changes). Parsing class files in Rust to hash only public signatures is the next big win. |
 | Cache size | `gc` is LRU with a size budget on blobs; GitHub's 10 GB/repo limit and immutable keys are handled by per-commit keys + restore-keys. |
 | Two-language distribution | Engine must be on the machine. Prebuilt binaries per OS/arch (and auto-download by the extension) are not done yet; Windows is untested (CI matrix included). |
-| Maven internals | Uses `MojosExecutionStrategy` and `LifecycleDependencyResolver` (internal APIs, also used by the Apache extension). Works on Maven 3.9+/3.10 and 4.0.0-rc-7 today; may break on future releases. |
+| Maven internals | Uses `MojosExecutionStrategy` and `LifecycleDependencyResolver` (internal APIs, also used by the Apache extension). Verified on Maven 3.9.9, 3.9.16, 3.10.2 and 4.0.0-rc-7 (older 3.9.x releases untested); may break on future releases. |
 | Competition with Apache | The ABI/output-based keying could instead be proposed upstream to `maven-build-cache-extension`. |
 
 ## Layout
