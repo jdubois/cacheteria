@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -161,12 +161,42 @@ impl Store {
         serde_json::from_slice(&fs::read(self.latest_path(id)).ok()?).ok()
     }
 
+    fn read_blob(&self, f: &FileEntry) -> Result<Option<Vec<u8>>> {
+        let blob = self.blob_path(&f.hash);
+        let compressed = match fs::read(&blob) {
+            Ok(data) => data,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let data =
+            DECOMPRESSOR.with(|d| d.borrow_mut().decompress(&compressed, f.size as usize))?;
+        if blake3::hash(&data).to_hex().as_str() != f.hash {
+            fs::remove_file(&blob).ok();
+            anyhow::bail!("corrupt cache blob {} removed", f.hash);
+        }
+        Ok(Some(data))
+    }
+
     /// Restore all files of a manifest under `base`. Returns false if any blob is missing.
     pub fn restore(&self, m: &Manifest, base: &Path) -> Result<bool> {
-        // Check first so we never leave a half-restored output directory.
-        if m.files.iter().any(|f| !self.blob_path(&f.hash).exists()) {
+        // For small actions the reads themselves are the preflight: no stat per blob,
+        // and no output is touched until all blobs have been read and verified.
+        const PREFETCH_LIMIT: u64 = 8 * 1024 * 1024;
+        let prefetch = m
+            .files
+            .iter()
+            .try_fold(PREFETCH_LIMIT, |remaining, f| remaining.checked_sub(f.size));
+        let data = if prefetch.is_some() {
+            let blobs = par_map(&m.files, |f| self.read_blob(f))?;
+            let Some(blobs) = blobs.into_iter().collect::<Option<Vec<_>>>() else {
+                return Ok(false);
+            };
+            Some(blobs)
+        } else if m.files.iter().any(|f| !self.blob_path(&f.hash).exists()) {
             return Ok(false);
-        }
+        } else {
+            None
+        };
         let parents: HashSet<PathBuf> = m
             .files
             .iter()
@@ -175,17 +205,8 @@ impl Store {
         for p in parents {
             fs::create_dir_all(p)?;
         }
-        par_map(&m.files, |f| {
+        let write = |f: &FileEntry, data: &[u8]| -> Result<()> {
             let dest = base.join(&f.path);
-            let blob = self.blob_path(&f.hash);
-            let data = DECOMPRESSOR.with(|d| {
-                d.borrow_mut()
-                    .decompress(&fs::read(&blob)?, f.size as usize)
-            })?;
-            if blake3::hash(&data).to_hex().as_str() != f.hash {
-                fs::remove_file(&blob).ok();
-                anyhow::bail!("corrupt cache blob {} removed", f.hash);
-            }
             fs::write(&dest, data)?;
             #[cfg(unix)]
             if f.executable {
@@ -193,7 +214,18 @@ impl Store {
                 fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
             }
             Ok(())
-        })?;
+        };
+        if let Some(blobs) = data {
+            let files: Vec<_> = m.files.iter().zip(blobs).collect();
+            par_map(&files, |(f, blob)| write(f, blob))?;
+        } else {
+            par_map(&m.files, |f| {
+                let blob = self
+                    .read_blob(f)?
+                    .context("blob disappeared during restore")?;
+                write(f, &blob)
+            })?;
+        }
         Ok(true)
     }
 

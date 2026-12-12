@@ -55,6 +55,10 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 
 Writes use temporary files and rename so readers do not observe partial files.
 Restores check blob content hashes. Entries contain module-relative output paths.
+For actions with at most 8 MiB of uncompressed output, the engine reads and
+verifies all blobs before writing any files. This avoids a separate existence
+check per blob. Larger actions retain the existence preflight and decode files
+as they are written, bounding temporary memory use.
 Only files produced/changed since the pre-execution snapshot are saved.
 Files outside the module are not captured.
 
