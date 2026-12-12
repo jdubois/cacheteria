@@ -300,13 +300,14 @@ impl Store {
         parts: &BTreeMap<String, String>,
         base: &Path,
         outputs: &[PathBuf],
+        restore_root: &Path,
     ) -> Result<Option<Manifest>> {
         if let Some(m) = self.get_manifest(key)
             && m.id == id
             && m.key == key
             && m.components.get("location > base") == parts.get("location > base")
             && (outputs.is_empty() || m.files.iter().all(|f| declared(base, outputs, &f.path)))
-            && self.restore(&m, base)?
+            && self.restore(&m, restore_root)?
         {
             return Ok(Some(m));
         }
@@ -324,7 +325,7 @@ impl Store {
                 return Ok(None);
             }
         };
-        if !self.restore(&m, base)? {
+        if !self.restore(&m, restore_root)? {
             return Ok(None);
         }
         if let Err(e) = self.put_manifest(&m) {
@@ -391,11 +392,22 @@ fn declared(base: &Path, outputs: &[PathBuf], rel: &str) -> bool {
 }
 
 fn validate_outputs(m: &Manifest, base: &Path, outputs: &[PathBuf]) -> Result<()> {
-    let check = |rel: &str| -> Result<()> {
+    let check = |rel: &str, compiler_input: bool| -> Result<()> {
         validate_rel_path(rel)?;
-        ensure!(!rel.contains(['\\', ':', '\0']), "invalid remote path");
+        ensure!(
+            !rel.contains(['\\', ':', '\0', '\n', '\r']),
+            "invalid remote path"
+        );
         let path = base.join(rel);
-        ensure!(declared(base, outputs, rel), "undeclared remote output");
+        if compiler_input {
+            // Source paths are replayed in inputFiles.lst, never restored as outputs.
+            ensure!(
+                m.components.contains_key("compiler-status") && path.is_file(),
+                "invalid compiler input"
+            );
+        } else {
+            ensure!(declared(base, outputs, rel), "undeclared remote output");
+        }
         for item in path.ancestors().take_while(|p| *p != base) {
             match fs::symlink_metadata(item) {
                 Ok(meta) => ensure!(!meta.is_symlink(), "symlink in remote output"),
@@ -407,7 +419,7 @@ fn validate_outputs(m: &Manifest, base: &Path, outputs: &[PathBuf]) -> Result<()
     };
     let mut files = HashSet::new();
     for f in &m.files {
-        check(&f.path)?;
+        check(&f.path, false)?;
         ensure!(
             files.insert(Path::new(&f.path)) && digest(&f.hash) && f.size <= OBJECT_LIMIT,
             "invalid remote file entry"
@@ -415,7 +427,10 @@ fn validate_outputs(m: &Manifest, base: &Path, outputs: &[PathBuf]) -> Result<()
     }
     for entry in &m.state {
         let (kind, rel) = entry.split_once(':').context("invalid remote state")?;
-        check(rel)?;
+        check(rel, kind == "compiler_input")?;
+        if kind == "compiler_input" {
+            continue;
+        }
         let directory = matches!(kind, "artifact" | "compile_root" | "test_root");
         let attached = kind.starts_with("attached|") && kind.split('|').count() == 3;
         ensure!(

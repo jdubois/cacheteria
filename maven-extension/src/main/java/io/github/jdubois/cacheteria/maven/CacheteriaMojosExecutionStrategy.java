@@ -5,8 +5,10 @@ import static io.github.jdubois.cacheteria.maven.CacheteriaClient.q;
 import static io.github.jdubois.cacheteria.maven.CacheteriaClient.strings;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -160,6 +162,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v2"));
+            if (rule.isCompiler()) {
+                components
+                        .append(',')
+                        .append(text(
+                                "compiler-status",
+                                toModuleRelative(p.getBasedir().toPath(), Rule.compilerStatus(m, p))));
+            }
             components.append(',').append(text("plugin", plugin));
             if (!pluginCp.isEmpty()) {
                 components
@@ -189,9 +198,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (rule == Rule.SUREFIRE || rule.isCheck() || rule.extended()) {
                 components
                         .append(',')
-                        .append(text("user-properties", ConfigNormalizer.normalizeUserProperties(session, p, client)));
+                        .append(text(
+                                "user-properties-v3", ConfigNormalizer.normalizeUserProperties(session, p, client)));
             } else if (rule.isJar()) {
-                components.append(',').append(text("jar-metadata", rule.jarMetadata(m, session, p)));
+                components.append(',').append(text("jar-metadata-v2", rule.jarMetadata(m, session, p)));
             }
             components
                     .append(rule.extended() ? ",{\"kind\":\"ordered\"" : ",{\"kind\":\"files\"")
@@ -230,15 +240,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             components.append(paths(cp)).append("}]");
 
-            String json = "{\"op\":\"lookup\",\"id\":"
+            String json = "{\"op\":\"lookup_staged\",\"id\":"
                     + q(id)
                     + ",\"base\":"
                     + q(base)
                     + ",\"outputs\":"
                     + paths(outs)
                     + ",\"components\":"
-                    + components
-                    + "}";
+                    + components;
             if (TRACE) {
                 LOG.info(
                         "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
@@ -246,11 +255,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         (resolved - start) / 1000,
                         (System.nanoTime() - resolved) / 1000);
             }
-            lookup = client.call(json);
-            if (lookup.hit) {
-                if (rule.isJar() && (lookup.files != 1 || !outs.get(0).isFile())) {
-                    throw new IllegalStateException("restored archive output missing");
+            try (RestoreStage stage = new RestoreStage()) {
+                lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
+                if (lookup.hit) {
+                    validateState(rule, lookup.state);
+                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar());
                 }
+            }
+            if (lookup.hit) {
                 if (rule.extended()) {
                     Extended.validate(rule, p, outs);
                 }
@@ -265,7 +277,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (rule.isJar()) {
                 Files.deleteIfExists(outs.get(0).toPath());
             }
-            snapshot = client.call("{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
+            snapshot = client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
         } catch (Exception e) {
             client.bypassed.incrementAndGet();
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
@@ -291,6 +303,23 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             List<String> state =
                     captureProjectState(rule, p, artifactBefore, attachedBefore, compileRootsBefore, testRootsBefore);
+            if (rule.isCompiler()) {
+                Path inputs = Rule.compilerStatus(m, p).resolve("inputFiles.lst");
+                if ((!Files.isRegularFile(inputs) || !outs.get(2).isFile())
+                        && outs.get(0).isDirectory()) {
+                    try (var files = Files.walk(outs.get(0).toPath())) {
+                        if (files.anyMatch(path -> path.toString().endsWith(".class"))) {
+                            throw new IOException("compiler did not produce incremental tracking files");
+                        }
+                    }
+                }
+                if (!Files.notExists(inputs)) {
+                    for (String source : Files.readAllLines(inputs)) {
+                        state.add("compiler_input:"
+                                + toModuleRelative(p.getBasedir().toPath(), Path.of(source)));
+                    }
+                }
+            }
             if ((rule == Rule.SHADE || rule == Rule.REPACKAGE)
                     && (state.size() != 1
                             || !state.get(0).startsWith("attached|jar|")
@@ -301,17 +330,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                                                     outs.get(0).toPath())))) {
                 throw new IllegalStateException("unexpected classified archive state");
             }
-            CacheteriaClient.Response saved = client.call("{\"op\":\"save\",\"id\":"
-                    + q(id)
-                    + ",\"key\":"
-                    + q(lookup.key)
-                    + ",\"base\":"
-                    + q(base)
-                    + ",\"snapshot\":"
-                    + snapshot
-                    + ",\"state\":"
-                    + strings(state)
-                    + "}");
+            CacheteriaClient.Response saved = client.call(
+                    "save",
+                    "{\"op\":\"save\",\"id\":"
+                            + q(id)
+                            + ",\"key\":"
+                            + q(lookup.key)
+                            + ",\"base\":"
+                            + q(base)
+                            + ",\"snapshot\":"
+                            + snapshot
+                            + ",\"state\":"
+                            + strings(state)
+                            + "}");
             String why = lookup.first ? "first build" : "changed: " + describe(lookup.changed);
             LOG.info("[cacheteria] MISS {} ({}) -> stored {} files", label, why, saved.stored);
         } catch (Exception e) {
@@ -372,17 +403,39 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         return basedir.relativize(norm).toString().replace('\\', '/');
     }
 
-    private static void replayProjectState(
-            MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) {
-        File basedir = p.getBasedir();
+    static void validateState(Rule rule, List<String> state) throws IOException {
         for (String entry : state) {
             int sep = entry.indexOf(':');
-            if (sep <= 0) {
-                continue;
+            if (sep <= 0 || sep == entry.length() - 1) {
+                throw new IOException("invalid Maven state entry");
             }
             String kind = entry.substring(0, sep);
+            Path path = Path.of(entry.substring(sep + 1));
+            if (path.getRoot() != null
+                    || !path.equals(path.normalize())
+                    || path.startsWith("..")
+                    || !(kind.equals("artifact")
+                            || kind.equals("artifact_file")
+                            || kind.matches("attached\\|[^|]+\\|[^|]*")
+                            || kind.equals("compile_root")
+                            || kind.equals("test_root")
+                            || (rule.isCompiler() && kind.equals("compiler_input")))) {
+                throw new IOException("unsupported Maven state entry");
+            }
+        }
+    }
+
+    private static void replayProjectState(
+            MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) throws IOException {
+        File basedir = p.getBasedir();
+        List<String> inputs = new ArrayList<>();
+        for (String entry : state) {
+            int sep = entry.indexOf(':');
+            String kind = entry.substring(0, sep);
             File target = new File(basedir, entry.substring(sep + 1));
-            if ("artifact".equals(kind)) {
+            if ("compiler_input".equals(kind)) {
+                inputs.add(target.getAbsolutePath());
+            } else if ("artifact".equals(kind)) {
                 target.mkdirs();
                 if (p.getArtifact() != null) {
                     p.getArtifact().setFile(target);
@@ -410,6 +463,17 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (!p.getTestCompileSourceRoots().contains(abs)) {
                     p.addTestCompileSourceRoot(abs);
                 }
+            }
+        }
+        if (!inputs.isEmpty()) {
+            // Maven tracks absolute input names, whereas createdFiles.lst is already output-relative.
+            Path status = Files.createDirectories(Rule.compilerStatus(m, p));
+            Path tmp = Files.createTempFile(status, "inputFiles", ".tmp");
+            try {
+                Files.write(tmp, inputs);
+                Files.move(tmp, status.resolve("inputFiles.lst"), StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(tmp);
             }
         }
         if (m.getLifecyclePhase() != null) {

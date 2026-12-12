@@ -37,9 +37,42 @@ does not run builds.
 
 ## Quick start
 
-Prerequisites: Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
-The extension targets Java 17 bytecode. No binaries or Maven artifacts are
-published yet; build both components from source:
+**Today:** no Maven artifact or native binary has been published yet.
+Use [the source setup](#from-source-today) for the prototype.
+
+### Once the extension is published to Maven Central
+
+In the root of the consuming project, create `.mvn/extensions.xml` (or merge
+the `<extension>` into the existing file). Replace `RELEASE_VERSION` with an
+actual published version and commit the file. No POM or wrapper changes are
+needed, including in a multi-module build.
+
+```xml
+<extensions>
+  <extension>
+    <groupId>io.github.jdubois.cacheteria</groupId>
+    <artifactId>cacheteria-maven-extension</artifactId>
+    <version>RELEASE_VERSION</version>
+  </extension>
+</extensions>
+```
+
+Contributors run `./mvnw clean verify` or `mvn clean verify` as usual with
+Java 17 or newer. At startup Maven resolves the Java extension from its local
+repository, downloading it from Central or a configured mirror if needed.
+This is **required** even with `-Dcacheteria.enabled=false`: an offline first
+build without the artifact, or a mirror that blocks it, stops Maven at startup.
+
+The **Rust engine is optional** and Maven does not download it. For caching,
+build the matching release's engine as below and put `cacheteria` on `PATH`
+or set `CACHETERIA_BIN`. No daemon is required. Maven uses an existing shared
+instance or starts a private process. If neither is available, the extension
+warns and Maven proceeds without caching or repository isolation.
+
+### From source today
+
+Use Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
+The extension targets Java 17 bytecode. Build both components from source:
 
 ```sh
 git clone https://github.com/jdubois/cacheteria.git
@@ -49,7 +82,9 @@ mvn -B -ntp -f maven-extension/pom.xml install
 export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
-In the Maven project you want to cache, merge this into `.mvn/extensions.xml`:
+In the Maven project you want to cache, merge this into `.mvn/extensions.xml`.
+Keep this snapshot configuration local unless all contributors and CI jobs
+install the extension before running Maven:
 
 ```xml
 <extensions>
@@ -136,20 +171,26 @@ The instance requires a Unix platform; the socket path is limited to about
 | Setting | Default | Purpose |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | enabled | Run Maven without caching or worktree repository isolation |
-| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | `true` locally, `false` when `CI`/`GITHUB_ACTIONS` is set | Disable per-worktree local repository isolation and release pooling |
+| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | `true` locally, `false` offline or when `CI`/`GITHUB_ACTIONS` is set | Disable per-worktree local repository isolation and release pooling |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
+| `-Dcacheteria.timeoutMillis=...` | `30000` | Deadline in milliseconds for each engine connection or request. A timeout disables caching for the rest of the build. |
 | `-Dcacheteria.checks=true` | false | Opt in to bounded verification rules on clean builds |
 | `-Dcacheteria.extended=true` | false | Opt in to the additional Kotlin, packaging and Failsafe profiles below |
 | `CACHETERIA_IMMUTABLE_M2` | unset | Absolute root of a trusted, immutable release snapshot (engine startup only) |
 | `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | unset | Read missing objects from a [pinned snapshot](#read-only-remote-snapshots) |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
+Offline builds (`mvn -o`) keep Maven's normal local repository by default.
+Output caching remains available. If dependencies are available only in a
+previously populated worktree overlay or shared pool, use `-Dcacheteria.repo=true`
+to select those repositories offline.
+
 System/user Maven properties take precedence over the corresponding environment
-variables; an explicit `-Dmaven.repo.local=...` or custom `settings.xml`
-`<localRepository>` overrides worktree repository redirection unless
-`cacheteria.repo=true` is set explicitly. Note that `mvn install` under worktree
+variables. An explicit `-Dmaven.repo.local=...` always overrides redirection;
+a custom `settings.xml` `<localRepository>` does so unless `cacheteria.repo=true`
+is set explicitly. Note that `mvn install` under worktree
 isolation writes to that worktree's private overlay rather than `~/.m2/repository`
 (pass `-Dcacheteria.repo=false` to publish across unrelated local repositories).
 External scripts that need to hold a worktree lease outside Maven's extension

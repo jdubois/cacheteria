@@ -39,6 +39,20 @@ EOF
   </plugins></pluginManagement></build>
   <profiles>
     <profile>
+      <id>file-manifest</id>
+      <build><plugins><plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration><archive><manifestFile>\${project.basedir}/custom.mf</manifestFile></archive></configuration>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
+      <id>literal-manifest</id>
+      <build><plugins><plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration><archive><manifestEntries><Build-Root>\${project.basedir}</Build-Root></manifestEntries></archive></configuration>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
       <id>coverage</id>
       <build><plugins>
         <plugin>
@@ -131,6 +145,61 @@ printf 'lib-1.jar>central=\n' > "$probe/_remote.repositories"
 test -f "$probe/lib-1.jar"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
+
+# Offline builds must retain Maven's repository unless isolation was explicitly requested.
+(
+  trap 'echo "FAIL offline repository selection (see $WORK/offline*.log)" >&2' ERR
+  unset CACHETERIA_REPO CI GITHUB_ACTIONS
+  cd "$WORK/wt2"
+  CACHETERIA_DIR="$WORK/offline-store" "${MVN:-mvn}" -B -ntp -o -pl core clean compile \
+    "-Dmaven.repo.local.tail=$WORK/cache/m2" > "$WORK/offline.log" 2>&1
+  if grep -Fq '[cacheteria] worktree repo' "$WORK/offline.log"; then
+    echo 'FAIL offline build changed Maven local repository' >&2
+    exit 1
+  fi
+  grep -Fq '[cacheteria] MISS core compiler:compile' "$WORK/offline.log"
+  cmp core/target/classes/demo/core/C1.class "$M/core/target/classes/demo/core/C1.class"
+  cd "$M"
+  "${MVN:-mvn}" -B -ntp -o -pl core clean compile -Dcacheteria.repo=true > "$WORK/offline-opt-in.log" 2>&1
+  grep -Fq '[cacheteria] worktree repo' "$WORK/offline-opt-in.log"
+  cmp core/target/classes/demo/core/C1.class "$WORK/wt2/core/target/classes/demo/core/C1.class"
+)
+echo "PASS offline default and explicit repository isolation"
+
+# An incremental build after a relocated hit must remove classes for deleted sources.
+(
+  trap 'echo "FAIL incremental deletion after relocated hit (see $WORK/incremental.log)" >&2' ERR
+  cd "$W"
+  grep -Fxq "$(pwd -P)/core/src/main/java/demo/core/C40.java" core/target/maven-status/maven-compiler-plugin/compile/default-compile/inputFiles.lst
+  rm core/src/main/java/demo/core/C40.java core/src/test/java/demo/core/C40Test.java
+  "${MVN:-mvn}" -B -ntp -pl core package > "$WORK/incremental.log" 2>&1
+  test ! -e core/target/classes/demo/core/C40.class
+  test ! -e core/target/test-classes/demo/core/C40Test.class
+  jar tf core/target/core-1.0-SNAPSHOT.jar > "$WORK/entries"
+  grep -Fxq demo/core/C1.class "$WORK/entries"
+  if grep -Fxq demo/core/C40.class "$WORK/entries"; then exit 1; fi
+)
+echo "PASS incremental deletion after relocated hit"
+reset "$W"
+
+# A configured manifest value is output data, not a relocatable input path.
+for checkout in "$M" "$W"; do
+  (
+    cd "$checkout"
+    "${MVN:-mvn}" -B -ntp -pl core -Pliteral-manifest clean package > "$checkout.manifest.log" 2>&1
+    grep -Fq 'archive configuration contains a machine-specific path' "$checkout.manifest.log"
+    cd core
+    unzip -p target/core-1.0-SNAPSHOT.jar META-INF/MANIFEST.MF | tr -d '\r' |
+      awk '/^ / {line=line substr($0,2);next} {print line;line=$0} END {print line}' |
+      grep -Fx "Build-Root: $(pwd -P)"
+    printf 'Manifest-Version: 1.0\r\nFixture: portable\r\n\r\n' > custom.mf
+    cd ..
+    "${MVN:-mvn}" -B -ntp -pl core -Pfile-manifest clean package > "$checkout.file-manifest.log" 2>&1
+    unzip -p core/target/core-1.0-SNAPSHOT.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx 'Fixture: portable'
+    rm core/custom.mf
+  )
+done
+grep -Fq 'HIT  core jar:jar' "$W.file-manifest.log"
 
 # An unavailable test-only classifier must not prevent a compile-only cache hit.
 # The dependency POM is already local; only this classifier's JAR is absent.
@@ -233,6 +302,42 @@ grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
 build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
 build "$W" 4 "same -Ddemo.mode=good hits Surefire" -pl core -Ddemo.mode=good
 build "$W" fail "-Ddemo.mode=bad invalidates Surefire and fails" -pl core -Ddemo.mode=bad
+build "$W" 3 "one multiline property passes" -pl core $'-Ddemo.a=ok\ndemo.mode=bad'
+build "$W" fail "two distinct properties must not reuse a multiline value" -pl core -Ddemo.a=ok -Ddemo.mode=bad
+grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
+
+# Ordinary user properties remain literal even when they match Maven 4's injected paths.
+for checkout in "$M" "$W"; do
+  root=$(cd "$checkout" && pwd -P)
+  build "$checkout" 3 "literal checkout property re-keys Surefire" -pl core "-Ddemo.mode=$root"
+  grep -Fq "name=\"demo.mode\" value=\"$root\"" "$checkout/core/target/surefire-reports/TEST-demo.core.C1Test.xml"
+done
+
+# Simulate an incompatible engine that omits the key, file count and state.
+cat > "$WORK/incomplete-engine" <<'EOF'
+#!/bin/sh
+while read -r request; do
+  printf '%s\n' '{"hit":true}'
+done
+EOF
+chmod +x "$WORK/incomplete-engine"
+build "$W" fail "incomplete hits cannot hide failing tests" -o -pl core -Ddemo.mode=bad \
+  -Dcacheteria.repo=false "-Dmaven.repo.local.tail=$CACHETERIA_DIR/m2" \
+  -Dcacheteria.daemon=false "-Dcacheteria.bin=$WORK/incomplete-engine"
+grep -Fq 'cache bypassed for core surefire:test: invalid or missing engine response field' "$W.build.log"
+grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
+
+# A stalled private engine must not delay startup indefinitely or be retried by every goal.
+cat > "$WORK/stalled-engine" <<'EOF'
+#!/bin/sh
+read -r request
+exec sleep 20
+EOF
+chmod +x "$WORK/stalled-engine"
+build "$W" 0 "stalled engine falls back to Maven" -o -pl core "-Dmaven.repo.local.tail=$CACHETERIA_DIR/m2" \
+  -Dcacheteria.daemon=false "-Dcacheteria.bin=$WORK/stalled-engine" -Dcacheteria.timeoutMillis=500
+grep -Fq 'repo_open timed out after 500 ms' "$W.build.log"
+cmp "$M/core/target/classes/demo/core/C1.class" "$W/core/target/classes/demo/core/C1.class"
 
 # Ignored test failures must bypass rather than store failing reports as a cache entry.
 build "$W" 3 "testFailureIgnore bypasses Surefire" -pl core -Ddemo.mode=bad -Dmaven.test.failure.ignore=true
