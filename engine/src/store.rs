@@ -789,6 +789,7 @@ fn apply_perms(path: &Path, executable: bool) -> Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)]
 fn apply_perms(path: &Path, _executable: bool) -> Result<()> {
     let mut perms = fs::metadata(path)?.permissions();
     if perms.readonly() {

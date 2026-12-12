@@ -202,6 +202,7 @@ fn main() -> Result<()> {
 
 fn clear_store(root: &std::path::Path) -> Result<()> {
     #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)]
     {
         for e in walkdir::WalkDir::new(root).into_iter().flatten() {
             if e.file_type().is_file()

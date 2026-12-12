@@ -192,6 +192,7 @@ fn set_mode(path: &Path, read_only: bool) -> Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(clippy::permissions_set_readonly_false)]
 fn set_mode(path: &Path, _read_only: bool) -> Result<()> {
     let mut perms = fs::metadata(path)?.permissions();
     if perms.readonly() {
