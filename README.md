@@ -27,9 +27,10 @@ The store survives restarts and can be archived with GitHub Actions' cache.
   supported) and worktree-aware garbage collection.
 - **Persistent and inspectable:** content-addressed files, integrity checks,
   miss explanations and size-bounded garbage collection.
-- **No remote cache server:** a local process communicates with Maven over JSON
+- **No server required:** a local process communicates with Maven over JSON
   lines, either privately (stdin/stdout) or through one shared per-machine
-  instance on a Unix domain socket (no TCP port).
+  instance on a Unix domain socket (no TCP port). A pinned remote snapshot
+  can optionally supply missing entries.
 
 The optional shared instance below only serves cache and pool operations; it
 does not run builds.
@@ -126,6 +127,7 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.checks=true` | false | Opt in to bounded verification rules on clean builds |
 | `-Dcacheteria.extended=true` | false | Opt in to the additional Kotlin, packaging and Failsafe profiles below |
 | `CACHETERIA_IMMUTABLE_M2` | unset | Absolute root of a trusted, immutable release snapshot (engine startup only) |
+| `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | unset | Read missing objects from a [pinned snapshot](#read-only-remote-snapshots) |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
@@ -181,6 +183,43 @@ self-contained builds. Unsupported configurations run the original mojo.
   Only successful nonempty summaries qualify. `failsafe:verify` always runs.
   Do not opt in for integration tests requiring live systems or other hidden
   inputs. Quarkus and Failsafe hits are checkout-local.
+
+## Read-only remote snapshots
+
+For a new CI runner or worktree with an empty store, Cacheteria can fetch
+only the actions, output blobs and JAR summaries it needs. Local hits still
+win. This is independent of Maven dependency downloads and Maven's `-o` flag.
+No remote is contacted by default. Cacheteria never uploads a snapshot.
+
+On a trusted producer, with builds and GC stopped, generate the inventory:
+
+```sh
+cacheteria --dir "$CACHETERIA_DIR" remote-index > index.json
+shasum -a 256 index.json
+```
+
+The inventory is an OCI manifest. For HTTP(S) or S3, the snapshot must expose
+`index.json` and each listed object at its `org.opencontainers.image.title`
+path relative to the same prefix. For OCI, use the exact manifest bytes and
+the corresponding blobs, including the empty JSON config (`{}`). Publication
+is a separate operator responsibility. Do not expose the whole store.
+
+On the consumer, set these **before starting the engine**:
+
+```sh
+export CACHETERIA_REMOTE=https://cache.example.org/project/snapshot
+export CACHETERIA_REMOTE_SHA256="$TRUSTED_SNAPSHOT_SHA256"
+```
+
+Alternatively use `s3://bucket/prefix` (`AWS_REGION`, default `us-east-1`;
+`CACHETERIA_S3_ENDPOINT` for path-style S3-compatible storage) or
+`oci://registry.example.org/team/project` without a tag. Only direct,
+anonymous GETs are supported: no credentials, redirects or registry token
+exchange. Use a private network or trusted gateway and prefer HTTPS. Obtain
+the 64-digit lowercase hex digest independently from a **trusted writer**, not from the remote
+being verified. Restart a shared engine to change snapshots. Use a separate
+local store for each trust boundary: imported entries persist offline.
+See [limits and failure behavior](docs/architecture.md#remote-read-through).
 
 ## GitHub Actions
 
@@ -265,7 +304,7 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility
-  promise, prebuilt native binaries, auto-download or remote cache service.
+  promise, prebuilt native binaries, auto-download or hosted cache service.
 
 ## Alternatives and initial findings
 

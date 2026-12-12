@@ -1,4 +1,5 @@
 use crate::hash::rel_path;
+use crate::remote::Remote;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -113,6 +114,7 @@ impl ArchiveSummary {
 pub struct Store {
     pub root: PathBuf,
     pub(crate) immutable_m2: Option<PathBuf>,
+    pub(crate) remote: Option<std::sync::Arc<Remote>>,
 }
 
 /// Order-preserving parallel map over a slice, initializing per-chunk state once per worker.
@@ -205,7 +207,11 @@ impl Store {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute() && path.is_dir())
             .and_then(|path| path.canonicalize().ok());
-        Ok(Store { root, immutable_m2 })
+        Ok(Store {
+            root,
+            immutable_m2,
+            remote: None,
+        })
     }
 
     /// Write via a unique temp file + rename so concurrent writers never expose partial files.
@@ -233,14 +239,14 @@ impl Store {
         Ok(())
     }
 
-    fn blob_path(&self, hash: &str, encoding: Encoding) -> Result<PathBuf> {
+    pub(crate) fn blob_path(&self, hash: &str, encoding: Encoding) -> Result<PathBuf> {
         let ext = match encoding {
             Encoding::Zstd => ".zst",
             Encoding::Raw => ".raw",
         };
         shard(&self.root.join("cas"), hash, ext)
     }
-    fn manifest_path(&self, key: &str) -> Result<PathBuf> {
+    pub(crate) fn manifest_path(&self, key: &str) -> Result<PathBuf> {
         shard(&self.root.join("ac"), key, ".json")
     }
     fn latest_path(&self, id: &str) -> Result<PathBuf> {
@@ -256,7 +262,11 @@ impl Store {
 
     pub fn get_jar_summary(&self, raw_key: &str) -> Option<ArchiveSummary> {
         let p = self.jar_index_path(raw_key).ok()?;
-        let s = fs::read_to_string(&p).ok()?;
+        let s = match fs::read_to_string(&p) {
+            Ok(s) => s,
+            Err(e) if e.kind() == ErrorKind::NotFound => return self.remote_summary(&p),
+            Err(_) => return None,
+        };
         if let Some(summary) = ArchiveSummary::decode(&s) {
             Some(summary)
         } else {
@@ -462,6 +472,16 @@ impl Store {
             .iter()
             .map(|f| base.join(&f.path).parent().unwrap().to_path_buf())
             .collect();
+        // A previously hydrated action can be reused offline in a different checkout.
+        for parent in &parents {
+            for dir in parent.ancestors().take_while(|dir| *dir != base) {
+                match fs::symlink_metadata(dir) {
+                    Ok(meta) if meta.is_symlink() => bail!("symlink in output path"),
+                    Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+                    _ => (),
+                }
+            }
+        }
         for p in parents {
             fs::create_dir_all(p)?;
         }

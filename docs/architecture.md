@@ -145,6 +145,40 @@ Only files produced/changed since the pre-execution snapshot are saved;
 outputs outside the module or symlinks fail the save rather than being silently
 omitted.
 
+### Remote read-through
+
+Only `serve` and `start` read `CACHETERIA_REMOTE` and
+`CACHETERIA_REMOTE_SHA256`. On the first local miss the engine retrieves one
+inventory, shared across daemon clients. The SHA-256 pin covers the exact
+inventory bytes, binding action keys and archive aliases to specific objects.
+It does not establish that the producer is trustworthy. `remote-index` emits
+an OCI schema 2 manifest with the portable `ac/` entries, their referenced
+`cas/` objects and `jar/` summaries as layers. It excludes checkout-local
+actions, overlays, Maven repositories, stat caches and diagnostic indexes.
+Generate it on a quiescent, project-specific store. No new Maven protocol
+fields are required.
+
+HTTP(S) and S3 use `index.json` and the original sharded paths. S3 defaults
+to the regional virtual-host endpoint. OCI uses the Distribution API
+`/v2/<repo>/manifests/sha256:<pin>` and `/v2/<repo>/blobs/sha256:<digest>`
+over HTTPS (HTTP for `127.0.0.1:port`). The engine checks the inventory
+before requesting any object, validates each layer's SHA-256 and size,
+checks the requested action identity, components, output paths and Maven
+state, and verifies decoded file sizes and BLAKE3 hashes. The local CAS is
+populated atomically. A remote action is retained only after normal restore
+preflight and successful restore. Valid individual blobs can survive a miss.
+
+Limits: 32 MiB inventory, 8 MiB action, 256-byte archive summary, 128 MiB per
+stored and decoded output. A missing entry, rejected action or oversized object
+falls back to normal local computation. A failed index or transfer (including
+a digest mismatch) disables further requests for the engine lifetime. The
+pooled client allows 3 seconds to connect and 15 seconds per request; no
+redirects, credentials or proxy discovery. Diagnostics go to stderr. Many
+small objects can still cost more to fetch than to rebuild on high-latency
+links. Maven offline mode does not control this independent transport.
+
+### Release promotion
+
 Only sessions that observe a successful Resolver `ARTIFACT_DOWNLOADED` event
 request `repo_promote`. Other sessions just close the connection to release
 the lease; deferred downloads remain usable locally until the next promotion.

@@ -44,6 +44,8 @@ enum Cmd {
     Serve,
     /// Show cache location, entry count and size
     Stats,
+    /// Print a snapshot inventory for read-through caching (never uploads anything)
+    RemoteIndex,
     /// Import verified third-party release artifacts from a Maven local repository into the shared pool
     SeedPool {
         /// Source Maven local repository (default: ~/.m2/repository)
@@ -136,7 +138,15 @@ fn main() -> Result<()> {
         } => start(root, daemon, status_interval),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),
-        Cmd::Serve => Server::new(Store::open(root)?).run(io::stdin().lock(), io::stdout().lock()),
+        Cmd::Serve => Server::new(Store::open(root)?.with_remote_env())
+            .run(io::stdin().lock(), io::stdout().lock()),
+        Cmd::RemoteIndex => {
+            use std::io::Write;
+            io::stdout()
+                .lock()
+                .write_all(&Store::open(root)?.remote_index()?)?;
+            Ok(())
+        }
         Cmd::Stats => {
             let (entries, blobs, size) = Store::open(root.clone())?.stats()?;
             let (pool_files, pool_bytes, wt_count, wt_bytes) = pool_stats(&root);
