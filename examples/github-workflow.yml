@@ -31,9 +31,9 @@ jobs:
           path: .cacheteria
           token: ${{ secrets.CACHETERIA_READ_TOKEN }}
           persist-credentials: false
-      - name: Install Cacheteria Maven extension
-        run: mvn -B -ntp -f .cacheteria/maven-extension/pom.xml install
       - uses: ./.cacheteria/.github/actions/setup-cacheteria
+        with:
+          install-extension: "true"
       - run: mvn -B -ntp clean verify
       - name: Bound the saved cache size
         if: always() && env.CACHETERIA_BIN != ''

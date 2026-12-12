@@ -75,9 +75,17 @@ before running the destructive `clear` command.
 
 ## GitHub Actions
 
-The [setup action](.github/actions/setup-cacheteria/action.yml) builds the Rust
-engine, exports `CACHETERIA_BIN` and `CACHETERIA_DIR`, and uses `actions/cache` to
-restore/save the store. Install the Java extension separately.
+The [setup action](.github/actions/setup-cacheteria/action.yml) exports
+`CACHETERIA_BIN` and `CACHETERIA_DIR` and restores/saves the build-output store.
+Set `install-extension: "true"` to also install the Java extension into Maven's
+local repository; otherwise install it separately. On GitHub-hosted runners,
+an exact tool-cache hit skips the Rust build and (when requested) installs the
+previously built JAR without recompiling. This cache is separate from build
+outputs and Maven dependencies. It has no branch/platform fallback: the key
+includes the Cacheteria checkout commit, runner OS/image and architecture, and
+the Maven/JDK versions when the extension is included. Only use tools from trusted writers.
+Custom engine paths, dirty or non-Git checkouts and self-hosted runners build
+from source. Set `cache-tools: "false"` for custom build flags or toolchains.
 
 See the [consumer workflow](examples/github-workflow.yml). **This repository is
 private:** a different repository normally needs a read-scoped token or GitHub
