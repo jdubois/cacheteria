@@ -88,7 +88,6 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (!preservesDependencyContext(m)) {
                     context = null;
                 }
-
             } else {
                 context = executeCached(m, rule, session, runner, mojos, context);
             }
@@ -96,6 +95,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     }
 
     private static boolean ruleEnabled(Rule rule, MavenSession session) {
+        if (rule.extended()) {
+            return Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.extended", "false"));
+        }
         return !rule.isCheck() || Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.checks", "false"));
     }
 
@@ -145,11 +147,12 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> sources = rule.sources(m, session, p);
             List<File> outputResources = rule.outputResources(m, session, p);
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
-            if (rule.isCheck()) {
+            if (rule.isCheck() || rule.extended()) {
                 plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
             }
             List<File> pluginCp = rule.pluginClasspath(m);
-            if (rule.isCheck() && (pluginCp.isEmpty() || !pluginCp.stream().allMatch(File::isFile))) {
+            if ((rule.isCheck() || rule.extended())
+                    && (pluginCp.isEmpty() || !pluginCp.stream().allMatch(File::isFile))) {
                 throw new IllegalStateException("unresolved plugin classpath");
             }
             List<File> cp = rule.classpath(m, session, p);
@@ -175,7 +178,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     components.append(",{\"kind\":\"local\"}");
                 }
             }
-            if (rule == Rule.SUREFIRE || rule.isCheck()) {
+            if (rule.extended()) {
+                components
+                        .append(',')
+                        .append(text("extended", Extended.metadata(rule, session, p, client, sources, cp)));
+                if (rule == Rule.FAILSAFE || rule == Rule.QUARKUS) {
+                    components.append(",{\"kind\":\"local\"}");
+                }
+            }
+            if (rule == Rule.SUREFIRE || rule.isCheck() || rule.extended()) {
                 components
                         .append(',')
                         .append(text("user-properties", ConfigNormalizer.normalizeUserProperties(session, p, client)));
@@ -183,12 +194,23 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 components.append(',').append(text("jar-metadata", rule.jarMetadata(m, session, p)));
             }
             components
-                    .append(",{\"kind\":\"files\",\"name\":\"sources\",\"paths\":")
+                    .append(rule.extended() ? ",{\"kind\":\"ordered\"" : ",{\"kind\":\"files\"")
+                    .append(",\"name\":\"sources\",\"paths\":")
                     .append(paths(sources))
                     .append('}');
             if (!outputResources.isEmpty()) {
+                boolean precompiled =
+                        rule.isKotlin() || Extended.followsKotlin(p, outs.get(0).toPath());
+                if (precompiled) {
+                    components
+                            .append(',')
+                            .append(text(
+                                    "precompiled-paths",
+                                    ConfigNormalizer.relativize(outputResources.toString(), session, p, client)));
+                }
                 components
-                        .append(",{\"kind\":\"files\",\"name\":\"output-resources\",\"paths\":")
+                        .append(precompiled ? ",{\"kind\":\"ordered\"" : ",{\"kind\":\"files\"")
+                        .append(",\"name\":\"output-resources\",\"paths\":")
                         .append(paths(outputResources))
                         .append('}');
             }
@@ -198,12 +220,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         .append(paths(processors))
                         .append('}');
             }
-            components
-                    .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"compile_only\":")
-                    .append(compileOnlyCp)
-                    .append(",\"entries\":")
-                    .append(paths(cp))
-                    .append("}]");
+            if (rule.extended()) {
+                components.append(",{\"kind\":\"ordered\",\"name\":\"binary-inputs\",\"paths\":");
+            } else {
+                components
+                        .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"compile_only\":")
+                        .append(compileOnlyCp)
+                        .append(",\"entries\":");
+            }
+            components.append(paths(cp)).append("}]");
 
             String json = "{\"op\":\"lookup\",\"id\":"
                     + q(id)
@@ -225,6 +250,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (lookup.hit) {
                 if (rule.isJar() && (lookup.files != 1 || !outs.get(0).isFile())) {
                     throw new IllegalStateException("restored archive output missing");
+                }
+                if (rule.extended()) {
+                    Extended.validate(rule, p, outs);
                 }
                 catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
                 replayProjectState(p, m, lookup.state, projectHelper);
@@ -258,8 +286,21 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             return null;
         }
         try {
+            if (rule.extended()) {
+                Extended.validate(rule, p, outs);
+            }
             List<String> state =
                     captureProjectState(rule, p, artifactBefore, attachedBefore, compileRootsBefore, testRootsBefore);
+            if ((rule == Rule.SHADE || rule == Rule.REPACKAGE)
+                    && (state.size() != 1
+                            || !state.get(0).startsWith("attached|jar|")
+                            || !state.get(0)
+                                    .endsWith(":"
+                                            + toModuleRelative(
+                                                    p.getBasedir().toPath(),
+                                                    outs.get(0).toPath())))) {
+                throw new IllegalStateException("unexpected classified archive state");
+            }
             CacheteriaClient.Response saved = client.call("{\"op\":\"save\",\"id\":"
                     + q(id)
                     + ",\"key\":"

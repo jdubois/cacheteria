@@ -31,6 +31,8 @@ pub enum Component {
     Text { name: String, value: String },
     /// Unordered set of files/directories, hashed by path relative to each root.
     Files { name: String, paths: Vec<PathBuf> },
+    /// Raw files in resolution order (packagers may embed entire JARs).
+    Ordered { name: String, paths: Vec<PathBuf> },
     /// Ordered classpath: directories and archives hashed by normalized content.
     Classpath {
         name: String,
@@ -46,6 +48,7 @@ impl Component {
             Component::Local => "location",
             Component::Text { name, .. }
             | Component::Files { name, .. }
+            | Component::Ordered { name, .. }
             | Component::Classpath { name, .. } => name,
         }
     }
@@ -412,6 +415,14 @@ impl Hasher {
             }
             Component::Text { value, .. } => {
                 h.update(value.as_bytes());
+            }
+            Component::Ordered { paths, .. } => {
+                for (index, path) in paths.iter().enumerate() {
+                    let digest = self.tree(path)?;
+                    h.update(digest.as_bytes());
+                    h.update(&[0]);
+                    details.push((format!("{index}:{}", label(base, path)), digest));
+                }
             }
             Component::Files { paths, .. } => {
                 // Paths are a set: sort by their tree hash so root order does not matter.

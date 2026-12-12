@@ -221,6 +221,18 @@ JVM/Maven versions, plugin classpath, parent POMs, and source/resource trees
 for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
+
+Opt-in extended goals send `ordered` components (`name`, `paths`) for raw
+input trees and classpaths. Unlike `files`, positions including missing roots
+are significant; unlike `classpath`, archives are not normalized. This covers
+Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
+records the produced class paths in project context; only a matching set can
+pass javac's pre-existing-class guard, with paths and bytes keyed separately.
+Shade and Spring Boot restore classified artifacts via the existing attachment
+replay. Quarkus snapshots fast-jar output and metadata, requiring an explicit
+directory of extra build inputs. Failsafe uses the Surefire guards plus packaged
+artifacts, and checks the summary for actual success before save. Its verify
+goal is never intercepted. See README for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 

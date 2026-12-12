@@ -78,6 +78,28 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
 }
 
 #[test]
+fn ordered_inputs_preserve_positions_and_missing_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(root.path().join("store")).unwrap());
+    let a = root.path().join("a");
+    let b = root.path().join("b");
+    fs::write(&a, "first").unwrap();
+    let mut key = |paths: Vec<&Path>| {
+        call(
+            &mut server,
+            json!({
+        "op":"lookup","base":root.path(),"id":"packager",
+        "components":[{"kind":"ordered","name":"raw","paths":paths}]}),
+        )["key"]
+            .clone()
+    };
+    assert_ne!(key(vec![&a, &b]), key(vec![&b, &a]));
+    assert_ne!(key(vec![&a, &b]), key(vec![&a]));
+    fs::write(&b, "second").unwrap();
+    assert_ne!(key(vec![&a, &b]), key(vec![&b, &a]));
+}
+
+#[test]
 fn checkout_bound_reports_cannot_restore_in_another_worktree() {
     let root = tempfile::tempdir().unwrap();
     let mut server = Server::new(Store::open(root.path().join("store")).unwrap());
