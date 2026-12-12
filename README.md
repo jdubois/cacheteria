@@ -36,9 +36,42 @@ does not run builds.
 
 ## Quick start
 
-Prerequisites: Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
-The extension targets Java 17 bytecode. No binaries or Maven artifacts are
-published yet; build both components from source:
+**Today:** no Maven artifact or native binary has been published yet.
+Use [the source setup](#from-source-today) for the prototype.
+
+### Once the extension is published to Maven Central
+
+In the root of the consuming project, create `.mvn/extensions.xml` (or merge
+the `<extension>` into the existing file). Replace `RELEASE_VERSION` with an
+actual published version and commit the file. No POM or wrapper changes are
+needed, including in a multi-module build.
+
+```xml
+<extensions>
+  <extension>
+    <groupId>io.github.jdubois.cacheteria</groupId>
+    <artifactId>cacheteria-maven-extension</artifactId>
+    <version>RELEASE_VERSION</version>
+  </extension>
+</extensions>
+```
+
+Contributors run `./mvnw clean verify` or `mvn clean verify` as usual with
+Java 17 or newer. At startup Maven resolves the Java extension from its local
+repository, downloading it from Central or a configured mirror if needed.
+This is **required** even with `-Dcacheteria.enabled=false`: an offline first
+build without the artifact, or a mirror that blocks it, stops Maven at startup.
+
+The **Rust engine is optional** and Maven does not download it. For caching,
+build the matching release's engine as below and put `cacheteria` on `PATH`
+or set `CACHETERIA_BIN`. No daemon is required. Maven uses an existing shared
+instance or starts a private process. If neither is available, the extension
+warns and Maven proceeds without caching or repository isolation.
+
+### From source today
+
+Use Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
+The extension targets Java 17 bytecode. Build both components from source:
 
 ```sh
 git clone https://github.com/jdubois/cacheteria.git
@@ -48,7 +81,9 @@ mvn -B -ntp -f maven-extension/pom.xml install
 export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
-In the Maven project you want to cache, merge this into `.mvn/extensions.xml`:
+In the Maven project you want to cache, merge this into `.mvn/extensions.xml`.
+Keep this snapshot configuration local unless all contributors and CI jobs
+install the extension before running Maven:
 
 ```xml
 <extensions>
