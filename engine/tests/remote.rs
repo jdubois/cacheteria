@@ -15,7 +15,8 @@ const TITLE: &str = "org.opencontainers.image.title";
 
 fn request(base: &Path) -> Value {
     json!({"op":"lookup","base":base,"id":"demo","outputs":[base.join("target")],
-           "components":[{"kind":"classpath","name":"cp","entries":[base.join("lib.jar")]}]})
+           "components":[{"kind":"classpath","name":"cp","entries":[base.join("lib.jar")]},
+                         {"kind":"text","name":"compiler-status","value":"target/maven-status"}]})
 }
 
 fn snapshot(root: &Path) -> (String, Vec<u8>) {
@@ -58,7 +59,13 @@ fn snapshot(root: &Path) -> (String, Vec<u8>) {
     (key.as_str().unwrap().to_owned(), output.stdout)
 }
 
-fn lookup(root: &Path, backend: &str, index: &[u8], fault: &str) -> (Value, Vec<String>) {
+fn lookup(
+    root: &Path,
+    backend: &str,
+    index: &[u8],
+    fault: &str,
+    stage: Option<&Path>,
+) -> (Value, Vec<String>) {
     let base = root.join("consumer");
     fs::create_dir_all(&base).unwrap();
     fs::copy(root.join("producer/lib.jar"), base.join("lib.jar")).unwrap();
@@ -147,7 +154,12 @@ fn lookup(root: &Path, backend: &str, index: &[u8], fault: &str) -> (Value, Vec<
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(child.stdin.take().unwrap(), "{}", request(&base)).unwrap();
+    let mut req = request(&base);
+    if let Some(stage) = stage {
+        req["op"] = json!("lookup_staged");
+        req["stage"] = json!(stage);
+    }
+    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
     let result = child.wait_with_output().unwrap();
     drop(TcpStream::connect(addr).unwrap());
     let paths = http.join().unwrap();
@@ -161,7 +173,7 @@ fn read_through_transports_fetch_only_needed_layers_then_work_offline() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (_, index) = snapshot(root);
-        let (response, paths) = lookup(root, backend, &index, "");
+        let (response, paths) = lookup(root, backend, &index, "", None);
         assert_eq!(response["hit"], true, "{backend}: {paths:?} {response}");
         assert_eq!(response["state"], json!(["artifact_file:target/app.jar"]));
         assert_eq!(
@@ -180,6 +192,30 @@ fn read_through_transports_fetch_only_needed_layers_then_work_offline() {
 }
 
 #[test]
+fn remote_compiler_hit_checks_inputs_in_checkout_but_restores_only_to_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (key, _) = snapshot(root);
+    let store = Store::open(root.join("store")).unwrap();
+    let mut manifest = store.get_manifest(&key).unwrap();
+    manifest.state = vec!["compiler_input:src/A.java".into()];
+    store.put_manifest(&manifest).unwrap();
+    let index = store.remote_index().unwrap();
+    let base = root.join("consumer");
+    fs::create_dir_all(base.join("src")).unwrap();
+    fs::write(base.join("src/A.java"), "class A {}").unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let (response, _) = lookup(root, "http", &index, "", Some(stage.path()));
+    assert_eq!(response["hit"], true, "{response}");
+    assert_eq!(response["state"], json!(manifest.state));
+    assert_eq!(
+        fs::read(stage.path().join("target/A.class")).unwrap(),
+        b"class"
+    );
+    assert!(!base.join("target").exists());
+}
+
+#[test]
 fn bad_snapshots_are_misses_without_output_changes_or_action_publication() {
     for fault in [
         "pin",
@@ -188,17 +224,22 @@ fn bad_snapshots_are_misses_without_output_changes_or_action_publication() {
         "bad content",
         "path",
         "state",
+        "missing input",
         "identity",
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (key, mut index) = snapshot(root);
         let store = Store::open(root.join("store")).unwrap();
-        if matches!(fault, "path" | "state" | "identity" | "bad content") {
+        if matches!(
+            fault,
+            "path" | "state" | "missing input" | "identity" | "bad content"
+        ) {
             let mut m = store.get_manifest(&key).unwrap();
             match fault {
                 "path" => m.files[0].path = "pom.xml".into(),
                 "state" => m.state = vec!["artifact:../outside".into()],
+                "missing input" => m.state = vec!["compiler_input:src/Missing.java".into()],
                 "identity" => m.id = "unrelated".into(),
                 _ => {
                     let hash = &m
@@ -224,7 +265,7 @@ fn bad_snapshots_are_misses_without_output_changes_or_action_publication() {
         let base = root.join("consumer");
         fs::create_dir_all(base.join("target")).unwrap();
         fs::write(base.join("target/A.class"), b"old").unwrap();
-        let (response, paths) = lookup(root, "http", &index, fault);
+        let (response, paths) = lookup(root, "http", &index, fault, None);
         assert_eq!(response["hit"], false, "{fault}: {paths:?} {response}");
         assert!(!base.join("pom.xml").exists());
         assert!(!base.join("target/app.jar").exists());

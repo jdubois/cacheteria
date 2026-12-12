@@ -38,7 +38,19 @@ final class ConfigNormalizer {
                 "maven-surefire-plugin".equals(m.getArtifactId()) || "maven-failsafe-plugin".equals(m.getArtifactId());
         List<String> lines = new ArrayList<>();
         for (Xpp3Dom child : dom.getChildren()) {
+            int start = lines.size();
             walk(child, "", ev, session, p, surefire, lines);
+            if ("maven-jar-plugin".equals(m.getArtifactId()) && "archive".equals(child.getName())) {
+                // manifestFile locates a separately fingerprinted input; other settings can be literal output.
+                String archive = String.join(
+                        "\n",
+                        lines.subList(start, lines.size()).stream()
+                                .filter(line -> !line.matches("archive\\[\\d+]/manifestFile[=@].*"))
+                                .toList());
+                if (!archive.equals(relativize(archive, session, p, client))) {
+                    throw new IllegalStateException("archive configuration contains a machine-specific path");
+                }
+            }
         }
         lines.sort(Comparator.naturalOrder());
         return relativize(String.join("\n", lines), session, p, client);
@@ -47,17 +59,25 @@ final class ConfigNormalizer {
     static String normalizeUserProperties(MavenSession session, MavenProject p, CacheteriaClient client) {
         Properties user = session.getUserProperties();
         if (user == null || user.isEmpty()) {
-            return "";
+            return "[]";
         }
-        List<String> lines = new ArrayList<>();
-        for (String name : user.stringPropertyNames()) {
+        List<String> pairs = new ArrayList<>();
+        for (String name : user.stringPropertyNames().stream().sorted().toList()) {
             if (name.startsWith("cacheteria.")) {
                 continue;
             }
-            lines.add(name + "=" + user.getProperty(name, ""));
+            String value = user.getProperty(name, "");
+            if (name.equals("maven.repo.local") || name.equals("maven.repo.local.tail")) {
+                value = relativize(value, session, p, client);
+            } else if (name.equals("session.rootDirectory") || name.equals("session.topDirectory")) {
+                // Maven 4 injects these paths. Keep literal overrides distinct from the root marker.
+                String root = rootDir(session);
+                value = value.equals(root) || value.equals(canonical(new File(root))) ? "root" : "literal:" + value;
+            }
+            pairs.add(name);
+            pairs.add(value);
         }
-        lines.sort(Comparator.naturalOrder());
-        return relativize(String.join("\n", lines), session, p, client);
+        return CacheteriaClient.strings(pairs);
     }
 
     static boolean hasValue(MojoExecution mojo, MavenSession session, String parameter)

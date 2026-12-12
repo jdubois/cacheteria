@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
@@ -18,13 +19,17 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.execution.MavenExecutionRequest;
@@ -71,6 +76,8 @@ public class CacheteriaClient {
     private final List<Conn> daemonConns = new CopyOnWriteArrayList<>();
     private final ThreadLocal<Conn> threadConn = new ThreadLocal<>();
     private volatile Boolean enabled;
+    private ExecutorService io;
+    private int timeoutMillis;
 
     private static final class Conn {
         private final SocketChannel channel;
@@ -84,27 +91,69 @@ public class CacheteriaClient {
                     new BufferedReader(new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
         }
 
-        Response send(String json) throws IOException {
-            in.write(json);
-            in.write('\n');
-            in.flush();
-            String line = out.readLine();
-            if (line == null) {
-                throw new IOException("cacheteria engine closed the connection");
-            }
-            Response r = new Response(line);
-            if (r.error != null) {
-                throw new IOException("cacheteria: " + r.error);
-            }
-            return r;
-        }
-
         void close() {
             try {
                 channel.close();
             } catch (IOException e) {
                 LOG.debug("[cacheteria] closing the connection failed", e);
             }
+        }
+    }
+
+    private <T> T timed(String operation, Callable<T> task) throws IOException {
+        Future<T> pending = io.submit(task);
+        try {
+            return pending.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException | InterruptedException e) {
+            enabled = false;
+            pending.cancel(true);
+            // Interrupt closes a blocked SocketChannel, but not a subprocess pipe.
+            if (process != null) {
+                process.toHandle().destroyForcibly();
+                process = null;
+            }
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted during " + operation, e);
+            }
+            throw new IOException(operation + " timed out after " + timeoutMillis + " ms; cache disabled", e);
+        } catch (ExecutionException e) {
+            throw new IOException(
+                    "engine " + operation + " failed: " + e.getCause().getMessage(), e.getCause());
+        }
+    }
+
+    private Response exchange(String operation, String json, Writer writer, BufferedReader reader) throws IOException {
+        String line = timed(operation, () -> {
+            writer.write(json);
+            writer.write('\n');
+            writer.flush();
+            return reader.readLine();
+        });
+        if (line == null) {
+            enabled = false;
+            throw new IOException("cacheteria engine closed the connection");
+        }
+        return new Response(operation, line);
+    }
+
+    private Conn openConnection(Path socket) throws IOException {
+        SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        try {
+            timed("connect", () -> channel.connect(UnixDomainSocketAddress.of(socket)));
+            Conn connection = new Conn(channel);
+            String project = projectName;
+            exchange(
+                    "hello",
+                    "{\"op\":\"hello\",\"build\":" + q(buildId) + ",\"project\":"
+                            + q(project == null || project.isBlank() ? "Maven" : project) + "}",
+                    connection.in,
+                    connection.out);
+            daemonConns.add(connection);
+            return connection;
+        } catch (IOException | RuntimeException e) {
+            channel.close();
+            throw e;
         }
     }
 
@@ -137,9 +186,27 @@ public class CacheteriaClient {
                 enabled = false;
                 return false;
             }
+            try {
+                timeoutMillis = Integer.parseInt(prop(user, sys, "cacheteria.timeoutMillis", "30000"));
+                if (timeoutMillis < 1) {
+                    throw new NumberFormatException();
+                }
+            } catch (NumberFormatException e) {
+                LOG.warn("[cacheteria] cache disabled: cacheteria.timeoutMillis must be a positive integer");
+                enabled = false;
+                return false;
+            }
+            io = Executors.newCachedThreadPool(task -> {
+                Thread thread = new Thread(task, "cacheteria-io");
+                thread.setDaemon(true);
+                return thread;
+            });
             if (Boolean.parseBoolean(prop(user, sys, "cacheteria.daemon", "true")) && connect(user, sys)) {
                 enabled = true;
                 return true;
+            }
+            if (Boolean.FALSE.equals(enabled)) {
+                return false;
             }
             String bin =
                     prop(user, sys, "cacheteria.bin", System.getenv().getOrDefault("CACHETERIA_BIN", "cacheteria"));
@@ -177,7 +244,7 @@ public class CacheteriaClient {
         Properties sys = request.getSystemProperties();
         String explicit = prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
         boolean onCi = System.getenv("GITHUB_ACTIONS") != null || System.getenv("CI") != null;
-        boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi;
+        boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi && !request.isOffline();
         if (!wantRepo) {
             return null;
         }
@@ -202,9 +269,9 @@ public class CacheteriaClient {
             // Keep the overlay lease on its own connection until promotion at session end.
             initialConnClaimed.set(true);
             repoConn = initialDaemonConn;
-            r = repoConn.send(reqJson);
+            r = exchange("repo_open", reqJson, repoConn.in, repoConn.out);
         } else {
-            r = call(reqJson);
+            r = call("repo_open", reqJson);
         }
         overlayDir = r.overlay;
         poolDir = r.pool;
@@ -226,22 +293,12 @@ public class CacheteriaClient {
             LOG.info("[cacheteria] using the running instance at {}", socket);
             return true;
         } catch (IOException | UnsupportedOperationException e) {
-            LOG.info("[cacheteria] no running instance reachable at {} ({}); starting a private engine", socket, e);
+            if (Boolean.FALSE.equals(enabled)) {
+                LOG.warn("[cacheteria] {}", e.getMessage());
+            } else {
+                LOG.info("[cacheteria] no running instance reachable at {} ({}); starting a private engine", socket, e);
+            }
             return false;
-        }
-    }
-
-    private Conn openConnection(Path socket) throws IOException {
-        Conn conn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(socket)));
-        try {
-            String project = projectName;
-            conn.send("{\"op\":\"hello\",\"build\":" + q(buildId) + ",\"project\":"
-                    + q(project == null || project.isBlank() ? "Maven" : project) + "}");
-            daemonConns.add(conn);
-            return conn;
-        } catch (IOException e) {
-            conn.close();
-            throw e;
         }
     }
 
@@ -291,7 +348,9 @@ public class CacheteriaClient {
                     + strings(remoteRepos)
                     + "}";
             try {
-                Response r = repoConn != null ? repoConn.send(reqJson) : call(reqJson);
+                Response r = repoConn != null
+                        ? exchange("repo_promote", reqJson, repoConn.in, repoConn.out)
+                        : call("repo_promote", reqJson);
                 if (r.promoted > 0) {
                     SUMMARY_LOG.info("[cacheteria] promoted {} release files to shared pool", r.promoted);
                 }
@@ -307,7 +366,7 @@ public class CacheteriaClient {
         close();
     }
 
-    public Response call(String json) throws IOException {
+    public Response call(String operation, String json) throws IOException {
         if (!Boolean.TRUE.equals(enabled)) {
             throw new IOException("cacheteria engine is not running");
         }
@@ -323,7 +382,7 @@ public class CacheteriaClient {
                 threadConn.set(conn);
             }
             try {
-                return conn.send(json);
+                return exchange(operation, json, conn.in, conn.out);
             } catch (IOException e) {
                 if (!conn.channel.isOpen()) {
                     threadConn.remove();
@@ -336,24 +395,10 @@ public class CacheteriaClient {
                 throw new IOException("cacheteria engine is not running");
             }
             try {
-                in.write(json);
-                in.write('\n');
-                in.flush();
-                String line = out.readLine();
-                if (line == null) {
-                    enabled = false;
-                    close();
-                    throw new IOException("cacheteria engine closed the connection");
-                }
-                Response r = new Response(line);
-                if (r.error != null) {
-                    throw new IOException("cacheteria: " + r.error);
-                }
-                return r;
+                return exchange(operation, json, in, out);
             } catch (IOException e) {
                 if (process != null && !process.isAlive()) {
                     enabled = false;
-                    close();
                 }
                 throw e;
             }
@@ -361,6 +406,10 @@ public class CacheteriaClient {
     }
 
     public synchronized void close() {
+        if (io != null) {
+            io.shutdownNow();
+            io = null;
+        }
         threadConn.remove();
         for (Conn c : daemonConns) {
             c.close();
@@ -400,12 +449,11 @@ public class CacheteriaClient {
         enabled = null;
     }
 
-    /** Minimal parser for the flat JSON objects returned by the engine. */
+    /** Accept only the complete response schema for the outstanding request. */
     public static final class Response {
         final boolean hit;
         final boolean first;
         final String key;
-        final String error;
         final String overlay;
         final String pool;
         final int files;
@@ -416,93 +464,43 @@ public class CacheteriaClient {
         final List<String> state;
         final long snapshot;
 
-        Response(String json) {
-            error = str(json, "error");
-            hit = error == null && json.contains("\"hit\":true");
-            first = error == null && json.contains("\"first\":true");
-            key = str(json, "key");
-            overlay = str(json, "overlay");
-            pool = str(json, "pool");
-            files = (int) num(json, "files");
-            stored = (int) num(json, "stored");
-            promoted = (int) num(json, "promoted");
-            conflicts = (int) num(json, "conflicts");
-            snapshot = num(json, "snapshot");
-            changed = strArray(json, "changed");
-            state = strArray(json, "state");
-        }
-
-        private static String str(String json, String field) {
-            Matcher m = Pattern.compile("\"" + field + "\":\"((?:[^\"\\\\]|\\\\.)*)\"")
-                    .matcher(json);
-            return m.find() ? unescape(m.group(1)) : null;
-        }
-
-        private static long num(String json, String field) {
-            Matcher m = Pattern.compile("\"" + field + "\":(\\d+)").matcher(json);
-            return m.find() ? Long.parseLong(m.group(1)) : 0;
-        }
-
-        private static List<String> strArray(String json, String field) {
-            List<String> out = new ArrayList<>();
-            String marker = "\"" + field + "\":[";
-            int start = json.indexOf(marker);
-            if (start < 0) {
-                return out;
+        Response(String operation, String json) throws IOException {
+            ResponseReader reader = new ResponseReader(json);
+            if (operation.equals("hello") && !reader.take("ok", Boolean.class)) {
+                throw new IOException("engine rejected build handshake");
             }
-            int i = start + marker.length();
-            while (i < json.length()) {
-                char c = json.charAt(i);
-                if (c == ']') {
-                    break;
-                }
-                if (c == '"') {
-                    StringBuilder raw = new StringBuilder();
-                    i++;
-                    while (i < json.length()) {
-                        char ch = json.charAt(i++);
-                        if (ch == '\\' && i < json.length()) {
-                            raw.append(ch).append(json.charAt(i++));
-                        } else if (ch == '"') {
-                            break;
-                        } else {
-                            raw.append(ch);
-                        }
-                    }
-                    out.add(unescape(raw.toString()));
-                } else {
-                    i++;
-                }
+            boolean lookup = operation.equals("lookup");
+            boolean repo = operation.equals("repo_open");
+            boolean promotion = operation.equals("repo_promote");
+            hit = lookup && reader.take("hit", Boolean.class);
+            first = lookup && !hit && reader.take("first", Boolean.class);
+            key = lookup ? reader.take("key", String.class) : null;
+            if (lookup && !key.matches("[0-9a-f]{64}")) {
+                throw new IOException("invalid cache key");
             }
-            return out;
-        }
-
-        private static String unescape(String s) {
-            StringBuilder out = new StringBuilder(s.length());
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i);
-                if (c == '\\' && i + 1 < s.length()) {
-                    char next = s.charAt(++i);
-                    switch (next) {
-                        case '"', '\\', '/' -> out.append(next);
-                        case 'b' -> out.append('\b');
-                        case 'f' -> out.append('\f');
-                        case 'n' -> out.append('\n');
-                        case 'r' -> out.append('\r');
-                        case 't' -> out.append('\t');
-                        case 'u' -> {
-                            if (i + 4 < s.length()) {
-                                out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                                i += 4;
-                            }
-                        }
-                        default -> out.append(next);
-                    }
-                } else {
-                    out.append(c);
-                }
+            files = hit ? reader.count("files") : 0;
+            state = hit ? List.of(reader.take("state", String[].class)) : List.of();
+            changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();
+            overlay = repo ? reader.take("overlay", String.class) : null;
+            pool = repo ? reader.take("pool", String.class) : null;
+            if (repo
+                    && (reader.take("worktree_id", String.class).isBlank()
+                            || !Path.of(overlay).isAbsolute()
+                            || !Path.of(pool).isAbsolute())) {
+                throw new IOException("invalid repository paths");
             }
-            return out.toString();
+            promoted = promotion ? reader.count("promoted") : 0;
+            conflicts = promotion ? reader.count("conflicts") : 0;
+            if (promotion) {
+                reader.take("promoted_bytes", Long.class);
+                reader.take("reclaimed", Long.class);
+            }
+            stored = operation.equals("save") ? reader.count("stored") : 0;
+            snapshot = operation.equals("snapshot") ? reader.take("snapshot", Long.class) : 0;
+            if (operation.equals("snapshot") && snapshot == 0) {
+                throw new IOException("invalid snapshot handle");
+            }
+            reader.finish();
         }
     }
 
