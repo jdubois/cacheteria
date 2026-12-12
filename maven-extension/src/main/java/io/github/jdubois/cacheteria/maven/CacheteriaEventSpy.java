@@ -43,6 +43,18 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
                 && transfer.getException() == null
                 && client.overlayDir != null) {
             client.downloaded = true;
+        } else if (event instanceof RepositoryEvent resolution
+                && resolution.getType() == RepositoryEvent.EventType.ARTIFACT_RESOLVED
+                && resolution.getException() == null
+                && resolution.getArtifact() != null) {
+            var artifact = resolution.getArtifact();
+            String gav = artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + artifact.getVersion();
+            if (client.firstPoolCollision(gav, artifact.getFile())) {
+                LOG.warn(
+                        "[cacheteria] reactor version {} resolved from the shared release pool, not this checkout. "
+                                + "Use -am or install the reactor in this worktree before a partial build.",
+                        gav);
+            }
         } else if (event instanceof MavenExecutionResult) {
             client.finishSession();
         }

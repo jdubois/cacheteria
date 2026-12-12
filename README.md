@@ -128,6 +128,12 @@ log a warning and leave Maven running uncached. Use separate stores for
 unrelated trust boundaries. Stop builds using a store before running the
 destructive `clear` command.
 
+If a partial build resolves an exact reactor release version from the pool,
+Cacheteria warns once per coordinate. Maven can still use that published
+artifact: use `-pl ... -am` or install the matching sources in this worktree
+first. The warning covers projects visible in Maven's reactor, not unrelated
+standalone invocations.
+
 ## GitHub Actions
 
 The [setup action](.github/actions/setup-cacheteria/action.yml) exports

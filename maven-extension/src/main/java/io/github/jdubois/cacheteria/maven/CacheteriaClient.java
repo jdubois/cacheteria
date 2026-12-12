@@ -48,6 +48,8 @@ public class CacheteriaClient {
     final AtomicInteger restoredFiles = new AtomicInteger();
     final Set<String> reactorGroups = ConcurrentHashMap.newKeySet();
     final Set<String> reactorGAs = ConcurrentHashMap.newKeySet();
+    final Set<String> reactorVersions = ConcurrentHashMap.newKeySet();
+    private final Set<String> warnedCollisions = ConcurrentHashMap.newKeySet();
     final Set<Path> reactorBasedirs = ConcurrentHashMap.newKeySet();
     final Set<String> remoteRepos = ConcurrentHashMap.newKeySet();
 
@@ -219,6 +221,16 @@ public class CacheteriaClient {
         return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
     }
 
+    boolean firstPoolCollision(String gav, File file) {
+        String pool = poolDir;
+        return pool != null
+                && file != null
+                && reactorVersions.contains(gav)
+                && Path.of(ConfigNormalizer.canonical(file))
+                        .startsWith(Path.of(ConfigNormalizer.canonical(new File(pool))))
+                && warnedCollisions.add(gav);
+    }
+
     static String prop(Properties user, Properties sys, String key, String def) {
         String v = user != null ? user.getProperty(key) : null;
         if (v == null && sys != null) {
@@ -350,6 +362,8 @@ public class CacheteriaClient {
         downloaded = false;
         reactorGroups.clear();
         reactorGAs.clear();
+        reactorVersions.clear();
+        warnedCollisions.clear();
         reactorBasedirs.clear();
         remoteRepos.clear();
         enabled = null;

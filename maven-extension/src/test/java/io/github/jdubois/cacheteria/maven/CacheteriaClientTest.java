@@ -1,12 +1,29 @@
 package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+
+    @Test
+    void warnsOncePerMatchingReactorVersionResolvedFromPool(@TempDir Path store) {
+        CacheteriaClient client = new CacheteriaClient();
+        String gav = "demo:core:2.7.0";
+        client.poolDir = store.resolve("m2").toString();
+        client.reactorVersions.add(gav);
+        var jar = store.resolve("m2/demo/core/2.7.0/core-2.7.0.jar").toFile();
+        assertFalse(client.firstPoolCollision("demo:core:2.6.0", jar));
+        assertFalse(client.firstPoolCollision(
+                gav, store.resolve("m2-overlay/core.jar").toFile()));
+        assertTrue(client.firstPoolCollision(gav, jar));
+        assertFalse(client.firstPoolCollision(gav, jar));
+    }
 
     @Test
     void parsesEscapedWindowsPathsAndCounters() {
