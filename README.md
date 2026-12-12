@@ -2,31 +2,37 @@
 
 **A shared build cache for Maven. Built in Rust, served locally.**
 
-Cacheteria reuses individual Maven build steps across builds and git worktrees.
-A small Java core extension coordinates Maven; a Rust engine fingerprints inputs
-and stores compressed outputs on disk. The store survives restarts and can be
-archived with GitHub Actions' cache.
+Cacheteria reuses individual Maven build steps across builds and git worktrees,
+and isolates per-worktree local Maven repositories over a shared release pool.
+A small Java core extension coordinates Maven; a Rust engine fingerprints inputs,
+manages content-addressed outputs and promotes verified remote dependencies.
+The store survives restarts and can be archived with GitHub Actions' cache.
 
-> **Experimental prototype.** Only compiler `compile`, compiler `testCompile`
-> and Surefire `test` are cached. Hidden inputs and plugin side effects are not
-> fully modeled. Use only with trusted projects and cache writers, and compare
-> against uncached builds before relying on results. See [limitations](#limitations).
+> **Experimental prototype.** Only compiler `compile`, compiler `testCompile`,
+> Surefire `test`, and JAR `jar`/`test-jar` are cached. Hidden inputs and plugin
+> side effects are not fully modeled. Use only with trusted projects and cache
+> writers, and compare against uncached builds before relying on results.
+> See [limitations](#limitations).
 
 ## Why Cacheteria?
 
 - **Per-step reuse:** a source edit that produces identical bytecode need not
-  invalidate downstream compilation and tests.
-- **Worktree-friendly:** location-independent keys and a machine-local shared
-  store let developers and parallel agents reuse the same outputs.
-- **Persistent and inspectable:** content-addressed, zstd-compressed files,
-  integrity checks, miss explanations and size-bounded garbage collection.
+  invalidate downstream compilation, tests and JAR packaging.
+- **Zero-config worktree isolation:** each Git worktree automatically gets an
+  isolated local Maven repository overlay (`worktrees/<id>/m2`) backed by one
+  shared, checksum-verified third-party release pool (`m2/`), preventing
+  cross-worktree `mvn install` collisions without duplicating dependencies.
+- **Copy-on-write archives:** JAR outputs and pooled release dependencies use raw
+  storage with OS CoW (`clonefile` on macOS APFS, reflinks on Linux where
+  supported) and worktree-aware garbage collection.
+- **Persistent and inspectable:** content-addressed files, integrity checks,
+  miss explanations and size-bounded garbage collection.
 - **No remote cache server:** a local process communicates with Maven over JSON
   lines, either privately (stdin/stdout) or through one shared per-machine
   instance on a Unix domain socket (no TCP port).
 
-This is a **build-output cache**, not a replacement for Maven's dependency cache
-in `~/.m2`, and not a Maven daemon. The optional shared instance below only
-serves cache lookups; it does not run builds.
+The optional shared instance below only serves cache and pool operations; it
+does not run builds.
 
 ## Quick start
 
@@ -55,8 +61,9 @@ In the Maven project you want to cache, merge this into `.mvn/extensions.xml`:
 ```
 
 ```sh
+"$CACHETERIA_BIN" seed-pool   # optional: one-time import of verified releases from ~/.m2/repository
 mvn clean verify
-mvn clean verify  # reuses eligible steps from the first build
+mvn clean verify              # reuses eligible steps and pooled dependencies across worktrees
 "$CACHETERIA_BIN" stats
 "$CACHETERIA_BIN" gc --max-size 2G
 ```
@@ -102,16 +109,24 @@ The instance requires a Unix platform; the socket path is limited to about
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `-Dcacheteria.enabled=false` | enabled | Run Maven without caching |
+| `-Dcacheteria.enabled=false` | enabled | Run Maven without caching or worktree repository isolation |
+| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | `true` locally, `false` when `CI`/`GITHUB_ACTIONS` is set | Disable per-worktree local repository isolation and release pooling |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
-variables. Engine startup failures log a warning and leave Maven running uncached.
-Use separate stores for unrelated trust boundaries. Stop builds using a store
-before running the destructive `clear` command.
+variables; an explicit `-Dmaven.repo.local=...` or custom `settings.xml`
+`<localRepository>` overrides worktree repository redirection unless
+`cacheteria.repo=true` is set explicitly. Note that `mvn install` under worktree
+isolation writes to that worktree's private overlay rather than `~/.m2/repository`
+(pass `-Dcacheteria.repo=false` to publish across unrelated local repositories).
+External scripts that need to hold a worktree lease outside Maven's extension
+lifecycle can run `"$CACHETERIA_BIN" exec -- <command>`. Engine startup failures
+log a warning and leave Maven running uncached. Use separate stores for
+unrelated trust boundaries. Stop builds using a store before running the
+destructive `clear` command.
 
 ## GitHub Actions
 
@@ -202,12 +217,12 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
 The Apache Maven Build Cache Extension already supports shared local stores and
 worktree reuse. Cacheteria explores finer-grained, output-based reuse instead:
 
-| Six-module fixture | Apache extension 1.3.0 | Original Cacheteria prototype |
+| Six-module fixture | Apache extension 1.3.0 | Cacheteria prototype |
 |---|---|---|
-| Warm build in another worktree | 6/6 modules reused | 18/18 steps reused |
-| Comment-only change in root module | 0/6 modules reused | 17/18 steps reused |
-| Test-only change in root module | 0/6 modules reused | 17/18 steps reused |
-| Concurrent worktree builds | supported | passed fixture |
+| Warm build in another worktree | 6/6 modules reused | 24/24 steps reused |
+| Comment-only change in root module | 0/6 modules reused | 23/24 steps reused |
+| Test-only change in root module | 0/6 modules reused | 23/24 steps reused |
+| Concurrent worktree builds & `install` isolation | build cache supported | passed fixture |
 
 These are exploratory fixture results, not a general performance claim.
 Contributing the techniques upstream remains an alternative to maintaining a

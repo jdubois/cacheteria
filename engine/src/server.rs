@@ -1,18 +1,21 @@
 use crate::hash::{Component, Hasher, SharedMemo};
+use crate::pool::{open_repo, promote_overlay};
 use crate::store::{
-    FileEntry, Manifest, Snapshot, Store, changed_files, par_map_init, snapshot, validate_rel_path,
+    Encoding, FileEntry, Manifest, Snapshot, Store, changed_files, encoding_for, par_map_init,
+    snapshot, validate_rel_path,
 };
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// One request per line on stdin, one JSON response per line on stdout.
 #[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase")]
+#[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     /// Compute the key for an action and try to restore its outputs under `base`.
     Lookup {
@@ -33,6 +36,15 @@ enum Request {
         #[serde(default)]
         state: Vec<String>,
     },
+    /// Initialize the worktree-isolated Maven local repository overlay + shared tail pool.
+    RepoOpen { worktree: PathBuf },
+    /// Promote checksum-verified remote releases from the opened overlay into `<store>/m2`.
+    RepoPromote {
+        #[serde(default)]
+        reactor_groups: Vec<String>,
+        #[serde(default)]
+        remote_repos: Vec<String>,
+    },
 }
 
 struct PendingLookup {
@@ -48,6 +60,7 @@ pub struct Server {
     hasher: Hasher,
     snapshots: HashMap<u64, (Vec<PathBuf>, Snapshot)>,
     keys: HashMap<String, PendingLookup>,
+    repo_session: Option<(String, File)>,
     next: u64,
 }
 
@@ -59,6 +72,7 @@ impl Server {
             hasher,
             snapshots: HashMap::new(),
             keys: HashMap::new(),
+            repo_session: None,
             next: 1,
         }
     }
@@ -70,6 +84,7 @@ impl Server {
             hasher,
             snapshots: HashMap::new(),
             keys: HashMap::new(),
+            repo_session: None,
             next: 1,
         }
     }
@@ -186,10 +201,23 @@ impl Server {
                     &changed,
                     || Ok(zstd::bulk::Compressor::new(3)?),
                     |comp, (abs, rel)| {
-                        let data = std::fs::read(abs)?;
                         let meta = std::fs::metadata(abs)?;
-                        let hash = blake3::hash(&data).to_hex().to_string();
-                        store.put_blob_bytes(&hash, &data, comp)?;
+                        let encoding = encoding_for(abs, meta.len());
+                        let hash = match encoding {
+                            Encoding::Zstd => {
+                                let data = std::fs::read(abs)?;
+                                let h = blake3::hash(&data).to_hex().to_string();
+                                store.put_blob_bytes(&h, &data, comp)?;
+                                h
+                            }
+                            Encoding::Raw => {
+                                let mut h = blake3::Hasher::new();
+                                h.update_mmap(abs)?;
+                                let hex = h.finalize().to_hex().to_string();
+                                store.put_raw_blob(&hex, abs)?;
+                                hex
+                            }
+                        };
                         #[cfg(unix)]
                         let executable = {
                             use std::os::unix::fs::PermissionsExt;
@@ -200,8 +228,9 @@ impl Server {
                         Ok(FileEntry {
                             path: rel.clone(),
                             hash,
-                            size: data.len() as u64,
+                            size: meta.len(),
                             executable,
+                            encoding,
                         })
                     },
                 )?;
@@ -215,6 +244,44 @@ impl Server {
                 })?;
                 self.hasher.invalidate_under(&base);
                 Ok(json!({ "stored": n }))
+            }
+            Request::RepoOpen { worktree } => {
+                let opened = open_repo(&self.store.root, &worktree)?;
+                let id = opened.id;
+                let overlay = opened.overlay;
+                let pool = opened.pool;
+                self.repo_session = Some((id.clone(), opened.lease));
+                Ok(json!({
+                    "worktree_id": id,
+                    "overlay": overlay,
+                    "pool": pool,
+                }))
+            }
+            Request::RepoPromote {
+                reactor_groups,
+                remote_repos,
+            } => {
+                let Some((wt_id, lease)) = self.repo_session.take() else {
+                    return Ok(json!({
+                        "promoted": 0,
+                        "promoted_bytes": 0,
+                        "reclaimed": 0,
+                        "conflicts": 0,
+                    }));
+                };
+                let st = promote_overlay(
+                    &self.store.root,
+                    &wt_id,
+                    &reactor_groups,
+                    &remote_repos,
+                    Some(lease),
+                )?;
+                Ok(json!({
+                    "promoted": st.promoted_files,
+                    "promoted_bytes": st.promoted_bytes,
+                    "reclaimed": st.reclaimed_files,
+                    "conflicts": st.conflicts,
+                }))
             }
         }
     }

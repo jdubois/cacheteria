@@ -27,7 +27,7 @@ final class ConfigNormalizer {
 
     private ConfigNormalizer() {}
 
-    static String normalize(MojoExecution m, MavenSession session, MavenProject p)
+    static String normalize(MojoExecution m, MavenSession session, MavenProject p, CacheteriaClient client)
             throws ExpressionEvaluationException {
         Xpp3Dom dom = m.getConfiguration();
         if (dom == null) {
@@ -40,10 +40,10 @@ final class ConfigNormalizer {
             walk(child, "", ev, session, p, surefire, lines);
         }
         lines.sort(Comparator.naturalOrder());
-        return relativize(String.join("\n", lines), session, p);
+        return relativize(String.join("\n", lines), session, p, client);
     }
 
-    static String normalizeUserProperties(MavenSession session, MavenProject p) {
+    static String normalizeUserProperties(MavenSession session, MavenProject p, CacheteriaClient client) {
         Properties user = session.getUserProperties();
         if (user == null || user.isEmpty()) {
             return "";
@@ -56,7 +56,7 @@ final class ConfigNormalizer {
             lines.add(name + "=" + user.getProperty(name, ""));
         }
         lines.sort(Comparator.naturalOrder());
-        return relativize(String.join("\n", lines), session, p);
+        return relativize(String.join("\n", lines), session, p, client);
     }
 
     static boolean hasValue(MojoExecution mojo, MavenSession session, String parameter)
@@ -343,14 +343,23 @@ final class ConfigNormalizer {
         return "<" + v.getClass().getName() + ">";
     }
 
-    static String relativize(String s, MavenSession session, MavenProject p) {
+    static String relativize(String s, MavenSession session, MavenProject p, CacheteriaClient client) {
+        File localRepo = session.getRepositorySession().getLocalRepository().getBasedir();
         List<String[]> repl = new ArrayList<>();
+        addRoot(repl, canonical(p.getBasedir()), "$BASEDIR");
         addRoot(repl, p.getBasedir().getAbsolutePath(), "$BASEDIR");
+        addRoot(repl, canonical(new File(rootDir(session))), "$ROOT");
         addRoot(repl, rootDir(session), "$ROOT");
-        addRoot(
-                repl,
-                session.getRepositorySession().getLocalRepository().getBasedir().getAbsolutePath(),
-                "$M2");
+        addRoot(repl, canonical(localRepo), "$M2");
+        addRoot(repl, localRepo.getAbsolutePath(), "$M2");
+        if (client != null && client.overlayDir != null) {
+            addRoot(repl, canonical(new File(client.overlayDir)), "$M2");
+            addRoot(repl, client.overlayDir, "$M2");
+        }
+        if (client != null && client.poolDir != null) {
+            addRoot(repl, canonical(new File(client.poolDir)), "$M2");
+            addRoot(repl, client.poolDir, "$M2");
+        }
         addRoot(repl, System.getProperty("user.home"), "$HOME");
         // Longest path first so nested roots (e.g. $BASEDIR inside $ROOT, or $M2 inside $ROOT) win.
         repl.sort((a, b) -> Integer.compare(b[0].length(), a[0].length()));
@@ -358,6 +367,14 @@ final class ConfigNormalizer {
             s = replaceAtPathBoundaries(s, r[0], r[1]);
         }
         return s;
+    }
+
+    static String canonical(File f) {
+        try {
+            return f.getCanonicalPath();
+        } catch (Exception e) {
+            return f.getAbsolutePath();
+        }
     }
 
     private static void addRoot(List<String[]> out, String rawPath, String placeholder) {

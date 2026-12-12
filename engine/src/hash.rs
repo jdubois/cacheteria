@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use walkdir::WalkDir;
 
 /// Key namespace; bump whenever key inputs, normalization, or manifest semantics change.
-const KEY_NAMESPACE: &[u8] = b"cacheteria-v3\0";
+const KEY_NAMESPACE: &[u8] = b"cacheteria-v4\0";
 /// Archive-digest namespace for the persistent `jar/` store index.
 const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v3\0";
 /// Stat-stamp namespaces for non-racy local file/archive fast-path lookups.
@@ -523,7 +523,7 @@ fn compute_raw_file_hash(
     path: &Path,
     stamp: &FileStamp,
     now: SystemTime,
-    store: Option<&Store>,
+    #[cfg_attr(not(unix), allow(unused_variables))] store: Option<&Store>,
     shared: Option<&SharedMemo>,
 ) -> Result<String> {
     let non_racy = stamp.is_non_racy(now);

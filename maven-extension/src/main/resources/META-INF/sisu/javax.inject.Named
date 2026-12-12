@@ -1,3 +1,4 @@
 io.github.jdubois.cacheteria.maven.CacheteriaClient
+io.github.jdubois.cacheteria.maven.CacheteriaEventSpy
 io.github.jdubois.cacheteria.maven.CacheteriaMojosExecutionStrategy
 io.github.jdubois.cacheteria.maven.CacheteriaLifecycleParticipant

@@ -1,19 +1,20 @@
 package io.github.jdubois.cacheteria.maven;
 
+import java.nio.file.Path;
+import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.AbstractMavenLifecycleParticipant;
+import org.apache.maven.artifact.repository.ArtifactRepository;
 import org.apache.maven.execution.MavenSession;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.maven.project.MavenProject;
 
-/** Prints a cache summary and stops the engine at the end of the build. */
+/** Records reactor project coordinates/repositories and finalizes the session at build end. */
 @Named("cacheteria")
 @Singleton
 public class CacheteriaLifecycleParticipant extends AbstractMavenLifecycleParticipant {
 
-    private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
     private final CacheteriaClient client;
 
     @Inject
@@ -22,18 +23,32 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
     }
 
     @Override
-    public void afterSessionEnd(MavenSession session) {
-        int hits = client.hits.get();
-        int misses = client.misses.get();
-        int bypassed = client.bypassed.get();
-        if (hits + misses > 0) {
-            String extra = bypassed > 0 ? ", " + bypassed + " bypassed" : "";
-            LOG.info(
-                    "[cacheteria] {} hits, {} misses{} ({}% hit rate), {} files restored",
-                    hits, misses, extra, 100 * hits / (hits + misses), client.restoredFiles.get());
-        } else if (bypassed > 0) {
-            LOG.info("[cacheteria] 0 hits, 0 misses, {} bypassed", bypassed);
+    public void afterProjectsRead(MavenSession session) {
+        List<MavenProject> all = session.getAllProjects() != null ? session.getAllProjects() : session.getProjects();
+        for (MavenProject p : all) {
+            client.reactorGroups.add(p.getGroupId());
+            client.reactorGAs.add(p.getGroupId() + ":" + p.getArtifactId());
+            if (p.getBasedir() != null) {
+                client.reactorBasedirs.add(Path.of(ConfigNormalizer.canonical(p.getBasedir())));
+            }
+            recordRepos(p.getRemoteArtifactRepositories());
+            recordRepos(p.getPluginArtifactRepositories());
         }
-        client.close();
+    }
+
+    @Override
+    public void afterSessionEnd(MavenSession session) {
+        client.finishSession();
+    }
+
+    private void recordRepos(List<ArtifactRepository> repos) {
+        if (repos == null) {
+            return;
+        }
+        for (ArtifactRepository repo : repos) {
+            if (repo != null && repo.getId() != null && repo.getUrl() != null) {
+                client.remoteRepos.add(repo.getId() + "=" + repo.getUrl());
+            }
+        }
     }
 }

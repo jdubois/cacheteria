@@ -8,11 +8,13 @@ import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
@@ -24,6 +26,7 @@ import org.apache.maven.execution.MavenSession;
 import org.apache.maven.execution.scope.internal.MojoExecutionScope;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.DependencyManagement;
+import org.apache.maven.model.Organization;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.PluginParameterExpressionEvaluator;
 import org.apache.maven.project.MavenProject;
@@ -48,7 +51,9 @@ import org.eclipse.aether.resolution.DependencyResult;
 enum Rule {
     COMPILE("maven-compiler-plugin", "compile"),
     TEST_COMPILE("maven-compiler-plugin", "testCompile"),
-    SUREFIRE("maven-surefire-plugin", "test");
+    SUREFIRE("maven-surefire-plugin", "test"),
+    JAR("maven-jar-plugin", "jar"),
+    TEST_JAR("maven-jar-plugin", "test-jar");
 
     private static final Set<String> UNSUPPORTED_COMPILER_FLAGS = Set.of(
             "-d",
@@ -89,24 +94,132 @@ enum Rule {
         return null;
     }
 
+    boolean isJar() {
+        return this == JAR || this == TEST_JAR;
+    }
+
     void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
         if (version == null || !version.startsWith("3.")) {
             throw new IllegalStateException("unsupported plugin version: " + version);
         }
-        Path basedir = p.getBasedir().toPath().toAbsolutePath().normalize();
+        Path basedir = Path.of(ConfigNormalizer.canonical(p.getBasedir()));
         for (File outDir : outputs(mojo, session, p)) {
-            Path norm = outDir.toPath().toAbsolutePath().normalize();
+            Path norm = Path.of(ConfigNormalizer.canonical(outDir));
             if (!norm.startsWith(basedir)) {
                 throw new IllegalStateException("output directory outside module basedir: " + outDir);
             }
+        }
+        if (isJar()) {
+            checkJarCacheable(mojo, session, p);
+            return;
         }
         if (this != SUREFIRE) {
             checkCompilerCacheable(mojo, session, p);
             return;
         }
         checkSurefireCacheable(mojo, session, p);
+    }
+
+    private void checkJarCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
+            throws ExpressionEvaluationException {
+        if ("pom".equals(p.getPackaging())) {
+            throw new IllegalStateException("pom packaging skipped for jar cache");
+        }
+        if (ConfigNormalizer.evalBoolean(mojo, session, "useDefaultManifestFile", false)) {
+            throw new IllegalStateException("deprecated useDefaultManifestFile set");
+        }
+        if (ConfigNormalizer.evalBoolean(mojo, session, "skipIfEmpty", false)) {
+            throw new IllegalStateException("skipIfEmpty jar configuration runs uncached");
+        }
+        if (this == TEST_JAR && ConfigNormalizer.evalBoolean(mojo, session, "skip", false)) {
+            throw new IllegalStateException("test-jar skipped");
+        }
+        Xpp3Dom dom = mojo.getConfiguration();
+        Xpp3Dom archive = dom != null ? dom.getChild("archive") : null;
+        if (archive != null && archive.getChild("pomPropertiesFile") != null) {
+            throw new IllegalStateException("custom archive.pomPropertiesFile runs uncached");
+        }
+        if (archive != null && archive.getChild("manifestFile") != null) {
+            File mf = evalArchiveManifestFile(mojo, session, p, archive.getChild("manifestFile"));
+            if (mf == null || !mf.isFile()) {
+                throw new IllegalStateException("configured manifestFile does not exist");
+            }
+        }
+        boolean attach = isJarAttached(mojo, session);
+        String classifier = effectiveJarClassifier(mojo, session);
+        if (attach
+                && classifier.isEmpty()
+                && p.getArtifact() != null
+                && p.getArtifact().getFile() != null
+                && p.getArtifact().getFile().isFile()) {
+            throw new IllegalStateException("project main artifact file is already set");
+        }
+        File classesDir = jarClassesDir(mojo, session, p);
+        if (!classesDir.isDirectory()) {
+            throw new IllegalStateException("classes directory does not exist: " + classesDir);
+        }
+    }
+
+    private boolean isJarAttached(MojoExecution mojo, MavenSession session) throws ExpressionEvaluationException {
+        boolean hasAttachParam = mojo.getMojoDescriptor() != null
+                && mojo.getMojoDescriptor().getParameterMap() != null
+                && mojo.getMojoDescriptor().getParameterMap().containsKey("attach");
+        return !hasAttachParam || ConfigNormalizer.evalBoolean(mojo, session, "attach", true);
+    }
+
+    private String effectiveJarClassifier(MojoExecution mojo, MavenSession session)
+            throws ExpressionEvaluationException {
+        String c = ConfigNormalizer.evalString(mojo, session, "classifier");
+        if (c == null) {
+            return this == TEST_JAR ? "tests" : "";
+        }
+        return c.trim();
+    }
+
+    private File jarClassesDir(MojoExecution mojo, MavenSession session, MavenProject p)
+            throws ExpressionEvaluationException {
+        return this == TEST_JAR
+                ? ConfigNormalizer.evalFile(
+                        mojo,
+                        session,
+                        p,
+                        "testClassesDirectory",
+                        new File(p.getBuild().getTestOutputDirectory()))
+                : ConfigNormalizer.evalFile(
+                        mojo,
+                        session,
+                        p,
+                        "classesDirectory",
+                        new File(p.getBuild().getOutputDirectory()));
+    }
+
+    private static File evalArchiveManifestFile(
+            MojoExecution mojo, MavenSession session, MavenProject p, Xpp3Dom manifestFileNode)
+            throws ExpressionEvaluationException {
+        String raw = manifestFileNode.getValue() != null
+                ? manifestFileNode.getValue()
+                : manifestFileNode.getAttribute("default-value");
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        PluginParameterExpressionEvaluator ev = new PluginParameterExpressionEvaluator(session, mojo);
+        try {
+            Object v = ev.evaluate(raw);
+            if (v == null) {
+                return null;
+            }
+            if (v instanceof File f) {
+                return ConfigNormalizer.alignToBase(f, p.getBasedir());
+            }
+            if (v instanceof Path path) {
+                return ConfigNormalizer.alignToBase(path.toFile(), p.getBasedir());
+            }
+            return ConfigNormalizer.alignToBase(new File(v.toString().trim()), p.getBasedir());
+        } catch (Exception e) {
+            throw new ExpressionEvaluationException(raw, e);
+        }
     }
 
     private void checkCompilerCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
@@ -314,7 +427,7 @@ enum Rule {
             tc = lookupBuildContextToolchain(mojo, session, p, toolchainManager, mojoScope);
         }
         if (tc != null) {
-            String tool = tc.findTool(this == SUREFIRE ? "java" : "javac");
+            String tool = tc.findTool(this == SUREFIRE ? "java" : (isJar() ? "jar" : "javac"));
             if (tool == null) {
                 throw new IllegalStateException("JDK toolchain missing executable");
             }
@@ -389,6 +502,21 @@ enum Rule {
 
     List<File> sources(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         Set<File> files = new LinkedHashSet<>();
+        if (isJar()) {
+            files.add(jarClassesDir(mojo, session, p));
+            if (p.getFile() != null) {
+                files.add(p.getFile());
+            }
+            Xpp3Dom dom = mojo.getConfiguration();
+            Xpp3Dom archive = dom != null ? dom.getChild("archive") : null;
+            if (archive != null && archive.getChild("manifestFile") != null) {
+                File mf = evalArchiveManifestFile(mojo, session, p, archive.getChild("manifestFile"));
+                if (mf != null) {
+                    files.add(mf);
+                }
+            }
+            return new ArrayList<>(files);
+        }
         if (this == COMPILE || this == TEST_COMPILE) {
             List<String> configured = ConfigNormalizer.evalStringList(mojo, session, "compileSourceRoots");
             List<String> roots = !configured.isEmpty()
@@ -426,7 +554,7 @@ enum Rule {
 
     List<File> outputResources(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
-        if (this == SUREFIRE) {
+        if (this == SUREFIRE || isJar()) {
             return List.of();
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -449,7 +577,7 @@ enum Rule {
      * the classpath before omitting non-javac resources.
      */
     boolean isCompileOnlyClasspathSafe(MojoExecution mojo, MavenSession session) throws ExpressionEvaluationException {
-        if (this == SUREFIRE) {
+        if (this == SUREFIRE || isJar()) {
             return false;
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -511,7 +639,8 @@ enum Rule {
         List<String> cp =
                 switch (this) {
                     case COMPILE -> new ArrayList<>(p.getCompileClasspathElements());
-                    case TEST_COMPILE, SUREFIRE -> new ArrayList<>(p.getTestClasspathElements());
+                    case JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
+                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> new ArrayList<>(p.getTestClasspathElements());
                 };
         if (this == COMPILE || this == TEST_COMPILE) {
             File effectiveOut = outputs(mojo, session, p).get(0);
@@ -524,6 +653,11 @@ enum Rule {
                         this == COMPILE
                                 ? p.getBuild().getOutputDirectory()
                                 : p.getBuild().getTestOutputDirectory());
+            }
+        } else if (isJar()) {
+            cp.remove(p.getBuild().getOutputDirectory());
+            if (this == TEST_JAR) {
+                cp.remove(p.getBuild().getTestOutputDirectory());
             }
         } else {
             File defaultClasses = new File(p.getBuild().getOutputDirectory());
@@ -575,7 +709,7 @@ enum Rule {
 
     List<File> processorClasspath(MojoExecution mojo, MavenSession session, MavenProject p, RepositorySystem repoSystem)
             throws ExpressionEvaluationException, DependencyResolutionException {
-        if (this == SUREFIRE) {
+        if (this == SUREFIRE || isJar()) {
             return List.of();
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -697,16 +831,32 @@ enum Rule {
 
     /**
      * Fail-safe against false hits: every declared dependency in scope must be on the resolved
-     * artifact list with an existing file, distinguishing classifiers and {@code test-jar}s.
+     * artifact list with an existing file, distinguishing classifiers and {@code test-jar}s, and
+     * when worktree repository isolation is active no reactor artifact may resolve outside the
+     * reactor or current worktree overlay.
      */
-    void checkDependenciesResolved(MavenProject p) {
-        Set<String> scopes = this == COMPILE
-                ? Set.of("compile", "provided", "system")
-                : Set.of("compile", "provided", "system", "runtime", "test");
+    void checkDependenciesResolved(MavenSession session, MavenProject p, CacheteriaClient client) {
+        Set<String> scopes =
+                switch (this) {
+                    case COMPILE -> Set.of("compile", "provided", "system");
+                    case JAR -> Set.of("compile", "provided", "system", "runtime");
+                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> Set.of("compile", "provided", "system", "runtime", "test");
+                };
+        Path rootNorm = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
+        Path overlayNorm =
+                client.overlayDir != null ? Path.of(ConfigNormalizer.canonical(new File(client.overlayDir))) : null;
         Set<String> resolved = new HashSet<>();
         for (Artifact a : p.getArtifacts()) {
             if (a.getFile() != null && a.getFile().exists()) {
                 resolved.add(depKey(a.getGroupId(), a.getArtifactId(), a.getType(), a.getClassifier()));
+                if (overlayNorm != null && client.reactorGAs.contains(a.getGroupId() + ":" + a.getArtifactId())) {
+                    Path af = Path.of(ConfigNormalizer.canonical(a.getFile()));
+                    boolean inReactor = af.startsWith(rootNorm)
+                            || client.reactorBasedirs.stream().anyMatch(af::startsWith);
+                    if (!inReactor && !af.startsWith(overlayNorm)) {
+                        throw new IllegalStateException("reactor dependency resolved outside worktree: " + a.getId());
+                    }
+                }
             }
         }
         for (Dependency d : p.getDependencies()) {
@@ -777,6 +927,72 @@ enum Rule {
                         mojo, session, p, "reportsDirectory", new File(target, "surefire-reports"));
                 yield List.of(reportsOut);
             }
+            case JAR, TEST_JAR -> {
+                File outDir = ConfigNormalizer.evalFile(mojo, session, p, "outputDirectory", target);
+                // `finalName` is readonly in maven-jar-plugin (`<editable>false</editable>`).
+                String finalName = p.getBuild().getFinalName();
+                String classifier = effectiveJarClassifier(mojo, session);
+                String suffix = classifier.isEmpty() ? "" : "-" + classifier;
+                yield List.of(new File(outDir, finalName + suffix + ".jar"));
+            }
         };
+    }
+
+    String jarMetadata(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
+        String ts = CacheteriaClient.prop(
+                session,
+                "project.build.outputTimestamp",
+                p.getProperties().getProperty("project.build.outputTimestamp", ""));
+        String multiRelease = CacheteriaClient.prop(
+                session,
+                "maven.jar.detectMultiReleaseJar",
+                p.getProperties().getProperty("maven.jar.detectMultiReleaseJar", ""));
+        Organization org = p.getOrganization();
+        String orgSpec =
+                org != null ? Objects.toString(org.getName(), "") + "|" + Objects.toString(org.getUrl(), "") : "";
+        String mavenVer = session.getSystemProperties().getProperty("maven.version", "");
+        boolean attach = isJarAttached(mojo, session);
+        Collection<Artifact> arts = this == TEST_JAR ? p.getTestArtifacts() : p.getRuntimeArtifacts();
+        List<String> coords = new ArrayList<>();
+        if (arts != null) {
+            for (Artifact a : arts) {
+                String fn = a.getFile() != null ? a.getFile().getName() : "";
+                coords.add(a.getGroupId()
+                        + ":"
+                        + a.getArtifactId()
+                        + ":"
+                        + Objects.toString(a.getBaseVersion(), "")
+                        + ":"
+                        + Objects.toString(a.getVersion(), "")
+                        + ":"
+                        + Objects.toString(a.getType(), "")
+                        + ":"
+                        + Objects.toString(a.getClassifier(), "")
+                        + ":"
+                        + fn);
+            }
+        }
+        return "project="
+                + p.getGroupId()
+                + ":"
+                + p.getArtifactId()
+                + ":"
+                + p.getVersion()
+                + ":"
+                + Objects.toString(p.getName(), "")
+                + ":"
+                + Objects.toString(p.getUrl(), "")
+                + "\norg="
+                + orgSpec
+                + "\nmavenVersion="
+                + mavenVer
+                + "\nattach="
+                + attach
+                + "\ndetectMultiReleaseJar="
+                + Objects.toString(multiRelease, "")
+                + "\noutputTimestamp="
+                + Objects.toString(ts, "")
+                + "\nartifactCoords="
+                + String.join(",", coords);
     }
 }

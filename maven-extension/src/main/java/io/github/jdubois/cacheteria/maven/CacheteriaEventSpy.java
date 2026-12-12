@@ -1,0 +1,102 @@
+package io.github.jdubois.cacheteria.maven;
+
+import java.io.File;
+import java.util.Properties;
+import javax.inject.Inject;
+import javax.inject.Named;
+import javax.inject.Singleton;
+import org.apache.maven.artifact.repository.ArtifactRepository;
+import org.apache.maven.eventspy.AbstractEventSpy;
+import org.apache.maven.execution.MavenExecutionRequest;
+import org.apache.maven.execution.MavenExecutionResult;
+import org.apache.maven.repository.RepositorySystem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Configures a per-worktree local Maven repository overlay backed by Cacheteria's shared read-only
+ * release pool before Maven builds its {@code RepositorySystemSession}, and promotes verified
+ * remote releases when the build finishes.
+ */
+@Named("cacheteria")
+@Singleton
+public class CacheteriaEventSpy extends AbstractEventSpy {
+
+    private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
+
+    private final CacheteriaClient client;
+    private final RepositorySystem repositorySystem;
+
+    @Inject
+    public CacheteriaEventSpy(CacheteriaClient client, RepositorySystem repositorySystem) {
+        this.client = client;
+        this.repositorySystem = repositorySystem;
+    }
+
+    @Override
+    public void onEvent(Object event) {
+        if (event instanceof MavenExecutionRequest request) {
+            configureRepository(request);
+        } else if (event instanceof MavenExecutionResult result) {
+            client.finishSession();
+        }
+    }
+
+    @Override
+    public void close() {
+        client.finishSession();
+    }
+
+    private void configureRepository(MavenExecutionRequest request) {
+        try {
+            recordRemoteRepos(request.getRemoteRepositories());
+            recordRemoteRepos(request.getPluginArtifactRepositories());
+            File root = request.getMultiModuleProjectDirectory();
+            if (root == null) {
+                root = request.getBaseDirectory() != null ? new File(request.getBaseDirectory()) : new File(".");
+            }
+            CacheteriaClient.Response r = client.openRepo(request, root);
+            if (r == null || r.overlay == null || r.pool == null) {
+                return;
+            }
+            File overlay = new File(r.overlay);
+            request.setLocalRepositoryPath(overlay);
+            request.setLocalRepository(repositorySystem.createLocalRepository(overlay));
+
+            Properties user = request.getUserProperties();
+            Properties sys = request.getSystemProperties();
+            String existingTail = CacheteriaClient.prop(user, sys, "maven.repo.local.tail", null);
+            String tail = (existingTail == null || existingTail.isBlank()) ? r.pool : r.pool + "," + existingTail;
+
+            // User properties are promoted by Surefire/Failsafe into forked test JVMs (e.g. @QuarkusTest).
+            user.setProperty("maven.repo.local", r.overlay);
+            user.setProperty("maven.repo.local.tail", tail);
+            user.setProperty("maven.repo.local.tail.ignoreAvailability", "false");
+            if (CacheteriaClient.prop(user, sys, "aether.installer.hardLink", null) == null) {
+                user.setProperty("aether.installer.hardLink", "false");
+            }
+            if (CacheteriaClient.prop(user, sys, "aether.syncContext.named.factory", null) == null) {
+                user.setProperty("aether.syncContext.named.factory", "file-lock");
+                if (CacheteriaClient.prop(user, sys, "aether.syncContext.named.nameMapper", null) == null) {
+                    user.setProperty("aether.syncContext.named.nameMapper", "file-gav");
+                }
+            }
+            LOG.info("[cacheteria] worktree repo {} (shared pool {})", r.overlay, r.pool);
+        } catch (Exception e) {
+            LOG.warn(
+                    "[cacheteria] worktree repository isolation disabled ({}); falling back to Maven default local repository",
+                    e.getMessage());
+        }
+    }
+
+    private void recordRemoteRepos(java.util.List<ArtifactRepository> repos) {
+        if (repos == null) {
+            return;
+        }
+        for (ArtifactRepository repo : repos) {
+            if (repo != null && repo.getId() != null && repo.getUrl() != null) {
+                client.remoteRepos.add(repo.getId() + "=" + repo.getUrl());
+            }
+        }
+    }
+}
