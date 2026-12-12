@@ -1,5 +1,5 @@
 use cacheteria::server::Server;
-use cacheteria::store::Store;
+use cacheteria::store::{FileEntry, Manifest, Store};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -37,6 +37,45 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
         json!({"op":"save","id":"g:a:compiler:compile:default","key":l["key"],"base":base,"snapshot":snap["snapshot"]}),
     );
     l
+}
+
+#[test]
+fn corrupt_small_action_leaves_existing_outputs_untouched() {
+    let cache = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().into()).unwrap();
+    let mut files = vec![];
+    for (name, bytes) in [("A", b"a"), ("B", b"b")] {
+        let src = cache.path().join(name);
+        fs::write(&src, bytes).unwrap();
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        store.put_blob(&hash, &src).unwrap();
+        files.push(FileEntry {
+            path: name.into(),
+            hash,
+            size: 1,
+            executable: false,
+        });
+    }
+    let manifest = Manifest {
+        id: "action".into(),
+        key: "key".into(),
+        components: Default::default(),
+        files,
+    };
+    let hash = &manifest.files[1].hash;
+    let blob = cache
+        .path()
+        .join("cas")
+        .join(&hash[..2])
+        .join(format!("{hash}.zst"));
+    fs::write(dst.path().join("A"), "original").unwrap();
+    fs::write(&blob, zstd::bulk::compress(b"x", 3).unwrap()).unwrap();
+    assert!(store.restore(&manifest, dst.path()).is_err());
+    assert_eq!(fs::read(dst.path().join("A")).unwrap(), b"original");
+    assert!(!dst.path().join("B").exists());
+    assert!(!store.restore(&manifest, dst.path()).unwrap());
+    assert_eq!(fs::read(dst.path().join("A")).unwrap(), b"original");
 }
 
 #[test]
