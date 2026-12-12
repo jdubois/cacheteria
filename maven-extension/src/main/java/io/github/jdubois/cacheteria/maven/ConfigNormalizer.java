@@ -37,7 +37,19 @@ final class ConfigNormalizer {
         boolean surefire = "maven-surefire-plugin".equals(m.getArtifactId());
         List<String> lines = new ArrayList<>();
         for (Xpp3Dom child : dom.getChildren()) {
+            int start = lines.size();
             walk(child, "", ev, session, p, surefire, lines);
+            if ("maven-jar-plugin".equals(m.getArtifactId()) && "archive".equals(child.getName())) {
+                // manifestFile locates a separately fingerprinted input; other settings can be literal output.
+                String archive = String.join(
+                        "\n",
+                        lines.subList(start, lines.size()).stream()
+                                .filter(line -> !line.matches("archive\\[\\d+]/manifestFile[=@].*"))
+                                .toList());
+                if (!archive.equals(relativize(archive, session, p, client))) {
+                    throw new IllegalStateException("archive configuration contains a machine-specific path");
+                }
+            }
         }
         lines.sort(Comparator.naturalOrder());
         return relativize(String.join("\n", lines), session, p, client);

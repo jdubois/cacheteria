@@ -39,6 +39,20 @@ EOF
   </plugins></pluginManagement></build>
   <profiles>
     <profile>
+      <id>file-manifest</id>
+      <build><plugins><plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration><archive><manifestFile>\${project.basedir}/custom.mf</manifestFile></archive></configuration>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
+      <id>literal-manifest</id>
+      <build><plugins><plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration><archive><manifestEntries><Build-Root>\${project.basedir}</Build-Root></manifestEntries></archive></configuration>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
       <id>coverage</id>
       <build><plugins>
         <plugin>
@@ -138,6 +152,25 @@ build "$W" $TOTAL "warm rebuild, other git worktree"
 )
 echo "PASS incremental deletion after relocated hit"
 reset "$W"
+
+# A configured manifest value is output data, not a relocatable input path.
+for checkout in "$M" "$W"; do
+  (
+    cd "$checkout"
+    "${MVN:-mvn}" -B -ntp -pl core -Pliteral-manifest clean package > "$checkout.manifest.log" 2>&1
+    grep -Fq 'archive configuration contains a machine-specific path' "$checkout.manifest.log"
+    cd core
+    unzip -p target/core-1.0-SNAPSHOT.jar META-INF/MANIFEST.MF | tr -d '\r' |
+      awk '/^ / {line=line substr($0,2);next} {print line;line=$0} END {print line}' |
+      grep -Fx "Build-Root: $(pwd -P)"
+    printf 'Manifest-Version: 1.0\r\nFixture: portable\r\n\r\n' > custom.mf
+    cd ..
+    "${MVN:-mvn}" -B -ntp -pl core -Pfile-manifest clean package > "$checkout.file-manifest.log" 2>&1
+    unzip -p core/target/core-1.0-SNAPSHOT.jar META-INF/MANIFEST.MF | tr -d '\r' | grep -Fx 'Fixture: portable'
+    rm core/custom.mf
+  )
+done
+grep -Fq 'HIT  core jar:jar' "$W.file-manifest.log"
 
 # An unavailable test-only classifier must not prevent a compile-only cache hit.
 # The dependency POM is already local; only this classifier's JAR is absent.

@@ -169,7 +169,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         .append(text(
                                 "user-properties-v2", ConfigNormalizer.normalizeUserProperties(session, p, client)));
             } else if (rule.isJar()) {
-                components.append(',').append(text("jar-metadata", rule.jarMetadata(m, session, p)));
+                components.append(',').append(text("jar-metadata-v2", rule.jarMetadata(m, session, p)));
             }
             components
                     .append(",{\"kind\":\"files\",\"name\":\"sources\",\"paths\":")

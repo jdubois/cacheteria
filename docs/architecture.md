@@ -54,6 +54,10 @@ older entries. Hits restore Maven's relative `createdFiles.lst` and reconstruct
 `inputFiles.lst` from module-relative `compiler_input` state using the current
 checkout's absolute paths. Pre-existing execution status bypasses the cache;
 classes without tracking files or inputs outside the module prevent saving.
+JAR goals bypass caching if path normalization would change an evaluated
+`archive` setting: the archiver can write that value literally into the manifest.
+`manifestFile` is a location only; its contents are fingerprinted separately.
+The `jar-metadata-v2` component retires previously normalized entries.
 Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
 JaCoCo agent, offline JaCoCo instrumentation (`target/generated-classes/jacoco`),
 or parameterized `-javaagent` is active, when `testFailureIgnore=true`
