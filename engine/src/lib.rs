@@ -1,3 +1,4 @@
+mod abi;
 #[cfg(unix)]
 pub mod daemon;
 pub mod hash;

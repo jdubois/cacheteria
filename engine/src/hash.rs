@@ -10,12 +10,12 @@ use std::time::SystemTime;
 use walkdir::WalkDir;
 
 /// Key namespace; bump whenever key inputs, normalization, or manifest semantics change.
-const KEY_NAMESPACE: &[u8] = b"cacheteria-v4\0";
+const KEY_NAMESPACE: &[u8] = b"cacheteria-v5\0";
 /// Archive-digest namespace for the persistent `jar/` store index.
-const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v3\0";
+const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v4\0";
 /// Stat-stamp namespaces for non-racy local file/archive fast-path lookups.
 #[cfg(unix)]
-const STAT_ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-stat-jar-v3\0";
+const STAT_ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-stat-jar-v4\0";
 #[cfg(unix)]
 const STAT_FILE_NAMESPACE: &[u8] = b"cacheteria-stat-file-v3\0";
 
@@ -96,7 +96,7 @@ impl SharedMemo {
 pub struct Hasher {
     file_memo: HashMap<PathBuf, (FileStamp, String)>,
     classpath_file_memo: HashMap<PathBuf, (FileStamp, String)>,
-    compile_manifest_memo: HashMap<PathBuf, (FileStamp, String)>,
+    compile_file_memo: HashMap<PathBuf, (FileStamp, String)>,
     archive_memo: HashMap<PathBuf, (FileStamp, ArchiveSummary)>,
     store: Option<Store>,
     shared: Option<Arc<SharedMemo>>,
@@ -123,8 +123,7 @@ impl Hasher {
         self.file_memo.retain(|p, _| !p.starts_with(prefix));
         self.classpath_file_memo
             .retain(|p, _| !p.starts_with(prefix));
-        self.compile_manifest_memo
-            .retain(|p, _| !p.starts_with(prefix));
+        self.compile_file_memo.retain(|p, _| !p.starts_with(prefix));
         self.archive_memo.retain(|p, _| !p.starts_with(prefix));
     }
 
@@ -284,8 +283,8 @@ impl Hasher {
                 .get(e.path())
                 .filter(|(s, _)| *s == stamp)
                 .map(|(_, h)| h.clone());
-            let compile_cached = if rel == "META-INF/MANIFEST.MF" {
-                self.compile_manifest_memo
+            let compile_cached = if rel == "META-INF/MANIFEST.MF" || rel.ends_with(".class") {
+                self.compile_file_memo
                     .get(e.path())
                     .filter(|(s, _)| *s == stamp)
                     .map(|(_, h)| h.clone())
@@ -306,7 +305,12 @@ impl Hasher {
             let store = self.store.as_ref();
             let shared = self.shared.as_deref();
             let computed = par_map(&to_hash, |(path, rel, stamp)| {
-                if rel == "META-INF/MANIFEST.MF" {
+                if rel.ends_with(".class") {
+                    let data = fs::read(path)?;
+                    let full = blake3::hash(&data);
+                    let abi = crate::abi::digest(&data).unwrap_or(full);
+                    Ok((full.to_hex().to_string(), abi.to_hex().to_string()))
+                } else if rel == "META-INF/MANIFEST.MF" {
                     let data = fs::read(path)?;
                     let full_norm = normalize_classpath_metadata(rel, &data);
                     let full_h = blake3::hash(&full_norm).to_hex().to_string();
@@ -325,8 +329,8 @@ impl Hasher {
             for ((path, rel, stamp), (fh, ch)) in to_hash.into_iter().zip(computed) {
                 self.classpath_file_memo
                     .insert(path.clone(), (stamp, fh.clone()));
-                if rel == "META-INF/MANIFEST.MF" {
-                    self.compile_manifest_memo.insert(path, (stamp, ch.clone()));
+                if rel == "META-INF/MANIFEST.MF" || rel.ends_with(".class") {
+                    self.compile_file_memo.insert(path, (stamp, ch.clone()));
                 }
                 if is_compile_relevant_entry(&rel) {
                     compile_entries.insert(rel.clone(), ch);
@@ -680,6 +684,8 @@ fn hash_archive_bytes(bytes: &[u8]) -> Result<ArchiveSummary> {
         if is_compile_relevant_entry(&name) {
             let comp_digest = if !signed && name == "META-INF/MANIFEST.MF" {
                 *hash_compile_manifest(&buf).as_bytes()
+            } else if !signed && name.ends_with(".class") {
+                crate::abi::digest(&buf).map_or(full_digest, |h| *h.as_bytes())
             } else {
                 full_digest
             };

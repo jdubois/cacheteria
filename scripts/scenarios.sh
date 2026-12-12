@@ -162,9 +162,19 @@ reset "$W"
 # A plain JAR packages this module's files, not its runtime classpath.
 cp "$W/util/target/util-1.0-SNAPSHOT.jar" "$WORK/util-before.jar"
 sed -i.bak 's/s+=k\*1;/s+=k*1+0;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
-build "$W" 5      "bytecode change preserves plain downstream JARs"
+build "$W" 16     "body change preserves javac and plain downstream JARs"
+grep -Fq '[cacheteria] MISS util surefire:test' "$W.build.log"
+grep -Fq '[cacheteria] HIT  util compiler:compile' "$W.build.log"
 cmp "$WORK/util-before.jar" "$W/util/target/util-1.0-SNAPSHOT.jar"
 reset "$W"
+printf 'package demo.core; public class Constants { public static final int N = 1; }\n' > "$W/core/src/main/java/demo/core/Constants.java"
+printf 'package demo.util; public class Inline { public int n() { return demo.core.Constants.N; } }\n' > "$W/util/src/main/java/demo/util/Inline.java"
+for value in 1 2; do
+  sed -i.bak "s/N = 1/N = $value/" "$W/core/src/main/java/demo/core/Constants.java"
+  (cd "$W" && "${MVN:-mvn}" -B -ntp -o -pl util -am clean compile > "$WORK/inline-$value.log" 2>&1)
+  javap -c "$W/util/target/classes/demo/util/Inline.class" | grep -q "iconst_$value"
+done
+rm "$W/core/src/main/java/demo/core/Constants.java"{,.bak} "$W/util/src/main/java/demo/util/Inline.java"
 # Behaviour change that breaks a test: the failure must surface, never be served from cache.
 sed -i.bak 's/s+=k\*1;/s+=k*1+1;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
 build "$W" fail   "breaking change fails the build (not cached)"
@@ -239,7 +249,7 @@ printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Versi
 build "$W" 3 "multi-release overlay + Bnd-LastModified warm hits" -pl core -Pmulti-release
 test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
 printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 22; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
-build "$W" 1 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
+build "$W" 2 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
 grep -Fq '[cacheteria] MISS core compiler:compile' "$W.build.log"
 rm -rf "$W/core/src/main/java21" "$W/core/src/main/resources"
 reset "$W"

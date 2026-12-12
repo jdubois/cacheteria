@@ -65,7 +65,7 @@ Maven's own dependency preparation still runs for the complete plan.
 ## Keys and portability
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
-execution ID. BLAKE3 (`cacheteria-v3`) hashes that identity and named components:
+execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
 
 - Plugin coordinates, version, goal and resolved plugin classpath.
 - Dependency preparation mode (`maven-plan-v2`).
@@ -97,7 +97,12 @@ Rust memoizes file and archive hashes in-process by path and metadata stamp
 in memory across connections in `start`, and caches content-addressed (`jar/`)
 and Unix stat-stamped (`stat/`) digests on disk across Maven invocations.
 Checkout path and git branch names are not inputs; source changes still are.
-This is whole-output hashing, not public-signature/ABI hashing.
+For eligible javac classpaths the v4 archive/stat summaries and directory
+digests use a conservative class ABI: resolve constant-pool references and
+retain declarations at all visibilities, constants, generic signatures and
+exceptions, omitting method Code. Unsupported attributes, signed archives
+and unparseable classes keep full class bytes. Runtime and processor paths
+never select the ABI digest.
 
 Changing the meaning of keys or manifests requires explicit invalidation.
 The current key namespace is prototype versioned in `engine/src/hash.rs`;

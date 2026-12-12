@@ -597,10 +597,6 @@ enum Rule {
         if (this == SUREFIRE || isJar()) {
             return false;
         }
-        String proc = ConfigNormalizer.evalString(mojo, session, "proc");
-        if ("none".equalsIgnoreCase(proc)) {
-            return true;
-        }
         if (ConfigNormalizer.hasValue(mojo, session, "annotationProcessorPaths")
                 || ConfigNormalizer.hasValue(mojo, session, "annotationProcessors")) {
             return false;
