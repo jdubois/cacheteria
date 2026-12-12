@@ -121,6 +121,22 @@ if grep -q FAIL "$WORK/c1.log" "$WORK/c2.log"; then FAILED=1; fi
 reset "$WORK/wt1"; reset "$WORK/wt2"
 build "$WORK/wt2" $TOTAL "after concurrent run, original sources still hit"
 
+# One shared background instance serves the same warm store; Maven connects instead of spawning.
+check() { # check <description> <condition-exit-status>
+  if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
+}
+"$CACHETERIA_BIN" start --daemon
+trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
+build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
+status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
+check "Maven connected to the running instance" $status
+served=$(grep -c ' HIT ' "$CACHETERIA_DIR/run/daemon.log" || true)
+status=0; [ "$served" = "$TOTAL" ] || status=1
+check "instance logged $TOTAL hits (saw $served)" $status
+status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
+check "a second instance is refused" $status
+"$CACHETERIA_BIN" stop
+
 "$CACHETERIA_BIN" stats
 [ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"
 exit $FAILED
