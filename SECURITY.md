@@ -10,6 +10,10 @@ Cacheteria is experimental. Use it only with trusted projects and cache writers.
   workflow. Do not use `pull_request_target` to execute pull-request code.
 - Do not cache secrets. Generated outputs, manifests and miss diagnostics can
   contain project information.
+- Pin a remote snapshot only from a trusted build via an independent channel.
+  The engine sends object identifiers to the configured endpoint, not source
+  files. HTTP exposes those identifiers and downloaded outputs in transit.
+  Disabling the remote does not remove imported entries from the local store.
 - Hidden inputs can produce false hits. See README limitations before enabling
   caching in correctness-sensitive builds; use `-Dcacheteria.enabled=false` for
   an uncached reference build.

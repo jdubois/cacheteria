@@ -256,7 +256,7 @@ pub fn format_duration(secs: u64) -> String {
 /// Runs in the foreground until a `shutdown` request (or the process is killed).
 /// `status_interval` of zero disables the periodic status line.
 pub fn run(root: PathBuf, status_interval: Duration, verbose: bool, detached: bool) -> Result<()> {
-    let store = Store::open(root.clone())?;
+    let store = Store::open(root.clone())?.with_remote_env();
     let _instance = Instance::acquire(&root)?;
     let sock = socket_path(&root);
     match fs::remove_file(&sock) {

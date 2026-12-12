@@ -120,6 +120,15 @@ git -C "$WORK/main" worktree add -q "$WORK/wt2" -b wt2
 M=$WORK/main W=$WORK/wt1
 
 build "$M" 0      "cold build"
+test -d "$CACHETERIA_DIR/m2/org/junit"
+# A warm session must not sweep unrelated files left by a previous build.
+probe=$(find "$CACHETERIA_DIR/worktrees" -name m2 -type d | head -1)/probe/group/lib/1
+mkdir -p "$probe"
+printf abc > "$probe/lib-1.jar"
+printf 'a9993e364706816aba3e25717850c26c9cd0d89d\n' > "$probe/lib-1.jar.sha1"
+printf 'lib-1.jar>central=\n' > "$probe/_remote.repositories"
+(cd "$M" && "${MVN:-mvn}" -B -ntp -o validate > "$WORK/offline.log" 2>&1)
+test -f "$probe/lib-1.jar"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 
@@ -150,10 +159,22 @@ echo "// comment" >> "$W/app/src/main/java/demo/app/C1.java"
 build "$W" $ALMOST "comment-only change in leaf module (app)"
 reset "$W"
 
-# Bytecode change in core: every downstream classpath contains core -> nothing may hit.
+# A plain JAR packages this module's files, not its runtime classpath.
+cp "$W/util/target/util-1.0-SNAPSHOT.jar" "$WORK/util-before.jar"
 sed -i.bak 's/s+=k\*1;/s+=k*1+0;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
-build "$W" 0      "bytecode change in core invalidates all dependents"
+build "$W" 16     "body change preserves javac and plain downstream JARs"
+grep -Fq '[cacheteria] MISS util surefire:test' "$W.build.log"
+grep -Fq '[cacheteria] HIT  util compiler:compile' "$W.build.log"
+cmp "$WORK/util-before.jar" "$W/util/target/util-1.0-SNAPSHOT.jar"
 reset "$W"
+printf 'package demo.core; public class Constants { public static final int N = 1; }\n' > "$W/core/src/main/java/demo/core/Constants.java"
+printf 'package demo.util; public class Inline { public int n() { return demo.core.Constants.N; } }\n' > "$W/util/src/main/java/demo/util/Inline.java"
+for value in 1 2; do
+  sed -i.bak "s/N = 1/N = $value/" "$W/core/src/main/java/demo/core/Constants.java"
+  (cd "$W" && "${MVN:-mvn}" -B -ntp -o -pl util -am clean compile > "$WORK/inline-$value.log" 2>&1)
+  javap -c "$W/util/target/classes/demo/util/Inline.class" | grep -q "iconst_$value"
+done
+rm "$W/core/src/main/java/demo/core/Constants.java"{,.bak} "$W/util/src/main/java/demo/util/Inline.java"
 # Behaviour change that breaks a test: the failure must surface, never be served from cache.
 sed -i.bak 's/s+=k\*1;/s+=k*1+1;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
 build "$W" fail   "breaking change fails the build (not cached)"
@@ -228,7 +249,7 @@ printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Versi
 build "$W" 3 "multi-release overlay + Bnd-LastModified warm hits" -pl core -Pmulti-release
 test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
 printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 22; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
-build "$W" 1 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
+build "$W" 2 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
 grep -Fq '[cacheteria] MISS core compiler:compile' "$W.build.log"
 rm -rf "$W/core/src/main/java21" "$W/core/src/main/resources"
 reset "$W"
@@ -268,10 +289,10 @@ reset "$W"
 mkdir -p "$W/core/src/main/resources"
 printf 'build.time=1\n' > "$W/core/src/main/resources/build.properties"
 # core: compile misses (output-resources changed), testCompile hits (compile_only), surefire & jar miss;
-# 5 downstream modules: compile + testCompile hit (10 hits), surefire & jar miss -> 1 + 10 = 11 hits!
-build "$W" 11 "resource-only edit in core preserves downstream compiles"
+# 5 downstream modules: compile + testCompile + plain JAR hit, Surefire misses.
+build "$W" 16 "resource-only edit in core preserves downstream compiles"
 printf 'build.time=2\n' > "$W/core/src/main/resources/build.properties"
-build "$W" 11 "changing resource timestamp preserves downstream compiles"
+build "$W" 16 "changing resource timestamp preserves downstream compiles"
 rm -rf "$W/core/src/main/resources"
 reset "$W"
 build "$W" $TOTAL "restoring clean tree hits all steps"

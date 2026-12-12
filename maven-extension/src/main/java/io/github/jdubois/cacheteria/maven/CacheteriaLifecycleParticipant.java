@@ -32,6 +32,7 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
         for (MavenProject p : all) {
             client.reactorGroups.add(p.getGroupId());
             client.reactorGAs.add(p.getGroupId() + ":" + p.getArtifactId());
+            client.reactorVersions.add(p.getGroupId() + ":" + p.getArtifactId() + ":" + p.getVersion());
             if (p.getBasedir() != null) {
                 client.reactorBasedirs.add(Path.of(ConfigNormalizer.canonical(p.getBasedir())));
             }

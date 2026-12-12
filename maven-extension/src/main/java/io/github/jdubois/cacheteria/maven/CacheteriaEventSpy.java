@@ -10,6 +10,7 @@ import org.apache.maven.eventspy.AbstractEventSpy;
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenExecutionResult;
 import org.apache.maven.repository.RepositorySystem;
+import org.eclipse.aether.RepositoryEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,8 +37,26 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
     @Override
     public void onEvent(Object event) {
         if (event instanceof MavenExecutionRequest request) {
+            client.beginSession();
             configureRepository(request);
-        } else if (event instanceof MavenExecutionResult result) {
+        } else if (event instanceof RepositoryEvent transfer
+                && transfer.getType() == RepositoryEvent.EventType.ARTIFACT_DOWNLOADED
+                && transfer.getException() == null
+                && client.overlayDir != null) {
+            client.downloaded = true;
+        } else if (event instanceof RepositoryEvent resolution
+                && resolution.getType() == RepositoryEvent.EventType.ARTIFACT_RESOLVED
+                && resolution.getException() == null
+                && resolution.getArtifact() != null) {
+            var artifact = resolution.getArtifact();
+            String gav = artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + artifact.getVersion();
+            if (client.firstPoolCollision(gav, artifact.getFile())) {
+                LOG.warn(
+                        "[cacheteria] reactor version {} resolved from the shared release pool, not this checkout. "
+                                + "Use -am or install the reactor in this worktree before a partial build.",
+                        gav);
+            }
+        } else if (event instanceof MavenExecutionResult) {
             client.finishSession();
         }
     }

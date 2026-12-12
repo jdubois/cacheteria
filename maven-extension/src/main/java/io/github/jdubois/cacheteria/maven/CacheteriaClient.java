@@ -49,12 +49,15 @@ public class CacheteriaClient {
     final AtomicInteger restoredFiles = new AtomicInteger();
     final Set<String> reactorGroups = ConcurrentHashMap.newKeySet();
     final Set<String> reactorGAs = ConcurrentHashMap.newKeySet();
+    final Set<String> reactorVersions = ConcurrentHashMap.newKeySet();
+    private final Set<String> warnedCollisions = ConcurrentHashMap.newKeySet();
     final Set<Path> reactorBasedirs = ConcurrentHashMap.newKeySet();
     final Set<String> remoteRepos = ConcurrentHashMap.newKeySet();
 
     volatile String overlayDir;
     volatile String poolDir;
     volatile String projectName;
+    volatile boolean downloaded;
 
     private Process process;
     private Writer in;
@@ -103,6 +106,16 @@ public class CacheteriaClient {
                 LOG.debug("[cacheteria] closing the connection failed", e);
             }
         }
+    }
+
+    /** mvnd can reuse this singleton after a cancelled build or a build with no eligible goals. */
+    synchronized void beginSession() {
+        close();
+        hits.set(0);
+        misses.set(0);
+        bypassed.set(0);
+        restoredFiles.set(0);
+        finished.set(false);
     }
 
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
@@ -236,6 +249,16 @@ public class CacheteriaClient {
         return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
     }
 
+    boolean firstPoolCollision(String gav, File file) {
+        String pool = poolDir;
+        return pool != null
+                && file != null
+                && reactorVersions.contains(gav)
+                && Path.of(ConfigNormalizer.canonical(file))
+                        .startsWith(Path.of(ConfigNormalizer.canonical(new File(pool))))
+                && warnedCollisions.add(gav);
+    }
+
     static String prop(Properties user, Properties sys, String key, String def) {
         String v = user != null ? user.getProperty(key) : null;
         if (v == null && sys != null) {
@@ -261,7 +284,7 @@ public class CacheteriaClient {
         } else if (b > 0) {
             SUMMARY_LOG.info("[cacheteria] 0 hits, 0 misses, {} bypassed", b);
         }
-        if (overlayDir != null && Boolean.TRUE.equals(enabled)) {
+        if (downloaded && overlayDir != null && Boolean.TRUE.equals(enabled)) {
             String reqJson = "{\"op\":\"repo_promote\",\"reactor_groups\":"
                     + strings(reactorGroups)
                     + ",\"remote_repos\":"
@@ -362,11 +385,16 @@ public class CacheteriaClient {
                 Thread.currentThread().interrupt();
             }
             process = null;
+            in = null;
+            out = null;
         }
         overlayDir = null;
         poolDir = null;
+        downloaded = false;
         reactorGroups.clear();
         reactorGAs.clear();
+        reactorVersions.clear();
+        warnedCollisions.clear();
         reactorBasedirs.clear();
         remoteRepos.clear();
         enabled = null;
