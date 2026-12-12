@@ -49,6 +49,11 @@ non-`javac` compilers, custom executables or path-altering `compilerArgs`).
 Compiler hits replay completed lifecycle phases, module-local artifact directory
 bindings and generated-source-root registrations so downstream reactor modules
 and packaging plugins observe the same `MavenProject` state as an uncached run.
+Compiler keys include the module-relative execution status directory to invalidate
+older entries. Hits restore Maven's relative `createdFiles.lst` and reconstruct
+`inputFiles.lst` from module-relative `compiler_input` state using the current
+checkout's absolute paths. Pre-existing execution status bypasses the cache;
+classes without tracking files or inputs outside the module prevent saving.
 Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
 JaCoCo agent, offline JaCoCo instrumentation (`target/generated-classes/jacoco`),
 or parameterized `-javaagent` is active, when `testFailureIgnore=true`

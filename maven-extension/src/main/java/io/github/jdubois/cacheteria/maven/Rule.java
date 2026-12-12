@@ -98,6 +98,10 @@ enum Rule {
         return this == JAR || this == TEST_JAR;
     }
 
+    boolean isCompiler() {
+        return this == COMPILE || this == TEST_COMPILE;
+    }
+
     void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
@@ -260,6 +264,9 @@ enum Rule {
         }
 
         List<File> outs = outputs(mojo, session, p);
+        if (!Files.notExists(outs.get(2).getParentFile().toPath())) {
+            throw new IllegalStateException("compiler execution already has incremental status");
+        }
         Path classOut = outs.get(0).toPath();
         if (!Files.notExists(classOut)) {
             try (Stream<Path> files = Files.walk(classOut, FileVisitOption.FOLLOW_LINKS)) {
@@ -885,6 +892,19 @@ enum Rule {
         return groupId + ":" + artifactId + ":" + normType + ":" + normClassifier;
     }
 
+    static Path compilerStatus(MojoExecution mojo, MavenProject p) {
+        String execution = mojo.getExecutionId();
+        if (execution == null
+                || execution.isBlank()
+                || execution.equals(".")
+                || execution.equals("..")
+                || execution.contains("/")
+                || execution.contains("\\")) {
+            throw new IllegalStateException("unsupported compiler execution ID: " + execution);
+        }
+        return Path.of(p.getBuild().getDirectory(), "maven-status", mojo.getArtifactId(), mojo.getGoal(), execution);
+    }
+
     List<File> outputs(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         File target = new File(p.getBuild().getDirectory());
         return switch (this) {
@@ -905,7 +925,10 @@ enum Rule {
                         p,
                         "generatedSourcesDirectory",
                         new File(target, "generated-sources/annotations"));
-                yield List.of(classOut, genOut);
+                yield List.of(
+                        classOut,
+                        genOut,
+                        compilerStatus(mojo, p).resolve("createdFiles.lst").toFile());
             }
             case TEST_COMPILE -> {
                 File testOut = ConfigNormalizer.evalFile(
@@ -920,7 +943,10 @@ enum Rule {
                         p,
                         "generatedTestSourcesDirectory",
                         new File(target, "generated-test-sources/test-annotations"));
-                yield List.of(testOut, genTestOut);
+                yield List.of(
+                        testOut,
+                        genTestOut,
+                        compilerStatus(mojo, p).resolve("createdFiles.lst").toFile());
             }
             case SUREFIRE -> {
                 File reportsOut = ConfigNormalizer.evalFile(

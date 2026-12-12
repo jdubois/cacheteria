@@ -123,6 +123,22 @@ build "$M" 0      "cold build"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 
+# An incremental build after a relocated hit must remove classes for deleted sources.
+(
+  trap 'echo "FAIL incremental deletion after relocated hit (see $WORK/incremental.log)" >&2' ERR
+  cd "$W"
+  grep -Fxq "$(pwd -P)/core/src/main/java/demo/core/C40.java" core/target/maven-status/maven-compiler-plugin/compile/default-compile/inputFiles.lst
+  rm core/src/main/java/demo/core/C40.java core/src/test/java/demo/core/C40Test.java
+  "${MVN:-mvn}" -B -ntp -pl core package > "$WORK/incremental.log" 2>&1
+  test ! -e core/target/classes/demo/core/C40.class
+  test ! -e core/target/test-classes/demo/core/C40Test.class
+  jar tf core/target/core-1.0-SNAPSHOT.jar > "$WORK/entries"
+  grep -Fxq demo/core/C1.class "$WORK/entries"
+  if grep -Fxq demo/core/C40.class "$WORK/entries"; then exit 1; fi
+)
+echo "PASS incremental deletion after relocated hit"
+reset "$W"
+
 # An unavailable test-only classifier must not prevent a compile-only cache hit.
 # The dependency POM is already local; only this classifier's JAR is absent.
 sed -i.bak 's@<artifactId>junit-jupiter</artifactId></dependency>@<artifactId>junit-jupiter</artifactId><version>${junit.version}</version><classifier>cacheteria-absent</classifier><scope>test</scope></dependency>@' "$W/core/pom.xml"

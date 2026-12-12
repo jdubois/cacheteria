@@ -5,8 +5,10 @@ import static io.github.jdubois.cacheteria.maven.CacheteriaClient.q;
 import static io.github.jdubois.cacheteria.maven.CacheteriaClient.strings;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -142,6 +144,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v2"));
+            if (rule.isCompiler()) {
+                components
+                        .append(',')
+                        .append(text(
+                                "compiler-status",
+                                toModuleRelative(p.getBasedir().toPath(), Rule.compilerStatus(m, p))));
+            }
             components.append(',').append(text("plugin", plugin));
             if (!pluginCp.isEmpty()) {
                 components
@@ -239,6 +248,23 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         try {
             List<String> state =
                     captureProjectState(rule, p, artifactBefore, attachedBefore, compileRootsBefore, testRootsBefore);
+            if (rule.isCompiler()) {
+                Path inputs = Rule.compilerStatus(m, p).resolve("inputFiles.lst");
+                if ((!Files.isRegularFile(inputs) || !outs.get(2).isFile())
+                        && outs.get(0).isDirectory()) {
+                    try (var files = Files.walk(outs.get(0).toPath())) {
+                        if (files.anyMatch(path -> path.toString().endsWith(".class"))) {
+                            throw new IOException("compiler did not produce incremental tracking files");
+                        }
+                    }
+                }
+                if (!Files.notExists(inputs)) {
+                    for (String source : Files.readAllLines(inputs)) {
+                        state.add("compiler_input:"
+                                + toModuleRelative(p.getBasedir().toPath(), Path.of(source)));
+                    }
+                }
+            }
             CacheteriaClient.Response saved = client.call("{\"op\":\"save\",\"id\":"
                     + q(id)
                     + ",\"key\":"
@@ -311,8 +337,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     }
 
     private static void replayProjectState(
-            MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) {
+            MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) throws IOException {
         File basedir = p.getBasedir();
+        List<String> inputs = new ArrayList<>();
         for (String entry : state) {
             int sep = entry.indexOf(':');
             if (sep <= 0) {
@@ -320,7 +347,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             String kind = entry.substring(0, sep);
             File target = new File(basedir, entry.substring(sep + 1));
-            if ("artifact".equals(kind)) {
+            if ("compiler_input".equals(kind)) {
+                inputs.add(target.getAbsolutePath());
+            } else if ("artifact".equals(kind)) {
                 target.mkdirs();
                 if (p.getArtifact() != null) {
                     p.getArtifact().setFile(target);
@@ -348,6 +377,17 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (!p.getTestCompileSourceRoots().contains(abs)) {
                     p.addTestCompileSourceRoot(abs);
                 }
+            }
+        }
+        if (!inputs.isEmpty()) {
+            // Maven tracks absolute input names, whereas createdFiles.lst is already output-relative.
+            Path status = Files.createDirectories(Rule.compilerStatus(m, p));
+            Path tmp = Files.createTempFile(status, "inputFiles", ".tmp");
+            try {
+                Files.write(tmp, inputs);
+                Files.move(tmp, status.resolve("inputFiles.lst"), StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(tmp);
             }
         }
         if (m.getLifecyclePhase() != null) {
