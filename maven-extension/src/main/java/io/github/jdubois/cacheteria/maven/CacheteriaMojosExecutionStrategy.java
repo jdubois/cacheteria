@@ -11,14 +11,17 @@ import java.util.stream.Stream;
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
+import org.apache.maven.execution.ExecutionEvent;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.internal.DependencyContext;
+import org.apache.maven.lifecycle.internal.ExecutionEventCatapult;
 import org.apache.maven.lifecycle.internal.MojoExecutor;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoExecutionRunner;
 import org.apache.maven.plugin.MojosExecutionStrategy;
 import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
 import org.eclipse.sisu.Priority;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,11 +41,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
     private final CacheteriaClient client;
     private final MojoExecutor executor;
+    private final MavenProjectHelper projectHelper;
+    private final ExecutionEventCatapult catapult;
 
     @Inject
-    public CacheteriaMojosExecutionStrategy(CacheteriaClient client, MojoExecutor executor) {
+    public CacheteriaMojosExecutionStrategy(
+            CacheteriaClient client,
+            MojoExecutor executor,
+            MavenProjectHelper projectHelper,
+            ExecutionEventCatapult catapult) {
         this.client = client;
         this.executor = executor;
+        this.projectHelper = projectHelper;
+        this.catapult = catapult;
     }
 
     @Override
@@ -84,6 +95,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 + ":"
                 + m.getExecutionId();
         String base = p.getBasedir().getAbsolutePath();
+        Rule.Plan rulePlan;
         CacheteriaClient.Response lookup;
         long snapshot;
         try {
@@ -92,7 +104,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 context = executor.newDependencyContext(session, plan);
             }
             executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
-            rule.checkDependenciesResolved(p);
+            rule.checkDependenciesResolved(session, p, client);
+            rulePlan = rule.plan(m, session, p);
             long resolved = TRACE ? System.nanoTime() : 0;
             String jvm = System.getProperty("java.vendor")
                     + " "
@@ -102,6 +115,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + " "
                     + System.getProperty("os.arch");
             String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
+            String config = ConfigNormalizer.normalize(m, session, p, client) + rulePlan.extraConfig();
             String json = "{\"op\":\"lookup\",\"id\":"
                     + q(id)
                     + ",\"base\":"
@@ -113,10 +127,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + ","
                     + text("jvm", jvm)
                     + ","
-                    + text("config", ConfigNormalizer.normalize(m, session, p))
+                    + text("config", config)
                     + ","
                     + "{\"kind\":\"files\",\"name\":\"sources\",\"paths\":"
-                    + paths(rule.sources(p))
+                    + paths(rulePlan.sources())
                     + "},"
                     + "{\"kind\":\"classpath\",\"name\":\"classpath\",\"entries\":"
                     + paths(rule.classpath(p))
@@ -130,15 +144,26 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             lookup = client.call(json);
             if (lookup.hit) {
+                if (!rule.validHit(rulePlan, lookup.files)) {
+                    throw new IllegalStateException("restored output missing or incomplete");
+                }
+                catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
+                rule.onHit(p, rulePlan, projectHelper);
+                if (m.getLifecyclePhase() != null) {
+                    p.addLifecyclePhase(m.getLifecyclePhase());
+                }
+                catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
                 client.hits.incrementAndGet();
                 client.restoredFiles.addAndGet(lookup.files);
                 LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
                 return context;
             }
             if (rule.cleanClassesBeforeMiss()) {
-                deleteClassFiles(rule.outputs(p).get(0).toPath());
+                deleteClassFiles(rulePlan.outputs().get(0).toPath());
+            } else if (rule.isJar()) {
+                Files.deleteIfExists(rulePlan.outputs().get(0).toPath());
             }
-            snapshot = client.call("{\"op\":\"snapshot\",\"dirs\":" + paths(rule.outputs(p)) + "}").snapshot;
+            snapshot = client.call("{\"op\":\"snapshot\",\"dirs\":" + paths(rulePlan.outputs()) + "}").snapshot;
         } catch (Exception e) {
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
             runner.run(m);
@@ -147,6 +172,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
         runner.run(m); // a failing mojo throws here, so failures are never cached
         client.misses.incrementAndGet();
+        if (rule.isJar() && !rulePlan.outputs().get(0).isFile()) {
+            LOG.warn("[cacheteria] could not store {}: expected archive was not created", label);
+            return null;
+        }
         try {
             CacheteriaClient.Response saved = client.call("{\"op\":\"save\",\"id\":"
                     + q(id)

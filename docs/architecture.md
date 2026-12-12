@@ -4,20 +4,32 @@
 
 ```text
 Maven core extension (Java 17)
-  -> explicit Rule allow-list
-  -> dependency resolution + normalized mojo configuration
+  -> CacheteriaEventSpy: per-worktree overlay + shared release-pool tail (`repo_open`)
+  -> explicit Rule allow-list (`compile`, `testCompile`, `test`, `jar`, `test-jar`)
+  -> dependency resolution + reactor-isolation guard + normalized mojo configuration
   -> JSON-lines client
        -> shared `cacheteria start` instance (one per store, Unix socket), or
        -> cacheteria serve (private Rust process per Maven invocation, fallback)
             -> fingerprints + store lookup
-            -> hit: restore files and skip mojo
+            -> hit: atomic restore (zstd or raw CoW) + Maven state replay, skip mojo
             -> miss: snapshot outputs, run mojo, save successful changes
+            -> session end: checksum-verified release promotion (`repo_promote`)
 ```
+
+`CacheteriaEventSpy` runs on `MavenExecutionRequest` before Maven builds its
+`RepositorySystemSession` (across Maven 3.9, 3.10 and 4.0). Unless disabled
+(`-Dcacheteria.repo=false` or `GITHUB_ACTIONS=true` without `CACHETERIA_REPO=true`)
+or overridden by an explicit `-Dmaven.repo.local`, it points Maven's local
+repository at a per-worktree overlay (`worktrees/<id>/m2`) and prepends the
+shared release pool (`m2/`) to `maven.repo.local.tail` with `file-lock`/`file-gav`
+and `aether.installer.hardLink=false`. Setting user properties forwards absolute
+paths into forked Surefire/Failsafe JVMs (such as `@QuarkusTest`).
 
 `CacheteriaMojosExecutionStrategy` replaces Maven's execution strategy through
 Sisu registration. Dependencies must be resolved before lookup: Maven ordinarily
-resolves them lazily while running the mojo. A missing declared dependency causes
-an observable cache bypass rather than an incomplete classpath key.
+resolves them lazily while running the mojo. A missing declared dependency or a
+reactor coordinate resolved outside the current worktree/overlay causes an
+observable cache bypass rather than an incomplete or contaminated key.
 Cacheteria uses Maven's `MojoExecutor` to derive collection/resolution scopes
 from the whole execution plan and apply the current mojo's artifact filter.
 Thus a compile-only plan need not resolve test artifacts; a verify plan still
@@ -27,8 +39,10 @@ the current classpath and files. Running any mojo discards this context.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
 per eligible lookup, separately from the Rust engine timings.
 
-Only compiler compile/testCompile and Surefire test are eligible. Other goals
-always run. Maven execution errors propagate; failed executions are never saved.
+Only compiler `compile`/`testCompile`, Surefire `test`, and JAR `jar`/`test-jar`
+are eligible. Hits replay Maven project state (`project.getArtifact().setFile`
+and `MavenProjectHelper.attachArtifact`). Other goals always run. Maven execution
+errors propagate; failed executions are never saved.
 
 ## Keys and portability
 
@@ -59,25 +73,38 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 
 | Directory | Contents |
 |---|---|
-| `cas/` | Sharded BLAKE3-addressed, zstd-compressed output blobs |
+| `cas/` | Sharded BLAKE3-addressed output blobs (`.zst` compressed or `.raw` archives for OS CoW) |
 | `ac/` | Action manifests: identity, key, components and file metadata |
 | `idx/` | Last key/components per identity, for miss explanations |
+| `m2/` | Shared read-only third-party release pool (flat Maven layout, dual 1.x/2.x tracking keys) |
+| `worktrees/` | Per-worktree local Maven overlays (`<id>/m2`), metadata and `.locks/<id>.lock` OS leases |
 | `tmp/` | Unique per-process staging files for atomic rename |
 
-Writes use temporary files and rename so readers do not observe partial files.
-Restores check blob content hashes. Entries contain module-relative output paths.
-For actions with at most 8 MiB of uncompressed output, the engine reads and
-verifies all blobs before writing any files. This avoids a separate existence
-check per blob. Larger actions retain the existence preflight and decode files
-as they are written, bounding temporary memory use.
-Only files produced/changed since the pre-execution snapshot are saved.
+Writes and restores stage all files in temporary files, verify every blob's
+content hash, and atomically rename into place so readers never observe partial
+files, corrupt large actions leave outputs untouched, and hardlinked targets are
+never truncated in place. Archive outputs (`.jar`, `.war`, `.zip`, `.tar.gz`)
+are stored raw so `fs::copy` leverages OS copy-on-write (`clonefile` on macOS
+APFS, reflinks on Linux where supported). Entries contain module-relative output
+paths. Only files produced/changed since the pre-execution snapshot are saved.
 Files outside the module are not captured.
 
-GC evicts manifests by recency to meet the blob budget and sweeps unreferenced
-blobs older than a grace period. This is not a transactional storage engine:
-GC grace is best-effort protection, not a lease for arbitrary-duration builds.
-Do not run `clear` while builds use the store. The shared store is a performance
-optimization for trusted writers, not an isolation boundary.
+At session end (`repo_promote`), when no other build holds a lease on the
+worktree overlay, remote release artifacts in the overlay are staged, verified
+against all present `.sha256`/`.sha1` sidecars and `_remote.repositories`
+provenance (excluding `SNAPSHOT`s, reactor groupIds and locally installed
+coordinates), checked against any existing pool copy to prevent silent byte
+conflicts, and promoted atomically into `m2/` (read-only `0444` on Unix) with
+`maven.repo.local.tail.ignoreAvailability=false`. `seed-pool` performs the same
+verified import from an existing local repository.
+
+`gc` prunes overlays of deleted/pruned Git worktrees (checked via `git worktree
+list --porcelain` when no build lease is held), evicts manifests by recency to
+meet the blob budget, and sweeps unreferenced blobs older than a grace period.
+This is not a transactional storage engine: GC grace is best-effort protection,
+not a lease for arbitrary-duration builds. Do not run `clear` while builds use
+the store. The shared store is a performance optimization for trusted writers,
+not an isolation boundary.
 
 ## Shared instance
 
@@ -117,6 +144,8 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `lookup` | `id`, absolute module `base`, `components` | `hit`, `key`; `files` on hit, `changed` and `first` on miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot` | `stored` file count |
+| `repo_open` | `worktree` path | `worktree_id`, absolute `overlay` and `pool` paths |
+| `repo_promote` | `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
 

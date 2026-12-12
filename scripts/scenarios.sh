@@ -12,8 +12,10 @@ WORK=$(mktemp -d "$PARENT/cacheteria-scenarios.XXXXXX")
 echo "Scenario workspace: $WORK"
 export CACHETERIA_BIN=${CACHETERIA_BIN:-$HERE/engine/target/release/cacheteria}
 export CACHETERIA_DIR=$WORK/cache
+export CACHETERIA_REPO=true
 MODULES="core util api service web app"
-TOTAL=18 # 6 modules x (compile, testCompile, surefire:test)
+TOTAL=24 # 6 modules x (compile, testCompile, surefire:test, jar:jar)
+ALMOST=$((TOTAL - 1))
 FAILED=0
 
 generate() {
@@ -104,13 +106,13 @@ grep -Fq '[cacheteria] HIT  core compiler:compile' "$WORK/compile-only.log"
 reset "$W"
 
 echo "// comment" >> "$W/core/src/main/java/demo/core/C1.java"
-build "$W" 17     "comment-only change in root module (core)"
+build "$W" $ALMOST "comment-only change in root module (core)"
 reset "$W"
 echo "// comment" >> "$W/core/src/test/java/demo/core/C1Test.java"
-build "$W" 17     "test-only change in root module (core)"
+build "$W" $ALMOST "test-only change in root module (core)"
 reset "$W"
 echo "// comment" >> "$W/app/src/main/java/demo/app/C1.java"
-build "$W" 17     "comment-only change in leaf module (app)"
+build "$W" $ALMOST "comment-only change in leaf module (app)"
 reset "$W"
 
 # Bytecode change in core: every downstream classpath contains core -> nothing may hit.
@@ -123,20 +125,70 @@ build "$W" fail   "breaking change fails the build (not cached)"
 build "$W" fail   "...and fails again on rebuild"
 reset "$W"
 
-build "$W" 12     "-DskipTests re-keys surefire only" -DskipTests
-build "$W" 6      "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
+build "$W" 18     "-DskipTests re-keys surefire only" -DskipTests
+build "$W" 12     "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
 build "$W" $TOTAL "back to original dependency version"
+
+# Multi-module test-compile without package: COMPILE hit must replay project.artifact.file=target/classes.
+(cd "$W" && "${MVN:-mvn}" -B -ntp clean test-compile > "$WORK/test-compile.log" 2>&1)
+
+# On Maven 4, a fully-hit `clean verify` must replay MojoStarted/lifecycle phases so
+# `.mvn/target/project-local-repo` is populated and a subsequent partial `-pl .,app verify` succeeds.
+build "$W" $TOTAL "warm clean verify before partial build"
+if "${MVN:-mvn}" --version 2>&1 | grep -Fq "Apache Maven 4."; then
+  cmp "$W/.mvn/target/project-local-repo/demo/core/1.0-SNAPSHOT/core-1.0-SNAPSHOT.jar" "$W/core/target/core-1.0-SNAPSHOT.jar"
+  (cd "$W" && "${MVN:-mvn}" -B -ntp -o -pl .,app verify > "$WORK/mvn4-partial.log" 2>&1)
+fi
 
 # Two agents building concurrently in two worktrees, sharing one cache.
 echo "// a" >> "$WORK/wt1/api/src/main/java/demo/api/C2.java"
 echo "// b" >> "$WORK/wt2/web/src/main/java/demo/web/C3.java"
-build "$WORK/wt1" 17 "concurrent: agent 1 (edits api)" > "$WORK/c1.log" &
-build "$WORK/wt2" 17 "concurrent: agent 2 (edits web)" > "$WORK/c2.log" &
+build "$WORK/wt1" $ALMOST "concurrent: agent 1 (edits api)" > "$WORK/c1.log" &
+build "$WORK/wt2" $ALMOST "concurrent: agent 2 (edits web)" > "$WORK/c2.log" &
 wait
 cat "$WORK/c1.log" "$WORK/c2.log"
 if grep -q FAIL "$WORK/c1.log" "$WORK/c2.log"; then FAILED=1; fi
 reset "$WORK/wt1"; reset "$WORK/wt2"
 build "$WORK/wt2" $TOTAL "after concurrent run, original sources still hit"
+
+# Concurrent `mvn install` of conflicting non-SNAPSHOT 2.7.0 artifacts in two git worktrees:
+# each worktree's standalone `-pl util test` must resolve its own installed `core:2.7.0` from its
+# overlay, never leak `demo` into the shared pool, and propagate tail/local properties to Surefire forks.
+for wt_idx in 1 2; do
+  WT_DIR="$WORK/wt$wt_idx"
+  VAL=$((wt_idx * 100))
+  sed -i.bak 's/1.0-SNAPSHOT/2.7.0/g' "$WT_DIR/pom.xml" "$WT_DIR"/*/pom.xml && rm -f "$WT_DIR"/*.bak "$WT_DIR"/*/*.bak
+  printf 'package demo.core;\npublic class C1 { public int f(int x){ return %s; } }\n' "$VAL" > "$WT_DIR/core/src/main/java/demo/core/C1.java"
+  printf 'package demo.core;\nimport org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*;\nclass C1Test { @Test void t(){ assertEquals(%s, new C1().f(1)); assertTrue(System.getProperty("maven.repo.local", "").contains("worktrees")); assertTrue(System.getProperty("maven.repo.local.tail", "").contains("/m2")); } }\n' "$VAL" > "$WT_DIR/core/src/test/java/demo/core/C1Test.java"
+  printf 'package demo.util;\nimport demo.core.C1; import org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*;\nclass C1Test { @Test void t(){ assertEquals(%s, new C1().f(1)); } }\n' "$VAL" > "$WT_DIR/util/src/test/java/demo/util/C1Test.java"
+done
+(cd "$WORK/wt1" && "${MVN:-mvn}" -B -ntp -pl .,core,util install > "$WORK/inst1.log" 2>&1) &
+p1=$!
+(cd "$WORK/wt2" && "${MVN:-mvn}" -B -ntp -pl .,core,util install > "$WORK/inst2.log" 2>&1) &
+p2=$!
+iso_ok=0
+wait "$p1" || iso_ok=1
+wait "$p2" || iso_ok=1
+# Standalone `-pl util test` (without `-am` and with `-Dcacheteria.enabled=false` so Surefire
+# genuinely executes against the overlay-resolved `demo:core:2.7.0` JAR) must see each worktree's own value:
+for wt_idx in 1 2; do
+  echo "// force fresh util test run $wt_idx" >> "$WORK/wt$wt_idx/util/src/test/java/demo/util/C1Test.java"
+done
+(cd "$WORK/wt1" && "${MVN:-mvn}" -B -ntp -o -pl util clean test -Dcacheteria.daemon=false >> "$WORK/inst1.log" 2>&1) || iso_ok=1
+(cd "$WORK/wt2" && "${MVN:-mvn}" -B -ntp -o -pl util clean test -Dcacheteria.daemon=false >> "$WORK/inst2.log" 2>&1) || iso_ok=1
+# Installed `core-2.7.0.jar` bytes in the two worktrees must differ and never enter the shared pool:
+if cmp -s "$WORK/wt1/core/target/core-2.7.0.jar" "$WORK/wt2/core/target/core-2.7.0.jar"; then iso_ok=1; fi
+[ ! -e "$CACHETERIA_DIR/m2/demo" ] || iso_ok=1
+[ -d "$CACHETERIA_DIR/m2/org/junit" ] || iso_ok=1
+if [ "$iso_ok" = 0 ]; then echo "PASS concurrent non-SNAPSHOT 2.7.0 install isolation"; else echo "FAIL concurrent non-SNAPSHOT 2.7.0 install isolation"; cat "$WORK/inst1.log" "$WORK/inst2.log"; FAILED=1; fi
+reset "$WORK/wt1"; reset "$WORK/wt2"
+
+# Deleted git worktree overlay is pruned by `cacheteria gc`.
+git -C "$WORK/main" worktree add -q "$WORK/wt-ephemeral" -b wt-ephemeral
+(cd "$WORK/wt-ephemeral" && "${MVN:-mvn}" -B -ntp -o -pl core validate > /dev/null 2>&1)
+git -C "$WORK/main" worktree remove --force "$WORK/wt-ephemeral"
+gc_out=$("$CACHETERIA_BIN" gc --grace-secs 0 --max-size 5G)
+if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted git worktree overlay"; else echo "FAIL gc prunes deleted git worktree overlay ($gc_out)"; FAILED=1; fi
 
 # One shared background instance serves the same warm store; Maven connects instead of spawning.
 check() { # check <description> <condition-exit-status>

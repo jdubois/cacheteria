@@ -22,7 +22,7 @@ final class ConfigNormalizer {
 
     private ConfigNormalizer() {}
 
-    static String normalize(MojoExecution m, MavenSession session, MavenProject p) {
+    static String normalize(MojoExecution m, MavenSession session, MavenProject p, CacheteriaClient client) {
         Xpp3Dom dom = m.getConfiguration();
         if (dom == null) {
             return "";
@@ -33,7 +33,7 @@ final class ConfigNormalizer {
             walk(child, "", ev, lines);
         }
         lines.sort(Comparator.naturalOrder());
-        return relativize(String.join("\n", lines), session, p);
+        return relativize(String.join("\n", lines), session, p, client);
     }
 
     private static void walk(Xpp3Dom node, String prefix, PluginParameterExpressionEvaluator ev, List<String> out) {
@@ -92,11 +92,19 @@ final class ConfigNormalizer {
         return "<" + v.getClass().getName() + ">";
     }
 
-    static String relativize(String s, MavenSession session, MavenProject p) {
+    static String relativize(String s, MavenSession session, MavenProject p, CacheteriaClient client) {
+        File localRepo = session.getRepositorySession().getLocalRepository().getBasedir();
         String[][] repl = {
+            {canonical(p.getBasedir()), "$BASEDIR"},
             {p.getBasedir().getAbsolutePath(), "$BASEDIR"},
+            {canonical(new File(rootDir(session))), "$ROOT"},
             {rootDir(session), "$ROOT"},
-            {session.getRepositorySession().getLocalRepository().getBasedir().getAbsolutePath(), "$M2"},
+            {canonical(localRepo), "$M2"},
+            {localRepo.getAbsolutePath(), "$M2"},
+            {client != null && client.overlayDir != null ? canonical(new File(client.overlayDir)) : null, "$M2"},
+            {client != null ? client.overlayDir : null, "$M2"},
+            {client != null && client.poolDir != null ? canonical(new File(client.poolDir)) : null, "$M2"},
+            {client != null ? client.poolDir : null, "$M2"},
             {System.getProperty("user.home"), "$HOME"},
         };
         for (String[] r : repl) {
@@ -105,6 +113,14 @@ final class ConfigNormalizer {
             }
         }
         return s;
+    }
+
+    static String canonical(File f) {
+        try {
+            return f.getCanonicalPath();
+        } catch (Exception e) {
+            return f.getAbsolutePath();
+        }
     }
 
     static String rootDir(MavenSession session) {

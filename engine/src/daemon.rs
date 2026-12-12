@@ -465,6 +465,15 @@ fn record(shared: &Shared, id: u64, req: &Value, resp: &Value, took: Duration) {
                 "#{id} SAVE {action} {files} files stored ({ms:.0}ms)"
             ));
         }
+        "repo_promote" => {
+            let promoted = resp["promoted"].as_u64().unwrap_or(0);
+            let conflicts = resp["conflicts"].as_u64().unwrap_or(0);
+            if promoted > 0 || conflicts > 0 {
+                emit(&format!(
+                    "#{id} POOL promoted {promoted} release files ({conflicts} conflicts) ({ms:.0}ms)"
+                ));
+            }
+        }
         _ => {}
     }
 }

@@ -101,11 +101,15 @@ runs:
           cp "${jars[0]}" "$TOOLS/extension.jar"
         fi
     # Each run gets an immutable snapshot; restore the latest compatible branch snapshot first.
+    # Only archive the build-output store (`cas`, `ac`, `idx`), never ephemeral worktree overlays.
     - name: Restore Cacheteria store
       id: cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.setup.outputs.dir }}
+        path: |
+          ${{ steps.setup.outputs.dir }}/cas
+          ${{ steps.setup.outputs.dir }}/ac
+          ${{ steps.setup.outputs.dir }}/idx
         key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           ${{ inputs.key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-

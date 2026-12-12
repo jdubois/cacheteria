@@ -5,10 +5,18 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Encoding {
+    #[default]
+    Zstd,
+    Raw,
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FileEntry {
@@ -17,6 +25,28 @@ pub struct FileEntry {
     pub size: u64,
     #[serde(default)]
     pub executable: bool,
+    #[serde(default)]
+    pub encoding: Encoding,
+}
+
+/// Archive formats that are already compressed: store raw so OS CoW (`clonefile`/`FICLONE`) works.
+pub fn encoding_for(path: &Path, size: u64) -> Encoding {
+    if size == 0 {
+        return Encoding::Zstd;
+    }
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if [".jar", ".war", ".ear", ".zip", ".aar", ".tgz", ".tar.gz"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+    {
+        Encoding::Raw
+    } else {
+        Encoding::Zstd
+    }
 }
 
 /// Action-cache entry: the outputs produced by one mojo execution for a given key.
@@ -119,8 +149,12 @@ impl Store {
         Ok(())
     }
 
-    fn blob_path(&self, hash: &str) -> PathBuf {
-        shard(&self.root.join("cas"), hash, ".zst")
+    fn blob_path(&self, hash: &str, encoding: Encoding) -> PathBuf {
+        let ext = match encoding {
+            Encoding::Zstd => ".zst",
+            Encoding::Raw => ".raw",
+        };
+        shard(&self.root.join("cas"), hash, ext)
     }
     fn manifest_path(&self, key: &str) -> PathBuf {
         shard(&self.root.join("ac"), key, ".json")
@@ -131,15 +165,46 @@ impl Store {
     }
 
     pub fn put_blob(&self, hash: &str, src: &Path) -> Result<()> {
-        let dest = self.blob_path(hash);
+        self.put_blob_with(hash, src, Encoding::Zstd)
+    }
+
+    pub fn put_blob_with(&self, hash: &str, src: &Path, encoding: Encoding) -> Result<()> {
+        let dest = self.blob_path(hash, encoding);
         if dest.exists() {
             // Refresh mtime so a concurrent `gc` does not sweep a blob we are about to reference.
             touch(&dest);
             return Ok(());
         }
-        let data = fs::read(src)?;
-        let compressed = COMPRESSOR.with(|c| c.borrow_mut().compress(&data))?;
-        self.atomic_write(&dest, &compressed)
+        match encoding {
+            Encoding::Zstd => {
+                let data = fs::read(src)?;
+                let compressed = COMPRESSOR.with(|c| c.borrow_mut().compress(&data))?;
+                self.atomic_write(&dest, &compressed)
+            }
+            Encoding::Raw => {
+                fs::create_dir_all(dest.parent().unwrap())?;
+                let tmp = self.root.join("tmp").join(format!(
+                    "{}-{}-{}",
+                    std::process::id(),
+                    TMP_SEQ.fetch_add(1, Ordering::Relaxed),
+                    dest.file_name().unwrap().to_string_lossy()
+                ));
+                if let Err(e) = fs::copy(src, &tmp) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+                }
+                if let Err(e) = fs::rename(&tmp, &dest) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
+                Ok(())
+            }
+        }
     }
 
     pub fn get_manifest(&self, key: &str) -> Option<Manifest> {
@@ -163,7 +228,7 @@ impl Store {
     }
 
     fn read_blob(&self, f: &FileEntry) -> Result<Option<Vec<u8>>> {
-        let blob = self.blob_path(&f.hash);
+        let blob = self.blob_path(&f.hash, Encoding::Zstd);
         let compressed = match fs::read(&blob) {
             Ok(data) => data,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -178,26 +243,41 @@ impl Store {
         Ok(Some(data))
     }
 
+    fn verify_raw_blob(&self, f: &FileEntry) -> Result<Option<PathBuf>> {
+        let blob = self.blob_path(&f.hash, Encoding::Raw);
+        let mut h = blake3::Hasher::new();
+        match h.update_mmap(&blob) {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
+        if h.finalize().to_hex().as_str() != f.hash {
+            fs::remove_file(&blob).ok();
+            anyhow::bail!("corrupt cache blob {} removed", f.hash);
+        }
+        touch(&blob);
+        Ok(Some(blob))
+    }
+
     /// Restore all files of a manifest under `base`. Returns false if any blob is missing.
+    ///
+    /// All outputs are staged and content-verified in temporary files before any destination is
+    /// replaced, so a missing or corrupt blob (even in a >8 MiB action) leaves `base` untouched
+    /// and existing hardlinked targets are never truncated in place.
     pub fn restore(&self, m: &Manifest, base: &Path) -> Result<bool> {
-        // For small actions the reads themselves are the preflight: no stat per blob,
-        // and no output is touched until all blobs have been read and verified.
-        const PREFETCH_LIMIT: u64 = 8 * 1024 * 1024;
-        let prefetch = m
-            .files
-            .iter()
-            .try_fold(PREFETCH_LIMIT, |remaining, f| remaining.checked_sub(f.size));
-        let data = if prefetch.is_some() {
-            let blobs = par_map(&m.files, |f| self.read_blob(f))?;
-            let Some(blobs) = blobs.into_iter().collect::<Option<Vec<_>>>() else {
+        for f in &m.files {
+            if Path::new(&f.path).is_os_str_empty_or_unsafe() {
+                anyhow::bail!("unsafe manifest path: {}", f.path);
+            }
+        }
+
+        // Fast existence preflight before creating directories or staging files.
+        for f in &m.files {
+            if !self.blob_path(&f.hash, f.encoding).exists() {
                 return Ok(false);
-            };
-            Some(blobs)
-        } else if m.files.iter().any(|f| !self.blob_path(&f.hash).exists()) {
-            return Ok(false);
-        } else {
-            None
-        };
+            }
+        }
+
         let parents: HashSet<PathBuf> = m
             .files
             .iter()
@@ -206,26 +286,63 @@ impl Store {
         for p in parents {
             fs::create_dir_all(p)?;
         }
-        let write = |f: &FileEntry, data: &[u8]| -> Result<()> {
+
+        // Phase 1: stage and verify every entry into a bounded sibling temp file.
+        let staged = par_map(&m.files, |f| -> Result<Option<(PathBuf, PathBuf)>> {
             let dest = base.join(&f.path);
-            fs::write(&dest, data)?;
-            #[cfg(unix)]
-            if f.executable {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+            let tmp = sibling_tmp(&dest);
+            let res: Result<bool> = (|| match f.encoding {
+                Encoding::Zstd => {
+                    let Some(bytes) = self.read_blob(f)? else {
+                        return Ok(false);
+                    };
+                    fs::write(&tmp, &bytes)?;
+                    apply_perms(&tmp, f.executable)?;
+                    Ok(true)
+                }
+                Encoding::Raw => {
+                    let Some(blob_path) = self.verify_raw_blob(f)? else {
+                        return Ok(false);
+                    };
+                    fs::copy(&blob_path, &tmp)?;
+                    apply_perms(&tmp, f.executable)?;
+                    Ok(true)
+                }
+            })();
+            match res {
+                Ok(true) => Ok(Some((tmp, dest))),
+                Ok(false) => {
+                    let _ = fs::remove_file(&tmp);
+                    Ok(None)
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp);
+                    Err(e)
+                }
             }
-            Ok(())
+        });
+
+        let pairs = match staged {
+            Ok(list) => match list.into_iter().collect::<Option<Vec<_>>>() {
+                Some(all) => all,
+                None => return Ok(false),
+            },
+            Err(e) => {
+                cleanup_lingering_tmps(base, &m.files);
+                return Err(e);
+            }
         };
-        if let Some(blobs) = data {
-            let files: Vec<_> = m.files.iter().zip(blobs).collect();
-            par_map(&files, |(f, blob)| write(f, blob))?;
-        } else {
-            par_map(&m.files, |f| {
-                let blob = self
-                    .read_blob(f)?
-                    .context("blob disappeared during restore")?;
-                write(f, &blob)
-            })?;
+
+        // Phase 2: atomically publish verified temp files into place.
+        let rename_res = par_map(&pairs, |(tmp, dest)| {
+            fs::rename(tmp, dest)?;
+            Ok(())
+        });
+        if let Err(e) = rename_res {
+            for (tmp, _) in &pairs {
+                let _ = fs::remove_file(tmp);
+            }
+            return Err(e);
         }
         Ok(true)
     }
@@ -238,7 +355,10 @@ impl Store {
                 .filter(|e| e.file_type().is_file())
                 .count()
         };
-        Ok((count("ac"), count("cas"), dir_size(&self.root)))
+        let cas_size = dir_size(&self.root.join("cas"))
+            + dir_size(&self.root.join("ac"))
+            + dir_size(&self.root.join("idx"));
+        Ok((count("ac"), count("cas"), cas_size))
     }
 
     /// LRU garbage collection: drop least-recently-used manifests until referenced blobs fit
@@ -261,14 +381,14 @@ impl Store {
             .flatten()
             .filter(|e| e.file_type().is_file())
             .filter_map(|e| {
-                let name = e
-                    .file_name()
-                    .to_string_lossy()
-                    .trim_end_matches(".zst")
-                    .to_string();
-                Some((name, e.metadata().ok()?.len()))
+                let key = e.file_name().to_string_lossy().to_string();
+                Some((key, e.metadata().ok()?.len()))
             })
             .collect();
+        let blob_key = |f: &FileEntry| match f.encoding {
+            Encoding::Zstd => format!("{}.zst", f.hash),
+            Encoding::Raw => format!("{}.raw", f.hash),
+        };
         let mut keep: HashSet<String> = HashSet::new();
         let mut total = 0u64;
         let mut removed_manifests = 0;
@@ -276,12 +396,13 @@ impl Store {
             let extra: u64 = m
                 .files
                 .iter()
-                .filter(|f| !keep.contains(&f.hash))
-                .map(|f| blob_sizes.get(&f.hash).copied().unwrap_or(0))
+                .map(&blob_key)
+                .filter(|k| !keep.contains(k))
+                .map(|k| blob_sizes.get(&k).copied().unwrap_or(0))
                 .sum();
             if total + extra <= max_bytes {
                 total += extra;
-                keep.extend(m.files.iter().map(|f| f.hash.clone()));
+                keep.extend(m.files.iter().map(&blob_key));
             } else {
                 fs::remove_file(path).ok();
                 removed_manifests += 1;
@@ -294,11 +415,7 @@ impl Store {
             .flatten()
             .filter(|e| e.file_type().is_file())
         {
-            let name = e
-                .file_name()
-                .to_string_lossy()
-                .trim_end_matches(".zst")
-                .to_string();
+            let name = e.file_name().to_string_lossy().to_string();
             let old = e
                 .metadata()?
                 .modified()
@@ -358,6 +475,60 @@ pub fn changed_files(dirs: &[PathBuf], before: &Snapshot, base: &Path) -> Vec<(P
         .collect();
     out.sort_by(|a, b| a.1.cmp(&b.1));
     out
+}
+
+fn sibling_tmp(dest: &Path) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!(
+        ".ctmp-{}-{}",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn cleanup_lingering_tmps(base: &Path, files: &[FileEntry]) {
+    let prefix = format!(".ctmp-{}-", std::process::id());
+    let parents: HashSet<PathBuf> = files
+        .iter()
+        .filter_map(|f| base.join(&f.path).parent().map(Path::to_path_buf))
+        .collect();
+    for p in parents {
+        if let Ok(entries) = fs::read_dir(p) {
+            for e in entries.flatten() {
+                if e.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn apply_perms(path: &Path, executable: bool) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if executable { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn apply_perms(path: &Path, _executable: bool) -> Result<()> {
+    let mut perms = fs::metadata(path)?.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        fs::set_permissions(path, perms)?;
+    }
+    Ok(())
+}
+
+trait PathSafety {
+    fn is_os_str_empty_or_unsafe(&self) -> bool;
+}
+
+impl PathSafety for Path {
+    fn is_os_str_empty_or_unsafe(&self) -> bool {
+        self.as_os_str().is_empty() || !self.components().all(|c| matches!(c, Component::Normal(_)))
+    }
 }
 
 fn touch(p: &Path) {

@@ -14,11 +14,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.inject.Named;
 import javax.inject.Singleton;
+import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,11 +37,20 @@ import org.slf4j.LoggerFactory;
 public class CacheteriaClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(CacheteriaClient.class);
+    private static final Logger SUMMARY_LOG = LoggerFactory.getLogger("cacheteria");
 
     final AtomicInteger hits = new AtomicInteger();
     final AtomicInteger misses = new AtomicInteger();
     final AtomicInteger restoredFiles = new AtomicInteger();
+    final Set<String> reactorGroups = ConcurrentHashMap.newKeySet();
+    final Set<String> reactorGAs = ConcurrentHashMap.newKeySet();
+    final Set<Path> reactorBasedirs = ConcurrentHashMap.newKeySet();
+    final Set<String> remoteRepos = ConcurrentHashMap.newKeySet();
 
+    volatile String overlayDir;
+    volatile String poolDir;
+
+    private final AtomicBoolean finished = new AtomicBoolean();
     private Process process;
     private SocketChannel channel;
     private Writer in;
@@ -45,20 +59,25 @@ public class CacheteriaClient {
 
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
     public synchronized boolean enabled(MavenSession session) {
+        return enabled(session.getUserProperties(), session.getSystemProperties());
+    }
+
+    public synchronized boolean enabled(Properties user, Properties sys) {
         if (enabled != null) {
             return enabled;
         }
+        finished.set(false);
         enabled = false;
-        if (!Boolean.parseBoolean(prop(session, "cacheteria.enabled", "true"))) {
+        if (!Boolean.parseBoolean(prop(user, sys, "cacheteria.enabled", "true"))) {
             return false;
         }
-        if (Boolean.parseBoolean(prop(session, "cacheteria.daemon", "true")) && connect(session)) {
+        if (Boolean.parseBoolean(prop(user, sys, "cacheteria.daemon", "true")) && connect(user, sys)) {
             enabled = true;
             return true;
         }
-        String bin = prop(session, "cacheteria.bin", System.getenv().getOrDefault("CACHETERIA_BIN", "cacheteria"));
+        String bin = prop(user, sys, "cacheteria.bin", System.getenv().getOrDefault("CACHETERIA_BIN", "cacheteria"));
         List<String> cmd = new ArrayList<>(List.of(bin));
-        String dir = prop(session, "cacheteria.dir", null);
+        String dir = prop(user, sys, "cacheteria.dir", null);
         if (dir != null) {
             cmd.add("--dir");
             cmd.add(dir);
@@ -80,9 +99,42 @@ public class CacheteriaClient {
         return enabled;
     }
 
+    /**
+     * Opens the per-worktree Maven repository overlay and shared release pool when enabled and no
+     * explicit {@code -Dmaven.repo.local} or custom {@code settings.xml} repository override was supplied.
+     */
+    public synchronized Response openRepo(MavenExecutionRequest request, File worktreeRoot) throws IOException {
+        Properties user = request.getUserProperties();
+        Properties sys = request.getSystemProperties();
+        String explicit = prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
+        boolean onCi = System.getenv("GITHUB_ACTIONS") != null || System.getenv("CI") != null;
+        boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi;
+        if (!wantRepo) {
+            return null;
+        }
+        if (prop(user, sys, "maven.repo.local", null) != null) {
+            return null;
+        }
+        if (explicit == null && request.getLocalRepositoryPath() != null) {
+            File defaultM2 = Path.of(System.getProperty("user.home"), ".m2", "repository")
+                    .toFile();
+            if (!ConfigNormalizer.canonical(request.getLocalRepositoryPath())
+                    .equals(ConfigNormalizer.canonical(defaultM2))) {
+                return null;
+            }
+        }
+        if (!enabled(user, sys)) {
+            return null;
+        }
+        Response r = call("{\"op\":\"repo_open\",\"worktree\":" + q(worktreeRoot.getAbsolutePath()) + "}");
+        overlayDir = r.overlay;
+        poolDir = r.pool;
+        return r;
+    }
+
     /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
-    private boolean connect(MavenSession session) {
-        String dir = prop(session, "cacheteria.dir", System.getenv("CACHETERIA_DIR"));
+    private boolean connect(Properties user, Properties sys) {
+        String dir = prop(user, sys, "cacheteria.dir", System.getenv("CACHETERIA_DIR"));
         Path root = dir != null ? Path.of(dir) : Path.of(System.getProperty("user.home"), ".cache", "cacheteria");
         Path socket = root.toAbsolutePath().resolve("run").resolve("daemon.sock");
         if (!Files.exists(socket)) {
@@ -102,11 +154,49 @@ public class CacheteriaClient {
     }
 
     static String prop(MavenSession s, String key, String def) {
-        String v = s.getUserProperties().getProperty(key);
-        if (v == null) {
-            v = s.getSystemProperties().getProperty(key);
+        return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
+    }
+
+    static String prop(Properties user, Properties sys, String key, String def) {
+        String v = user != null ? user.getProperty(key) : null;
+        if (v == null && sys != null) {
+            v = sys.getProperty(key);
         }
         return v != null ? v : def;
+    }
+
+    /** Prints the session summary, promotes verified remote releases, and closes the connection. */
+    public synchronized void finishSession() {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        int h = hits.getAndSet(0);
+        int m = misses.getAndSet(0);
+        int rf = restoredFiles.getAndSet(0);
+        if (h + m > 0) {
+            SUMMARY_LOG.info(
+                    "[cacheteria] {} hits, {} misses ({}% hit rate), {} files restored", h, m, 100 * h / (h + m), rf);
+        }
+        if (overlayDir != null && (channel != null || process != null)) {
+            try {
+                Response r = call("{\"op\":\"repo_promote\",\"reactor_groups\":"
+                        + strings(reactorGroups)
+                        + ",\"remote_repos\":"
+                        + strings(remoteRepos)
+                        + "}");
+                if (r.promoted > 0) {
+                    SUMMARY_LOG.info("[cacheteria] promoted {} release files to shared pool", r.promoted);
+                }
+                if (r.conflicts > 0) {
+                    LOG.warn(
+                            "[cacheteria] {} downloaded release file(s) differed from existing shared pool entries and stayed worktree-local",
+                            r.conflicts);
+                }
+            } catch (IOException e) {
+                LOG.warn("[cacheteria] could not promote worktree downloads: {}", e.getMessage());
+            }
+        }
+        close();
     }
 
     public synchronized Response call(String json) throws IOException {
@@ -142,6 +232,13 @@ public class CacheteriaClient {
             }
             process = null;
         }
+        overlayDir = null;
+        poolDir = null;
+        reactorGroups.clear();
+        reactorGAs.clear();
+        reactorBasedirs.clear();
+        remoteRepos.clear();
+        enabled = null;
     }
 
     /** Minimal parser for the flat JSON objects returned by the engine. */
@@ -150,8 +247,12 @@ public class CacheteriaClient {
         final boolean first;
         final String key;
         final String error;
+        final String overlay;
+        final String pool;
         final int files;
         final int stored;
+        final int promoted;
+        final int conflicts;
         final List<String> changed = new ArrayList<>();
         final long snapshot;
 
@@ -160,14 +261,18 @@ public class CacheteriaClient {
             first = json.contains("\"first\":true");
             key = str(json, "key");
             error = str(json, "error");
+            overlay = str(json, "overlay");
+            pool = str(json, "pool");
             files = (int) num(json, "files");
             stored = (int) num(json, "stored");
+            promoted = (int) num(json, "promoted");
+            conflicts = (int) num(json, "conflicts");
             snapshot = num(json, "snapshot");
             Matcher m = Pattern.compile("\"changed\":\\[([^]]*)]").matcher(json);
             if (m.find()) {
-                Matcher s = Pattern.compile("\"([^\"]*)\"").matcher(m.group(1));
+                Matcher s = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(m.group(1));
                 while (s.find()) {
-                    changed.add(s.group(1));
+                    changed.add(unescape(s.group(1)));
                 }
             }
         }
@@ -175,7 +280,35 @@ public class CacheteriaClient {
         private static String str(String json, String field) {
             Matcher m = Pattern.compile("\"" + field + "\":\"((?:[^\"\\\\]|\\\\.)*)\"")
                     .matcher(json);
-            return m.find() ? m.group(1) : null;
+            return m.find() ? unescape(m.group(1)) : null;
+        }
+
+        private static String unescape(String s) {
+            StringBuilder out = new StringBuilder(s.length());
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '\\' && i + 1 < s.length()) {
+                    char next = s.charAt(++i);
+                    switch (next) {
+                        case '"', '\\', '/' -> out.append(next);
+                        case 'b' -> out.append('\b');
+                        case 'f' -> out.append('\f');
+                        case 'n' -> out.append('\n');
+                        case 'r' -> out.append('\r');
+                        case 't' -> out.append('\t');
+                        case 'u' -> {
+                            if (i + 4 < s.length()) {
+                                out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            }
+                        }
+                        default -> out.append(next);
+                    }
+                } else {
+                    out.append(c);
+                }
+            }
+            return out.toString();
         }
 
         private static long num(String json, String field) {
@@ -213,6 +346,17 @@ public class CacheteriaClient {
                 sb.append(',');
             }
             sb.append(q(f.getAbsolutePath()));
+        }
+        return sb.append(']').toString();
+    }
+
+    static String strings(Iterable<String> values) {
+        StringBuilder sb = new StringBuilder("[");
+        for (String v : values) {
+            if (sb.length() > 1) {
+                sb.append(',');
+            }
+            sb.append(q(v));
         }
         return sb.append(']').toString();
     }
