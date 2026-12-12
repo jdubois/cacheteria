@@ -78,6 +78,38 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
 }
 
 #[test]
+fn staged_hit_never_writes_to_the_build_tree() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(cache.path().into()).unwrap());
+    fs::create_dir(wt.path().join("src")).unwrap();
+    fs::write(wt.path().join("src/A.java"), "class A {}").unwrap();
+    assert_eq!(build(&mut server, wt.path(), "cached")["hit"], false);
+    let class = "target/classes/A.class";
+    fs::write(wt.path().join(class), "from Maven").unwrap();
+    let mut request = json!({
+        "op":"lookup_staged", "stage":stage.path(), "base":wt.path(), "id":"g:a:compiler:compile:default",
+        "components":[{"kind":"text","name":"config","value":"release=21"},
+                      {"kind":"files","name":"sources","paths":[wt.path().join("src")]}]
+    });
+    let reply = call(&mut server, request.clone());
+    assert_eq!(reply["hit"], true);
+    request["stage"] = json!("relative");
+    assert!(server.handle(&request.to_string())["error"].is_string());
+    request.as_object_mut().unwrap().remove("stage");
+    assert!(server.handle(&request.to_string())["error"].is_string());
+    assert_eq!(
+        fs::read_to_string(stage.path().join(class)).unwrap(),
+        "cached"
+    );
+    assert_eq!(
+        fs::read_to_string(wt.path().join(class)).unwrap(),
+        "from Maven"
+    );
+}
+
+#[test]
 fn ordered_inputs_preserve_positions_and_missing_entries() {
     let root = tempfile::tempdir().unwrap();
     let mut server = Server::new(Store::open(root.path().join("store")).unwrap());

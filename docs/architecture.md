@@ -11,16 +11,17 @@ Maven core extension (Java 17)
        -> shared `cacheteria start` instance (one per store, Unix socket), or
        -> cacheteria serve (private Rust process per Maven invocation, fallback)
             -> fingerprints + store lookup
-            -> hit: atomic restore (zstd or raw CoW) + Maven state replay, skip mojo
+            -> hit: staged restore (zstd or raw CoW) + Maven publication and state replay, skip mojo
             -> miss: snapshot outputs, run mojo, save successful changes
             -> session end: checksum-verified release promotion (`repo_promote`)
 ```
 
 `CacheteriaEventSpy` runs on `MavenExecutionRequest` before Maven builds its
-`RepositorySystemSession` (on Maven 3.10 and 4.0). Unless disabled
-(`-Dcacheteria.repo=false` or `CI`/`GITHUB_ACTIONS` without `CACHETERIA_REPO=true`)
-or overridden by an explicit `-Dmaven.repo.local` or custom `settings.xml`
-`<localRepository>`, it points Maven's local repository at a per-worktree
+`RepositorySystemSession` (on Maven 3.10 and 4.0). Repository isolation defaults
+to off in offline mode, when `CI` or `GITHUB_ACTIONS` is set, or with a custom
+`settings.xml` `<localRepository>`. `-Dcacheteria.repo` or `CACHETERIA_REPO`
+can override the default, but an explicit `-Dmaven.repo.local` always wins.
+With isolation enabled, it points Maven's local repository at a per-worktree
 overlay (`worktrees/<id>/m2`) and prepends the shared release pool (`m2/`) to
 `maven.repo.local.tail` with `ignoreAvailability=false`, `file-lock`/`file-gav`
 and `aether.installer.hardLink=false`. Setting user properties forwards absolute
@@ -49,6 +50,15 @@ non-`javac` compilers, custom executables or path-altering `compilerArgs`).
 Compiler hits replay completed lifecycle phases, module-local artifact directory
 bindings and generated-source-root registrations so downstream reactor modules
 and packaging plugins observe the same `MavenProject` state as an uncached run.
+Compiler keys include the module-relative execution status directory to invalidate
+older entries. Hits restore Maven's relative `createdFiles.lst` and reconstruct
+`inputFiles.lst` from module-relative `compiler_input` state using the current
+checkout's absolute paths. Pre-existing execution status bypasses the cache;
+classes without tracking files or inputs outside the module prevent saving.
+JAR goals bypass caching if path normalization would change an evaluated
+`archive` setting: the archiver can write that value literally into the manifest.
+`manifestFile` is a location only; its contents are fingerprinted separately.
+The `jar-metadata-v2` component retires previously normalized entries.
 Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
 JaCoCo agent, offline JaCoCo instrumentation (`target/generated-classes/jacoco`),
 or parameterized `-javaagent` is active, when `testFailureIgnore=true`
@@ -75,8 +85,12 @@ execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components
 - Project version for JPMS compilations containing `module-info.java`.
 - Evaluated effective mojo configuration (including `default-value` fallbacks,
   `Properties` maps, XML attributes and Surefire `@{...}` interpolation), plus
-  promoted Maven user properties for Surefire. Known module, reactor root,
-  Maven repository and home paths become boundary-checked placeholders.
+  promoted Maven user properties for Surefire. `user-properties-v3` hashes sorted
+  names and values as separate JSON strings, including literal newlines. Only
+  repository locations and Maven 4's `session.rootDirectory` and
+  `session.topDirectory` when equal to the reactor root are relocatable here.
+  In mojo configuration, known module, reactor root, Maven repository and home
+  paths become boundary-checked placeholders.
 - Source-root content (including `lombok.config` and Surefire filter/property
   files), plus pre-existing output resources unless `-proc:none` is set.
 - Resolved `annotationProcessorPaths` artifacts when configured.
@@ -164,9 +178,12 @@ to the regional virtual-host endpoint. OCI uses the Distribution API
 over HTTPS (HTTP for `127.0.0.1:port`). The engine checks the inventory
 before requesting any object, validates each layer's SHA-256 and size,
 checks the requested action identity, components, output paths and Maven
-state, and verifies decoded file sizes and BLAKE3 hashes. The local CAS is
-populated atomically. A remote action is retained only after normal restore
-preflight and successful restore. Valid individual blobs can survive a miss.
+state, and verifies decoded file sizes and BLAKE3 hashes. Staged lookups
+validate declared outputs against the module but restore only into the stage.
+Compiler input records refer to existing module files, not writable outputs.
+The local CAS is populated atomically. A remote action is retained only after
+normal restore preflight and successful restore. Valid individual blobs can
+survive a miss.
 
 Limits: 32 MiB inventory, 8 MiB action, 256-byte archive summary, 128 MiB per
 stored and decoded output. A missing entry, rejected action or oversized object
@@ -263,6 +280,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 |---|---|---|
 | `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
+| `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, uptime and counters |
@@ -293,9 +311,20 @@ goal is never intercepted. See README for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The Java response parser is intentionally small and not a general JSON library.
-Protocol expansion must account for its limitations and include cross-language
-coverage. There is no independent stable protocol version yet.
+The extension uses only `lookup_staged`, so an older engine rejects the request
+instead of writing directly to a live output directory. Each connection and
+exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
+client disables caching for the session, interrupts the socket operation or
+terminates its private process, and lets Maven proceed. A late daemon restore
+can only write to that request's private staging directory. Maven checks the
+response, file count and output locations before publishing by atomic rename.
+
+The Java reader accepts only a complete flat object matching the outstanding
+operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative
+`files` count and a `state` string array (even when empty). Missing, duplicate,
+mistyped or unexpected fields cause bypass, not a successful restore. Protocol
+expansion requires synchronized changes and cross-language coverage. There is
+no independent stable protocol version yet.
 
 ## Tests
 

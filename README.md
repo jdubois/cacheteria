@@ -20,9 +20,9 @@ eligible goal separately. A Rust engine stores the results locally, outside
 - **Reuse individual steps.** In the [six-module example](#alternatives-and-initial-findings),
   a comment edit triggered one compilation. The other 23 eligible steps reused
   their outputs because the bytecode didn't change.
-- **Work on two branches at once.** By default, local `mvn install` results stay
-  in their own worktree. Worktrees share verified third-party releases instead
-  of downloading a separate copy for each checkout.
+- **Work on two branches at once.** With [worktree isolation](#worktree-repositories),
+  `mvn install` results stay in their own worktree. Worktrees share verified
+  third-party releases instead of downloading a separate copy for each checkout.
 - **See what happened.** Maven logs hits, misses and reasons for bypassing the
   cache. Unsupported goals still run normally.
 
@@ -35,7 +35,7 @@ plugins, subject to [configuration limits](#limitations).
 Try Cacheteria on its own Maven extension. You don't need to edit a project,
 install the extension in your Maven repository or start a background process.
 
-### 1. Build from source
+### From source today
 
 Use Git, Rust 1.100+ with Cargo, JDK 21 and **Maven 3.10.3**. CI also tests
 the Maven 4 preview (`4.0.0-rc-7`). Check `mvn -v` first: Maven should be
@@ -57,7 +57,7 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 On Windows, set `CACHETERIA_BIN` to the absolute path of `cacheteria.exe`
 using your shell's environment syntax.
 
-### 2. Run two clean builds
+### Run two clean builds
 
 In the same shell, copy the extension JAR outside `target/` so `clean` won't
 delete it. The `cached_mvn` function loads that copy, uses a temporary cache
@@ -80,7 +80,7 @@ their outputs (`MISS`). The second restores them (`HIT`). For example:
 
 ```text
 [cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored
-[cacheteria] 4 hits, 0 misses (100% hit rate), 16 files restored
+[cacheteria] 4 hits, 0 misses (100% hit rate), 20 files restored
 ```
 
 The file count can vary. To inspect the demo store, run
@@ -108,6 +108,9 @@ mvn -B -ntp -f maven-extension/pom.xml install
 
 Then create `.mvn/extensions.xml` at the root of your Maven project. If it
 already exists, add just the `<extension>` element inside `<extensions>`.
+Keep this snapshot configuration local unless all contributors and CI jobs
+install the extension before running Maven. Maven **must resolve the Java
+extension at startup**, even with `-Dcacheteria.enabled=false`.
 
 ```xml
 <extensions>
@@ -119,14 +122,25 @@ already exists, add just the `<extension>` element inside `<extensions>`.
 </extensions>
 ```
 
-Run `mvn clean verify` as usual. Keep `CACHETERIA_BIN` set in new shells or put
-`cacheteria` on your `PATH`. Unlike the trial, this enables [worktree repository
-isolation](#worktree-repositories) by default on local builds.
+Run `./mvnw clean verify` or `mvn clean verify` as usual with Java 17 or newer.
+Unlike the trial, this enables [worktree repository isolation](#worktree-repositories)
+by default for online local builds. To remove the extension, delete its
+`<extension>` entry.
 
-**Before committing `extensions.xml`**, make sure every developer and CI job
-can install the extension. Maven must resolve it even with
-`-Dcacheteria.enabled=false`. To remove it, delete the Cacheteria `<extension>`
-entry. If only the Rust executable is missing, Maven warns and runs uncached.
+**The Rust engine is optional.** Maven doesn't download it. For caching,
+build the matching engine [from source](#from-source-today) and keep
+`CACHETERIA_BIN` set in new shells or put `cacheteria` on your `PATH`.
+Maven uses a running shared instance or starts a private process. If neither
+is available, it warns and proceeds without caching or repository isolation.
+
+### Once the extension is published to Maven Central
+
+Replace `0.1.0-SNAPSHOT` in the XML above with the published version and
+commit `.mvn/extensions.xml`. No POM or wrapper changes are needed, even in
+a multi-module build. Maven will resolve the Java extension from its local
+repository, downloading it from Central or a configured mirror if needed.
+A first offline build without the artifact or a mirror that blocks the
+download will stop Maven before the build starts.
 
 ### Not seeing hits?
 
@@ -143,10 +157,11 @@ entry. If only the Rust executable is missing, Maven warns and runs uncached.
 | Setting | Default | Purpose |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | enabled | Run Maven without caching or worktree repository isolation |
-| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | [On locally, off in CI](#worktree-repositories) | Keep Maven's usual local repository while caching build steps |
+| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | [Enabled locally, disabled offline and in CI](#worktree-repositories) | Keep Maven's usual local repository while caching build steps |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Ignore any [shared instance](#shared-instance-foreground-or-daemon) and start a private engine |
+| `-Dcacheteria.timeoutMillis=...` | `30000` | Deadline in milliseconds for each engine connection or request. A timeout disables caching for the rest of the build. |
 | `-Dcacheteria.checks=true` | false | Cache selected [verification goals](#optional-goals) on clean builds |
 | `-Dcacheteria.extended=true` | false | Enable [Kotlin, packaging and Failsafe profiles](#optional-goals) |
 | `CACHETERIA_IMMUTABLE_M2` | unset | Absolute root of a trusted [immutable Maven repository](#immutable-maven-repositories) (engine startup only) |
@@ -166,6 +181,9 @@ releases from `~/.m2/repository` first, run `"$CACHETERIA_BIN" seed-pool`.
 
 - Use `-Dcacheteria.repo=false` if you need an artifact installed in your
   usual Maven repository, either to consume it or to share it with another build.
+- Offline builds (`mvn -o`) keep Maven's usual repository but can still cache
+  build outputs. Use `-Dcacheteria.repo=true` if the dependencies are only
+  available in a previously populated worktree repository or shared pool.
 - Isolation defaults to off when `CI` or `GITHUB_ACTIONS` is set or when
   `settings.xml` points to a non-default `<localRepository>`. You can opt in
   with `-Dcacheteria.repo=true` or `CACHETERIA_REPO=true`.
