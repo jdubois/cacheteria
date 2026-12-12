@@ -175,16 +175,15 @@ impl Server {
                     || Ok(zstd::bulk::Compressor::new(3)?),
                     |comp, (abs, rel)| {
                         let data = std::fs::read(abs)?;
-                        let meta = std::fs::metadata(abs)?;
-                        let hash = blake3::hash(&data).to_hex().to_string();
-                        store.put_blob_bytes(&hash, &data, comp)?;
                         #[cfg(unix)]
                         let executable = {
                             use std::os::unix::fs::PermissionsExt;
-                            meta.permissions().mode() & 0o111 != 0
+                            std::fs::metadata(abs)?.permissions().mode() & 0o111 != 0
                         };
                         #[cfg(not(unix))]
                         let executable = false;
+                        let hash = blake3::hash(&data).to_hex().to_string();
+                        store.put_blob_bytes(&hash, &data, comp)?;
                         Ok(FileEntry {
                             path: rel.clone(),
                             hash,
