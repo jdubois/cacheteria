@@ -6,16 +6,15 @@ import static io.github.jdubois.cacheteria.maven.CacheteriaClient.q;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
-import org.apache.maven.artifact.resolver.filter.CumulativeScopeArtifactFilter;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
-import org.apache.maven.lifecycle.internal.LifecycleDependencyResolver;
+import org.apache.maven.lifecycle.internal.DependencyContext;
+import org.apache.maven.lifecycle.internal.MojoExecutor;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoExecutionRunner;
 import org.apache.maven.plugin.MojosExecutionStrategy;
@@ -35,31 +34,39 @@ import org.slf4j.LoggerFactory;
 public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy {
 
     private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
-    private static final List<String> ALL_SCOPES = List.of("compile", "system", "provided", "runtime", "test");
+    private static final boolean TRACE = System.getenv("CACHETERIA_TRACE") != null;
 
     private final CacheteriaClient client;
-    private final LifecycleDependencyResolver resolver;
+    private final MojoExecutor executor;
 
     @Inject
-    public CacheteriaMojosExecutionStrategy(CacheteriaClient client, LifecycleDependencyResolver resolver) {
+    public CacheteriaMojosExecutionStrategy(CacheteriaClient client, MojoExecutor executor) {
         this.client = client;
-        this.resolver = resolver;
+        this.executor = executor;
     }
 
     @Override
     public void execute(List<MojoExecution> mojos, MavenSession session, MojoExecutionRunner runner)
             throws LifecycleExecutionException {
+        DependencyContext context = null;
         for (MojoExecution m : mojos) {
             Rule rule = Rule.of(m);
             if (rule == null || !client.enabled(session)) {
                 runner.run(m);
+                context = null;
             } else {
-                executeCached(m, rule, session, runner);
+                context = executeCached(m, rule, session, runner, mojos, context);
             }
         }
     }
 
-    private void executeCached(MojoExecution m, Rule rule, MavenSession session, MojoExecutionRunner runner)
+    private DependencyContext executeCached(
+            MojoExecution m,
+            Rule rule,
+            MavenSession session,
+            MojoExecutionRunner runner,
+            List<MojoExecution> plan,
+            DependencyContext context)
             throws LifecycleExecutionException {
         MavenProject p = session.getCurrentProject();
         String label = p.getArtifactId()
@@ -80,11 +87,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         CacheteriaClient.Response lookup;
         long snapshot;
         try {
-            // The default loop resolves dependencies lazily inside runner.run(); we need them first.
-            resolver.resolveProjectDependencies(p, ALL_SCOPES, ALL_SCOPES, session, false, Collections.emptySet());
-            // getArtifacts() is empty until a scope filter is set; Maven resets it before each mojo.
-            p.setArtifactFilter(new CumulativeScopeArtifactFilter(ALL_SCOPES));
+            long start = TRACE ? System.nanoTime() : 0;
+            if (context == null) {
+                context = executor.newDependencyContext(session, plan);
+            }
+            executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
             rule.checkDependenciesResolved(p);
+            long resolved = TRACE ? System.nanoTime() : 0;
             String jvm = System.getProperty("java.vendor")
                     + " "
                     + System.getProperty("java.version")
@@ -98,6 +107,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + ",\"base\":"
                     + q(base)
                     + ",\"components\":["
+                    + text("resolution", "maven-plan-v1")
+                    + ","
                     + text("plugin", plugin)
                     + ","
                     + text("jvm", jvm)
@@ -110,12 +121,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + "{\"kind\":\"classpath\",\"name\":\"classpath\",\"entries\":"
                     + paths(rule.classpath(p))
                     + "}]}";
+            if (TRACE) {
+                LOG.info(
+                        "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
+                        label,
+                        (resolved - start) / 1000,
+                        (System.nanoTime() - resolved) / 1000);
+            }
             lookup = client.call(json);
             if (lookup.hit) {
                 client.hits.incrementAndGet();
                 client.restoredFiles.addAndGet(lookup.files);
                 LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
-                return;
+                return context;
             }
             if (rule.cleanClassesBeforeMiss()) {
                 deleteClassFiles(rule.outputs(p).get(0).toPath());
@@ -124,7 +142,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         } catch (Exception e) {
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
             runner.run(m);
-            return;
+            return null;
         }
 
         runner.run(m); // a failing mojo throws here, so failures are never cached
@@ -144,6 +162,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         } catch (IOException e) {
             LOG.warn("[cacheteria] could not store {}: {}", label, e.getMessage());
         }
+        return null;
     }
 
     /** Prefer "classpath > core-1.0.jar" over the less specific "classpath". */

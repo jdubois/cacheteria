@@ -83,9 +83,7 @@ public class CacheteriaClient {
     /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
     private boolean connect(MavenSession session) {
         String dir = prop(session, "cacheteria.dir", System.getenv("CACHETERIA_DIR"));
-        Path root = dir != null
-                ? Path.of(dir)
-                : Path.of(System.getProperty("user.home"), ".cache", "cacheteria");
+        Path root = dir != null ? Path.of(dir) : Path.of(System.getProperty("user.home"), ".cache", "cacheteria");
         Path socket = root.toAbsolutePath().resolve("run").resolve("daemon.sock");
         if (!Files.exists(socket)) {
             return false;

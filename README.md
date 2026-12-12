@@ -106,7 +106,7 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
-| `CACHETERIA_TRACE=1` | off | Engine operation timings on stderr |
+| `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
 variables. Engine startup failures log a warning and leave Maven running uncached.
@@ -115,9 +115,17 @@ before running the destructive `clear` command.
 
 ## GitHub Actions
 
-The [setup action](.github/actions/setup-cacheteria/action.yml) builds the Rust
-engine, exports `CACHETERIA_BIN` and `CACHETERIA_DIR`, and uses `actions/cache` to
-restore/save the store. Install the Java extension separately.
+The [setup action](.github/actions/setup-cacheteria/action.yml) exports
+`CACHETERIA_BIN` and `CACHETERIA_DIR` and restores/saves the build-output store.
+Set `install-extension: "true"` to also install the Java extension into Maven's
+local repository; otherwise install it separately. On GitHub-hosted runners,
+an exact tool-cache hit skips the Rust build and (when requested) installs the
+previously built JAR without recompiling. This cache is separate from build
+outputs and Maven dependencies. It has no branch/platform fallback: the key
+includes the Cacheteria checkout commit, runner OS/image and architecture, and
+the Maven/JDK versions when the extension is included. Only use tools from trusted writers.
+Custom engine paths, dirty or non-Git checkouts and self-hosted runners build
+from source. Set `cache-tools: "false"` for custom build flags or toolchains.
 
 See the [consumer workflow](examples/github-workflow.yml). **This repository is
 private:** a different repository normally needs a read-scoped token or GitHub
@@ -166,7 +174,7 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
 - **No ABI awareness:** method-body changes invalidate downstream compilation
   even when public signatures are unchanged.
 - **Internal Maven APIs:** interception depends on `MojosExecutionStrategy` and
-  `LifecycleDependencyResolver`, which can change between Maven releases.
+  `MojoExecutor`, which can change between Maven releases.
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility

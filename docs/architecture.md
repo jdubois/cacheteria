@@ -18,6 +18,14 @@ Maven core extension (Java 17)
 Sisu registration. Dependencies must be resolved before lookup: Maven ordinarily
 resolves them lazily while running the mojo. A missing declared dependency causes
 an observable cache bypass rather than an incomplete classpath key.
+Cacheteria uses Maven's `MojoExecutor` to derive collection/resolution scopes
+from the whole execution plan and apply the current mojo's artifact filter.
+Thus a compile-only plan need not resolve test artifacts; a verify plan still
+prepares the dependencies required by later goals. Adjacent cache hits reuse
+the plan's dependency context, but still evaluate configuration and fingerprint
+the current classpath and files. Running any mojo discards this context.
+`CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
+per eligible lookup, separately from the Rust engine timings.
 
 Only compiler compile/testCompile and Surefire test are eligible. Other goals
 always run. Maven execution errors propagate; failed executions are never saved.
@@ -28,6 +36,8 @@ A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 hashes that identity and named components:
 
 - Plugin coordinates, version and goal.
+- Dependency preparation mode (`maven-plan-v1`), invalidating keys computed
+  under the older all-scopes artifact filter.
 - JVM vendor/version and OS/architecture.
 - Evaluated effective mojo configuration. Known checkout, reactor root,
   Maven repository and home paths become placeholders.
@@ -56,6 +66,10 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 
 Writes use temporary files and rename so readers do not observe partial files.
 Restores check blob content hashes. Entries contain module-relative output paths.
+For actions with at most 8 MiB of uncompressed output, the engine reads and
+verifies all blobs before writing any files. This avoids a separate existence
+check per blob. Larger actions retain the existence preflight and decode files
+as they are written, bounding temporary memory use.
 Only files produced/changed since the pre-execution snapshot are saved.
 Files outside the module are not captured.
 

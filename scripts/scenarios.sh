@@ -86,6 +86,23 @@ build "$M" 0      "cold build"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 
+# An unavailable test-only classifier must not prevent a compile-only cache hit.
+# The dependency POM is already local; only this classifier's JAR is absent.
+sed -i.bak 's@<artifactId>junit-jupiter</artifactId></dependency>@<artifactId>junit-jupiter</artifactId><version>${junit.version}</version><classifier>cacheteria-absent</classifier><scope>test</scope></dependency>@' "$W/core/pom.xml"
+rm "$W/core/pom.xml.bak"
+(
+  cd "$W"
+  "${MVN:-mvn}" -B -ntp -o -pl core clean compile
+  cmp core/target/classes/demo/core/C1.class "$M/core/target/classes/demo/core/C1.class"
+  if "${MVN:-mvn}" -B -ntp -o -pl core test-compile > "$WORK/missing-test.log" 2>&1; then
+    echo "Expected test-compile to fail with the missing test dependency" >&2
+    exit 1
+  fi
+  grep -q 'cacheteria-absent' "$WORK/missing-test.log"
+) > "$WORK/compile-only.log"
+grep -Fq '[cacheteria] HIT  core compiler:compile' "$WORK/compile-only.log"
+reset "$W"
+
 echo "// comment" >> "$W/core/src/main/java/demo/core/C1.java"
 build "$W" 17     "comment-only change in root module (core)"
 reset "$W"
