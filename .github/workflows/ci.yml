@@ -85,7 +85,6 @@ jobs:
         uses: ./.github/actions/setup-cacheteria
         with:
           key-prefix: cacheteria-ci-${{ matrix.maven }}-v1
-      - name: Install Maven extension
-        run: mvn -B -ntp -f maven-extension/pom.xml install
+          install-extension: "true"
       - name: Run correctness scenarios
         run: scripts/scenarios.sh "$RUNNER_TEMP/scenarios"

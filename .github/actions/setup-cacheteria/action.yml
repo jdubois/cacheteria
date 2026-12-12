@@ -13,6 +13,12 @@ inputs:
   engine-path:
     description: Path to the engine crate (default the crate next to this action).
     default: ""
+  install-extension:
+    description: Also install the Java extension into the current Maven local repository.
+    default: "false"
+  cache-tools:
+    description: Reuse tools from an exact, clean Cacheteria checkout on GitHub-hosted runners.
+    default: "true"
 outputs:
   cache-hit:
     description: Whether an exact cache entry was restored.
@@ -20,24 +26,80 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Build Cacheteria engine
+    - name: Locate Cacheteria tools and store
       id: setup
       shell: bash
       env:
         SRC: ${{ inputs.engine-path }}
         DIR: ${{ inputs.cache-dir }}
         EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        CACHE_TOOLS: ${{ inputs.cache-tools == 'true' && runner.environment == 'github-hosted' }}
+        INSTALL_EXTENSION: ${{ inputs.install-extension }}
+      run: |
+        set -euo pipefail
+        ROOT=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        DIR=${DIR:-$RUNNER_TEMP/cacheteria}
+        TOOLS=$RUNNER_TEMP/cacheteria-tools
+        echo "CACHETERIA_BIN=$TOOLS/cacheteria$EXE" >> "$GITHUB_ENV"
+        echo "CACHETERIA_DIR=$DIR" >> "$GITHUB_ENV"
+        echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+        echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+        # A custom or edited source tree must never consume or populate a clean build's key.
+        if [[ "$CACHE_TOOLS" == true && -z "$SRC" && -e "$ROOT/.git" ]]; then
+          dirty=$(git -C "$ROOT" status --porcelain --untracked-files=normal)
+          if [[ -z "$dirty" ]]; then
+            rev=$(git -C "$ROOT" rev-parse --verify HEAD)
+            java_key=engine-only
+            if [[ "$INSTALL_EXTENSION" == true ]]; then
+              versions=$(mvn -B --version)
+              java_key=$(printf '%s\n' "$versions" | grep -E 'Apache Maven |Java version:' | git hash-object --stdin)
+            fi
+            echo "tool-key=cacheteria-tools-v1-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-default}-$rev-$java_key" >> "$GITHUB_OUTPUT"
+          fi
+        fi
+    - name: Restore exact Cacheteria tools
+      if: steps.setup.outputs.tool-key != ''
+      id: tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.setup.outputs.tools }}
+        key: ${{ steps.setup.outputs.tool-key }}
+    - name: Build Cacheteria engine on tool cache miss
+      if: steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SRC: ${{ inputs.engine-path }}
+        TOOLS: ${{ steps.setup.outputs.tools }}
+        EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
       run: |
         set -euo pipefail
         SRC=${SRC:-$GITHUB_ACTION_PATH/../../../engine}
-        SRC=$(cd "$SRC" && pwd)
-        DIR=${DIR:-$RUNNER_TEMP/cacheteria}
         TARGET=$RUNNER_TEMP/cacheteria-build
         rustup toolchain install 1.100.1 --profile minimal
         cargo +1.100.1 build --locked --release --quiet --manifest-path "$SRC/Cargo.toml" --target-dir "$TARGET"
-        echo "CACHETERIA_BIN=$TARGET/release/cacheteria$EXE" >> "$GITHUB_ENV"
-        echo "CACHETERIA_DIR=$DIR" >> "$GITHUB_ENV"
-        echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+        mkdir -p "$TOOLS"
+        cp "$TARGET/release/cacheteria$EXE" "$CACHETERIA_BIN"
+    - name: Install Cacheteria Maven extension
+      if: inputs.install-extension == 'true'
+      shell: bash
+      env:
+        TOOLS: ${{ steps.setup.outputs.tools }}
+        HIT: ${{ steps.tools.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        SRC=$GITHUB_ACTION_PATH/../../../maven-extension
+        # Bootstrap outside the consumer's checkout: its .mvn/extensions.xml needs this very JAR.
+        cd "$(mktemp -d "$RUNNER_TEMP/cacheteria-install.XXXXXX")"
+        if [[ "$HIT" == true ]]; then
+          mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
+            "-Dfile=$TOOLS/extension.jar" "-DpomFile=$SRC/pom.xml"
+        else
+          cp -R "$SRC/src" "$SRC/pom.xml" .
+          mvn -B -ntp install
+          jars=(target/*.jar)
+          [[ ${#jars[@]} == 1 ]]
+          cp "${jars[0]}" "$TOOLS/extension.jar"
+        fi
     # Each run gets an immutable snapshot; restore the latest compatible branch snapshot first.
     - name: Restore Cacheteria store
       id: cache
