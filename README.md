@@ -66,7 +66,7 @@ using their shell's environment syntax. The commands above use a POSIX shell.
 | `-Dcacheteria.enabled=false` | enabled | Run Maven without caching |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
-| `CACHETERIA_TRACE=1` | off | Engine operation timings on stderr |
+| `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
 variables. Engine startup failures log a warning and leave Maven running uncached.
@@ -126,7 +126,7 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
 - **No ABI awareness:** method-body changes invalidate downstream compilation
   even when public signatures are unchanged.
 - **Internal Maven APIs:** interception depends on `MojosExecutionStrategy` and
-  `LifecycleDependencyResolver`, which can change between Maven releases.
+  `MojoExecutor`, which can change between Maven releases.
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility
