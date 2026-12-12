@@ -25,6 +25,8 @@ const MAX_SHARED_MEMO_ENTRIES: usize = 32_768;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Component {
+    /// Restrict reports embedding absolute filenames to the producing checkout.
+    Local,
     /// Literal value (normalized mojo configuration, plugin GAV, JDK version...).
     Text { name: String, value: String },
     /// Unordered set of files/directories, hashed by path relative to each root.
@@ -41,6 +43,7 @@ pub enum Component {
 impl Component {
     pub fn name(&self) -> &str {
         match self {
+            Component::Local => "location",
             Component::Text { name, .. }
             | Component::Files { name, .. }
             | Component::Classpath { name, .. } => name,
@@ -403,6 +406,10 @@ impl Hasher {
         let mut h = blake3::Hasher::new();
         let mut details = vec![];
         match c {
+            Component::Local => {
+                let location = blake3::hash(base.as_os_str().as_encoded_bytes());
+                details.push(("base".into(), location.to_hex().to_string()));
+            }
             Component::Text { value, .. } => {
                 h.update(value.as_bytes());
             }

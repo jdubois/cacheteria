@@ -8,7 +8,7 @@ A small Java core extension coordinates Maven; a Rust engine fingerprints inputs
 manages content-addressed outputs and promotes verified remote dependencies.
 The store survives restarts and can be archived with GitHub Actions' cache.
 
-> **Experimental prototype.** Only compiler `compile`, compiler `testCompile`,
+> **Experimental prototype.** By default only compiler `compile`, compiler `testCompile`,
 > Surefire `test`, and JAR `jar`/`test-jar` are cached. Hidden inputs and plugin
 > side effects are not fully modeled. Use only with trusted projects and cache
 > writers, and compare against uncached builds before relying on results.
@@ -114,6 +114,7 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
+| `-Dcacheteria.checks=true` | false | Opt in to bounded verification rules on clean builds |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
@@ -133,6 +134,14 @@ Cacheteria warns once per coordinate. Maven can still use that published
 artifact: use `-pl ... -am` or install the matching sources in this worktree
 first. The warning covers projects visible in Maven's reactor, not unrelated
 standalone invocations.
+
+`cacheteria.checks` covers Enforcer Java/Maven version requirements,
+Spotless Java with UNIX line endings and built-in steps, Checkstyle's bundled
+Sun/Google policies, and PMD 3.28.0 `check` with `skipPmdError=false` and
+default rules and reports. These checks are **not all pure predicates**.
+Reports and indexes containing local paths are only reused in the same
+checkout. Custom policies, Git-dependent formatting and unsupported options
+run normally. Run `scripts/plugin-scenarios.sh` after building both tools.
 
 ## GitHub Actions
 

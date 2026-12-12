@@ -78,6 +78,28 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
 }
 
 #[test]
+fn checkout_bound_reports_cannot_restore_in_another_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(root.path().join("store")).unwrap());
+    let base = root.path().join("original");
+    let request = |dir: &Path| json!({"op":"lookup","id":"report","base":dir,"components":[{"kind":"local"}]});
+    let key = call(&mut server, request(&base))["key"].clone();
+    let snap = call(&mut server, json!({"op":"snapshot","dirs":[&base]}));
+    fs::create_dir_all(&base).unwrap();
+    fs::write(base.join("report.xml"), "local").unwrap();
+    call(
+        &mut server,
+        json!({"op":"save","id":"report","key":key,"base":base,"snapshot":snap["snapshot"]}),
+    );
+    fs::remove_file(base.join("report.xml")).unwrap();
+    assert_eq!(call(&mut server, request(&base))["hit"], true);
+    assert_eq!(fs::read(base.join("report.xml")).unwrap(), b"local");
+    let other = root.path().join("other");
+    assert_eq!(call(&mut server, request(&other))["hit"], false);
+    assert!(!other.exists());
+}
+
+#[test]
 fn corrupt_small_action_leaves_existing_outputs_untouched() {
     let cache = tempfile::tempdir().unwrap();
     let dst = tempfile::tempdir().unwrap();

@@ -23,6 +23,7 @@ import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.internal.DependencyContext;
 import org.apache.maven.lifecycle.internal.ExecutionEventCatapult;
 import org.apache.maven.lifecycle.internal.MojoExecutor;
+import org.apache.maven.plugin.BuildPluginManager;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoExecutionRunner;
 import org.apache.maven.plugin.MojosExecutionStrategy;
@@ -49,6 +50,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
     private final CacheteriaClient client;
     private final MojoExecutor executor;
+    private final BuildPluginManager plugins;
     private final RepositorySystem repoSystem;
     private final ToolchainManager toolchainManager;
     private final MojoExecutionScope mojoScope;
@@ -59,6 +61,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     public CacheteriaMojosExecutionStrategy(
             CacheteriaClient client,
             MojoExecutor executor,
+            BuildPluginManager plugins,
             RepositorySystem repoSystem,
             ToolchainManager toolchainManager,
             MojoExecutionScope mojoScope,
@@ -66,6 +69,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             ExecutionEventCatapult catapult) {
         this.client = client;
         this.executor = executor;
+        this.plugins = plugins;
         this.repoSystem = repoSystem;
         this.toolchainManager = toolchainManager;
         this.mojoScope = mojoScope;
@@ -79,15 +83,20 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         DependencyContext context = null;
         for (MojoExecution m : mojos) {
             Rule rule = Rule.of(m);
-            if (rule == null || !client.enabled(session)) {
+            if (rule == null || !ruleEnabled(rule, session) || !client.enabled(session)) {
                 runner.run(m);
                 if (!preservesDependencyContext(m)) {
                     context = null;
                 }
+
             } else {
                 context = executeCached(m, rule, session, runner, mojos, context);
             }
         }
+    }
+
+    private static boolean ruleEnabled(Rule rule, MavenSession session) {
+        return !rule.isCheck() || Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.checks", "false"));
     }
 
     private static boolean preservesDependencyContext(MojoExecution m) {
@@ -136,7 +145,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> sources = rule.sources(m, session, p);
             List<File> outputResources = rule.outputResources(m, session, p);
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
+            if (rule.isCheck()) {
+                plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
+            }
             List<File> pluginCp = rule.pluginClasspath(m);
+            if (rule.isCheck() && (pluginCp.isEmpty() || !pluginCp.stream().allMatch(File::isFile))) {
+                throw new IllegalStateException("unresolved plugin classpath");
+            }
             List<File> cp = rule.classpath(m, session, p);
             boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
 
@@ -154,7 +169,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 components.append(',').append(text("project-version", String.valueOf(p.getVersion())));
             }
             components.append(',').append(text("config", ConfigNormalizer.normalize(m, session, p, client)));
-            if (rule == Rule.SUREFIRE) {
+            if (rule.isCheck()) {
+                components.append(',').append(text("verification", Verification.metadata(rule, m, session, p, client)));
+                if (!outs.isEmpty()) {
+                    components.append(",{\"kind\":\"local\"}");
+                }
+            }
+            if (rule == Rule.SUREFIRE || rule.isCheck()) {
                 components
                         .append(',')
                         .append(text("user-properties", ConfigNormalizer.normalizeUserProperties(session, p, client)));

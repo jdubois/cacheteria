@@ -111,6 +111,7 @@ impl Server {
                     .hasher
                     .key_excluding(&id, &base, &components, &outputs)?;
                 if let Some(m) = self.store.get_manifest(&key)
+                    && m.components.get("location > base") == parts.get("location > base")
                     && self.store.restore(&m, &base)?
                 {
                     self.hasher.invalidate_under(&base);

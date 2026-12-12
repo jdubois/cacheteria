@@ -52,6 +52,10 @@ enum Rule {
     COMPILE("maven-compiler-plugin", "compile"),
     TEST_COMPILE("maven-compiler-plugin", "testCompile"),
     SUREFIRE("maven-surefire-plugin", "test"),
+    SPOTLESS("com.diffplug.spotless", "spotless-maven-plugin", "check"),
+    CHECKSTYLE("maven-checkstyle-plugin", "check"),
+    PMD("maven-pmd-plugin", "check"),
+    ENFORCER("maven-enforcer-plugin", "enforce"),
     JAR("maven-jar-plugin", "jar"),
     TEST_JAR("maven-jar-plugin", "test-jar");
 
@@ -74,24 +78,37 @@ enum Rule {
             "-p");
     private static final Pattern LATE_PROP_PATTERN = Pattern.compile("@\\{([^}]+)}");
 
+    private final String groupId;
     private final String artifactId;
     private final String goal;
 
     Rule(String artifactId, String goal) {
+        this("org.apache.maven.plugins", artifactId, goal);
+    }
+
+    Rule(String groupId, String artifactId, String goal) {
+        this.groupId = groupId;
         this.artifactId = artifactId;
         this.goal = goal;
     }
 
     static Rule of(MojoExecution m) {
-        if (!"org.apache.maven.plugins".equals(m.getGroupId())) {
-            return null;
-        }
         for (Rule r : values()) {
-            if (r.artifactId.equals(m.getArtifactId()) && r.goal.equals(m.getGoal())) {
+            if (r.groupId.equals(m.getGroupId())
+                    && r.artifactId.equals(m.getArtifactId())
+                    && r.goal.equals(m.getGoal())) {
                 return r;
             }
         }
         return null;
+    }
+
+    boolean isCheck() {
+        return this == SPOTLESS || this == CHECKSTYLE || this == PMD || this == ENFORCER;
+    }
+
+    boolean isCompiler() {
+        return this == COMPILE || this == TEST_COMPILE;
     }
 
     boolean isJar() {
@@ -130,6 +147,10 @@ enum Rule {
         }
         if (isJar()) {
             checkJarCacheable(mojo, session, p);
+            return;
+        }
+        if (isCheck()) {
+            Verification.check(this, mojo, session, p);
             return;
         }
         if (this != SUREFIRE) {
@@ -519,6 +540,9 @@ enum Rule {
 
     List<File> sources(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         Set<File> files = new LinkedHashSet<>();
+        if (isCheck()) {
+            return Verification.inputs(this, p);
+        }
         if (isJar()) {
             files.add(jarClassesDir(mojo, session, p));
             if (p.getFile() != null) {
@@ -571,7 +595,7 @@ enum Rule {
 
     List<File> outputResources(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
-        if (this == SUREFIRE || isJar()) {
+        if (!isCompiler()) {
             return List.of();
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -594,7 +618,7 @@ enum Rule {
      * the classpath before omitting non-javac resources.
      */
     boolean isCompileOnlyClasspathSafe(MojoExecution mojo, MavenSession session) throws ExpressionEvaluationException {
-        if (this == SUREFIRE || isJar()) {
+        if (!isCompiler()) {
             return false;
         }
         if (ConfigNormalizer.hasValue(mojo, session, "annotationProcessorPaths")
@@ -652,11 +676,16 @@ enum Rule {
         if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
             return List.of();
         }
+        if (isCheck()) {
+            return this == PMD
+                    ? p.getCompileClasspathElements().stream().map(File::new).toList()
+                    : List.of();
+        }
         List<String> cp =
                 switch (this) {
                     case COMPILE -> new ArrayList<>(p.getCompileClasspathElements());
                     case JAR, TEST_JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
-                    case TEST_COMPILE, SUREFIRE -> new ArrayList<>(p.getTestClasspathElements());
+                    default -> new ArrayList<>(p.getTestClasspathElements());
                 };
         if (this == COMPILE || this == TEST_COMPILE) {
             File effectiveOut = outputs(mojo, session, p).get(0);
@@ -725,7 +754,7 @@ enum Rule {
 
     List<File> processorClasspath(MojoExecution mojo, MavenSession session, MavenProject p, RepositorySystem repoSystem)
             throws ExpressionEvaluationException, DependencyResolutionException {
-        if (this == SUREFIRE || isJar()) {
+        if (!isCompiler()) {
             return List.of();
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -852,14 +881,14 @@ enum Rule {
      * reactor or current worktree overlay.
      */
     void checkDependenciesResolved(MojoExecution mojo, MavenSession session, MavenProject p, CacheteriaClient client) {
-        if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
+        if ((isCheck() && this != PMD) || (isJar() && !usesRuntimeManifest(mojo.getConfiguration()))) {
             return;
         }
         Set<String> scopes =
                 switch (this) {
-                    case COMPILE -> Set.of("compile", "provided", "system");
+                    case COMPILE, PMD -> Set.of("compile", "provided", "system");
                     case JAR, TEST_JAR -> Set.of("compile", "runtime");
-                    case TEST_COMPILE, SUREFIRE -> Set.of("compile", "provided", "system", "runtime", "test");
+                    default -> Set.of("compile", "provided", "system", "runtime", "test");
                 };
         Path rootNorm = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
         Path overlayNorm =
@@ -907,6 +936,7 @@ enum Rule {
     List<File> outputs(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         File target = new File(p.getBuild().getDirectory());
         return switch (this) {
+            case SPOTLESS, CHECKSTYLE, PMD, ENFORCER -> Verification.outputs(this, target);
             case COMPILE -> {
                 File baseOut = ConfigNormalizer.evalFile(
                         mojo,

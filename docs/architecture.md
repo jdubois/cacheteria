@@ -40,8 +40,8 @@ the current classpath and files. Running any mojo discards this context.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
 per eligible lookup, separately from the Rust engine timings.
 
-Only Maven 3.x compiler `compile`/`testCompile`, Surefire `test`, and JAR
-`jar`/`test-jar` are eligible. Other goals always run. Compilation evaluates the mojo's effective source roots,
+By default only 3.x compiler `compile`/`testCompile`, Surefire `test`, and JAR
+`jar`/`test-jar` plugins are eligible. Compilation evaluates the mojo's effective source roots,
 output directory (including `multiReleaseOutput` `META-INF/versions/<release>`
 overlays) and generated-sources directory, and bypasses the cache if the output
 directory already contains class files or uses unsupported flags (`failOnError=false`,
@@ -206,7 +206,14 @@ Requests and snapshots are scoped to that process and are not persistent handles
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `name`/`paths`, and `classpath` uses `name`/`entries` (plus optional boolean
-`compile_only`).
+`compile_only`). A `local` component records a digest of the module location
+in manifest details, not the key. Restore requires a matching location before
+touching outputs. Older engines reject the unfamiliar component and bypass.
+The opt-in checks use effective config (including PMD's fork), user properties,
+JVM/Maven versions, plugin classpath, parent POMs, and source/resource trees
+for file-based checks. PMD also keys the compile classpath. On a clean target
+the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
+the version-only Enforcer profile has no file outputs.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
