@@ -128,7 +128,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 context = executor.newDependencyContext(session, plan);
             }
             executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
-            rule.checkDependenciesResolved(session, p, client);
+            rule.checkDependenciesResolved(m, session, p, client);
             long resolved = TRACE ? System.nanoTime() : 0;
             String jvm = rule.jvmDescription(m, session, p, toolchainManager, mojoScope);
             String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();

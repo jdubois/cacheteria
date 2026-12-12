@@ -98,6 +98,23 @@ enum Rule {
         return this == JAR || this == TEST_JAR;
     }
 
+    static boolean usesRuntimeManifest(Xpp3Dom configuration) {
+        Xpp3Dom archive = configuration == null ? null : configuration.getChild("archive");
+        if (archive == null) {
+            return false;
+        }
+        Xpp3Dom manifest = archive.getChild("manifest");
+        // Expressions and custom implementations must not silently drop dependencies.
+        return archive.getValue() != null
+                || archive.getAttribute("implementation") != null
+                || (manifest != null
+                        && (manifest.getValue() != null
+                                || manifest.getAttribute("implementation") != null
+                                || manifest.getChild("addClasspath") != null
+                                || manifest.getChild("addExtensions") != null))
+                || archive.getChild("index") != null;
+    }
+
     void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
@@ -636,11 +653,14 @@ enum Rule {
     /** Classpath, excluding the directory this mojo writes to (it is an output, not an input). */
     List<File> classpath(MojoExecution mojo, MavenSession session, MavenProject p)
             throws DependencyResolutionRequiredException, ExpressionEvaluationException {
+        if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
+            return List.of();
+        }
         List<String> cp =
                 switch (this) {
                     case COMPILE -> new ArrayList<>(p.getCompileClasspathElements());
-                    case JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
-                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> new ArrayList<>(p.getTestClasspathElements());
+                    case JAR, TEST_JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
+                    case TEST_COMPILE, SUREFIRE -> new ArrayList<>(p.getTestClasspathElements());
                 };
         if (this == COMPILE || this == TEST_COMPILE) {
             File effectiveOut = outputs(mojo, session, p).get(0);
@@ -835,12 +855,15 @@ enum Rule {
      * when worktree repository isolation is active no reactor artifact may resolve outside the
      * reactor or current worktree overlay.
      */
-    void checkDependenciesResolved(MavenSession session, MavenProject p, CacheteriaClient client) {
+    void checkDependenciesResolved(MojoExecution mojo, MavenSession session, MavenProject p, CacheteriaClient client) {
+        if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
+            return;
+        }
         Set<String> scopes =
                 switch (this) {
                     case COMPILE -> Set.of("compile", "provided", "system");
-                    case JAR -> Set.of("compile", "provided", "system", "runtime");
-                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> Set.of("compile", "provided", "system", "runtime", "test");
+                    case JAR, TEST_JAR -> Set.of("compile", "runtime");
+                    case TEST_COMPILE, SUREFIRE -> Set.of("compile", "provided", "system", "runtime", "test");
                 };
         Path rootNorm = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
         Path overlayNorm =
@@ -952,7 +975,7 @@ enum Rule {
                 org != null ? Objects.toString(org.getName(), "") + "|" + Objects.toString(org.getUrl(), "") : "";
         String mavenVer = session.getSystemProperties().getProperty("maven.version", "");
         boolean attach = isJarAttached(mojo, session);
-        Collection<Artifact> arts = this == TEST_JAR ? p.getTestArtifacts() : p.getRuntimeArtifacts();
+        Collection<Artifact> arts = usesRuntimeManifest(mojo.getConfiguration()) ? p.getRuntimeArtifacts() : List.of();
         List<String> coords = new ArrayList<>();
         if (arts != null) {
             for (Artifact a : arts) {
@@ -972,7 +995,7 @@ enum Rule {
                         + fn);
             }
         }
-        return "project="
+        return "jar-v2\nproject="
                 + p.getGroupId()
                 + ":"
                 + p.getArtifactId()

@@ -150,9 +150,11 @@ echo "// comment" >> "$W/app/src/main/java/demo/app/C1.java"
 build "$W" $ALMOST "comment-only change in leaf module (app)"
 reset "$W"
 
-# Bytecode change in core: every downstream classpath contains core -> nothing may hit.
+# A plain JAR packages this module's files, not its runtime classpath.
+cp "$W/util/target/util-1.0-SNAPSHOT.jar" "$WORK/util-before.jar"
 sed -i.bak 's/s+=k\*1;/s+=k*1+0;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
-build "$W" 0      "bytecode change in core invalidates all dependents"
+build "$W" 5      "bytecode change preserves plain downstream JARs"
+cmp "$WORK/util-before.jar" "$W/util/target/util-1.0-SNAPSHOT.jar"
 reset "$W"
 # Behaviour change that breaks a test: the failure must surface, never be served from cache.
 sed -i.bak 's/s+=k\*1;/s+=k*1+1;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
@@ -268,10 +270,10 @@ reset "$W"
 mkdir -p "$W/core/src/main/resources"
 printf 'build.time=1\n' > "$W/core/src/main/resources/build.properties"
 # core: compile misses (output-resources changed), testCompile hits (compile_only), surefire & jar miss;
-# 5 downstream modules: compile + testCompile hit (10 hits), surefire & jar miss -> 1 + 10 = 11 hits!
-build "$W" 11 "resource-only edit in core preserves downstream compiles"
+# 5 downstream modules: compile + testCompile + plain JAR hit, Surefire misses.
+build "$W" 16 "resource-only edit in core preserves downstream compiles"
 printf 'build.time=2\n' > "$W/core/src/main/resources/build.properties"
-build "$W" 11 "changing resource timestamp preserves downstream compiles"
+build "$W" 16 "changing resource timestamp preserves downstream compiles"
 rm -rf "$W/core/src/main/resources"
 reset "$W"
 build "$W" $TOTAL "restoring clean tree hits all steps"

@@ -57,6 +57,11 @@ or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
 mutate while the mojo ran.
 
+Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
+manifest and project metadata, not unrelated dependency files. Class-Path,
+extension-list and index generation retain runtime coordinates and files.
+Maven's own dependency preparation still runs for the complete plan.
+
 ## Keys and portability
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
