@@ -4,6 +4,9 @@
 # repository; the consumer's GITHUB_TOKEN normally cannot read a different private repo.
 # Fork pull requests without that secret cannot use this example as written.
 # Pin the Cacheteria checkout ref to a reviewed commit SHA before production use.
+# `release` downloads checksum-verified prebuilt tools instead of compiling them;
+# prefer a versioned v* tag over the rolling `edge` prerelease, and remove the
+# input to build from the checked-out source instead.
 name: Build with Cacheteria
 
 on: [push, pull_request]
@@ -34,6 +37,8 @@ jobs:
       - uses: ./.cacheteria/.github/actions/setup-cacheteria
         with:
           install-extension: "true"
+          release: edge
+          github-token: ${{ secrets.CACHETERIA_READ_TOKEN }}
       - run: mvn -B -ntp clean verify
       - name: Bound the saved cache size
         if: always() && env.CACHETERIA_BIN != ''

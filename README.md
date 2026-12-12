@@ -42,8 +42,9 @@ the Maven 4 preview (`4.0.0-rc-7`). Check `mvn -v` first: Maven should be
 running on **JDK 21**. The extension targets Java 17, but its formatter fails
 on JDK 27.
 
-There are no published binaries or Maven artifacts yet. These commands use a
-POSIX shell and require read access to the repository. If you've already cloned
+No Maven artifacts are published yet; to skip the Rust build, use a
+[prebuilt engine](#prebuilt-binaries) for `CACHETERIA_BIN` instead. These
+commands use a POSIX shell and require read access to the repository. If you've already cloned
 it, start at the repository root and skip the first two lines.
 
 ```sh
@@ -128,10 +129,39 @@ by default for online local builds. To remove the extension, delete its
 `<extension>` entry.
 
 **The Rust engine is optional.** Maven doesn't download it. For caching,
-build the matching engine [from source](#from-source-today) and keep
+download the matching [prebuilt engine](#prebuilt-binaries) or build it
+[from source](#from-source-today) and keep
 `CACHETERIA_BIN` set in new shells or put `cacheteria` on your `PATH`.
 Maven uses a running shared instance or starts a private process. If neither
 is available, it warns and proceeds without caching or repository isolation.
+
+### Prebuilt binaries
+
+[GitHub Releases](https://github.com/jdubois/cacheteria/releases) carry the
+engine for Linux (x64, arm64; glibc 2.39+), macOS (arm64, x64) and Windows
+(x64), the Maven extension JAR and POM, `COMMIT` and `SHA256SUMS`. `edge` is a
+rolling prerelease of the latest `main` commit that passed CI; `v*` tags are
+versioned releases. Always use the engine and the extension from the same
+release: there is no cross-version protocol compatibility promise. This
+replaces the Rust build and `mvn install` above:
+
+```sh
+TAG=edge ASSET=cacheteria-macos-arm64   # pick your platform's asset
+gh release download "$TAG" --repo jdubois/cacheteria \
+  --pattern "$ASSET" --pattern 'cacheteria-maven-extension.*' --pattern SHA256SUMS
+shasum -a 256 --check --ignore-missing SHA256SUMS   # or: sha256sum --check --ignore-missing
+chmod +x "$ASSET"
+mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
+  -Dfile=cacheteria-maven-extension.jar -DpomFile=cacheteria-maven-extension.pom
+export CACHETERIA_BIN="$PWD/$ASSET"
+```
+
+Binaries are not code-signed or notarized. Command-line downloads (`gh`, `curl`)
+are not quarantined on macOS; if you downloaded with a browser, run
+`xattr -d com.apple.quarantine <file>` (macOS) or accept the SmartScreen prompt
+(Windows). Checksums prove integrity against the release, not provenance;
+releases published while the repository is public also carry GitHub build
+provenance, checked with `gh attestation verify <file> --repo jdubois/cacheteria`.
 
 ### Once the extension is published to Maven Central
 
@@ -337,9 +367,16 @@ local repository; otherwise install it separately.
 read-scoped token or GitHub App token to check it out. The example uses
 `CACHETERIA_READ_TOKEN`; fork PRs without that secret cannot run the example
 unchanged. Pin the checkout to a reviewed commit. Never give untrusted PR
-code a privileged token.
+code a privileged token. While the repository is private, `release` downloads
+also need that token as `github-token`.
 
-On GitHub-hosted runners,
+Set `release: <tag>` (for example a `v*` tag, or `edge`) to download the
+prebuilt engine and extension from GitHub Releases instead of building them.
+The action verifies them against the release's `SHA256SUMS` and needs `gh` on
+the runner (preinstalled on GitHub-hosted runners). `edge` changes with every
+successful `main` build, so pin a versioned tag for reproducible builds.
+
+Otherwise, on GitHub-hosted runners,
 an exact tool-cache hit skips the Rust build and (when requested) installs the
 previously built JAR without recompiling. This cache is separate from build
 outputs and Maven dependencies. It has no branch/platform fallback: the key
@@ -428,7 +465,9 @@ macOS and Windows. The Linux worktree scenarios run with Maven 3.10.3 and
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility
-  promise, prebuilt native binaries, auto-download or hosted cache service.
+  promise, Maven Central artifact, code signing, auto-update or hosted cache
+  service. Prebuilt binaries are unsigned and Linux builds need glibc 2.39+;
+  other platforms must build from source.
 
 ## Alternatives and initial findings
 
