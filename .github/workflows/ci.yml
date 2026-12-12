@@ -24,6 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        maven: ["3.10.3"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -46,28 +47,8 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: maven-extension/pom.xml
-      - name: Check and build Maven extension
-        run: mvn -B -ntp -f maven-extension/pom.xml verify
-
-  scenarios:
-    name: Scenarios (Maven ${{ matrix.maven }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        maven: ["3.9.9", "4.0.0-rc-7"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: maven
-          cache-dependency-path: maven-extension/pom.xml
-      - name: Set up Maven
+      - &setup-maven
+        name: Set up Maven
         env:
           MAVEN_VERSION: ${{ matrix.maven }}
         shell: bash
@@ -78,9 +59,35 @@ jobs:
           cd "$RUNNER_TEMP"
           curl --fail --silent --show-error --location "$base/$archive" -o "$archive"
           curl --fail --silent --show-error --location "$base/$archive.sha512" -o "$archive.sha512"
-          echo "$(cat "$archive.sha512")  $archive" | sha512sum --check
+          checksum=(sha512sum)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            checksum=(shasum -a 512)
+          fi
+          echo "$(cat "$archive.sha512")  $archive" | "${checksum[@]}" -c
           tar -xzf "$archive"
           echo "$RUNNER_TEMP/apache-maven-$MAVEN_VERSION/bin" >> "$GITHUB_PATH"
+      - name: Check and build Maven extension
+        run: mvn -B -ntp -f maven-extension/pom.xml verify
+
+  scenarios:
+    name: Scenarios (Maven ${{ matrix.maven }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        maven: ["3.10.3", "4.0.0-rc-7"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: maven-extension/pom.xml
+      - *setup-maven
       - name: Set up Cacheteria engine and test action
         uses: ./.github/actions/setup-cacheteria
         with:

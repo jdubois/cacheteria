@@ -5,7 +5,7 @@ invariants. Those rules apply equally to people and coding agents.
 
 ## Local setup
 
-Install Rust 1.100.1 (including rustfmt and Clippy), JDK 21 and Maven 3.9.9 or
+Install Rust 1.100.1 (including rustfmt and Clippy), JDK 21 and Maven 3.10.3 or
 4.0.0-rc-7. Maven compiles the extension for Java 17. Commit `engine/Cargo.lock`;
 use Cargo's `--locked` flag for validation.
 
@@ -37,10 +37,10 @@ Dependency upgrades should update the lockfile and explain compatibility changes
 
 ## Compatibility
 
-The target is Maven 3.9 and 4.x; current CI pins a representative Maven 3.9
-release and a Maven 4 release candidate. Passing those versions does not establish
-support for every release or plugin. Keep the compatibility statement in the
-README evidence-based.
+Pin the latest Maven 3.x release and the latest Maven 4.x release (currently a
+release candidate) for CI scenarios. Use the same Maven 3.x version for the
+cross-platform checks and the extension's Maven API dependencies. Passing those
+versions does not establish support for every release or plugin.
 
 ## License
 
