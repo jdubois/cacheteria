@@ -17,10 +17,11 @@ Maven core extension (Java 17)
 ```
 
 `CacheteriaEventSpy` runs on `MavenExecutionRequest` before Maven builds its
-`RepositorySystemSession` (across Maven 3.9, 3.10 and 4.0). Unless disabled
-(`-Dcacheteria.repo=false`, or offline mode or `CI`/`GITHUB_ACTIONS` without explicit opt-in)
-or overridden by an explicit `-Dmaven.repo.local` or custom `settings.xml`
-`<localRepository>`, it points Maven's local repository at a per-worktree
+`RepositorySystemSession` (on Maven 3.10 and 4.0). Repository isolation defaults
+to off in offline mode, when `CI` or `GITHUB_ACTIONS` is set, or with a custom
+`settings.xml` `<localRepository>`. `-Dcacheteria.repo` or `CACHETERIA_REPO`
+can override the default, but an explicit `-Dmaven.repo.local` always wins.
+With isolation enabled, it points Maven's local repository at a per-worktree
 overlay (`worktrees/<id>/m2`) and prepends the shared release pool (`m2/`) to
 `maven.repo.local.tail` with `ignoreAvailability=false`, `file-lock`/`file-gav`
 and `aether.installer.hardLink=false`. Setting user properties forwards absolute
@@ -80,7 +81,7 @@ execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components
 - Dependency preparation mode (`maven-plan-v2`).
 - JVM vendor/version, OS/architecture, locale, timezone and default charset, or
   the resolved Maven JDK toolchain's `release` metadata (using `MojoExecutionScope`
-  for build-context toolchains across Maven 3.9 and 4.x).
+  for build-context toolchains across Maven 3.10 and 4.x).
 - Project version for JPMS compilations containing `module-info.java`.
 - Evaluated effective mojo configuration (including `default-value` fallbacks,
   `Properties` maps, XML attributes and Surefire `@{...}` interpolation), plus
@@ -330,7 +331,7 @@ no independent stable protocol version yet.
 Rust unit/integration tests cover hashing and storage/protocol behavior.
 `scripts/scenarios.sh` exercises the installed extension and built engine in a
 six-module reactor, including multiple worktrees and concurrent writers.
-CI pins Maven 3.9.9 and 4.0.0-rc-7 for these scenarios. Use the same fixture for
+CI pins Maven 3.10.3 and 4.0.0-rc-7 for these scenarios. Use the same fixture for
 key/restore regressions, but do not infer general plugin compatibility from it.
 
 The prototype has known correctness gaps documented in README.md; new cache

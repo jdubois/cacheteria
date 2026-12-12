@@ -16,7 +16,7 @@ Correctness matters more than cache hit rate or speed. Read `README.md` and
 
 ## Commands
 
-Run from the repository root. CI uses Rust 1.100.1, JDK 21, Maven 3.9.9
+Run from the repository root. CI uses Rust 1.100.1, JDK 21, Maven 3.10.3
 and Maven 4.0.0-rc-7. Java bytecode targets Java 17.
 
 ```sh
