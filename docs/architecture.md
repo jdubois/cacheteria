@@ -143,7 +143,9 @@ provenance (excluding `SNAPSHOT`s, reactor groupIds and locally installed
 coordinates), checked against any existing pool copy to prevent silent byte
 conflicts, and promoted atomically into `m2/` (read-only `0444` on Unix) with
 `maven.repo.local.tail.ignoreAvailability=false`. `seed-pool` performs the same
-verified import from an existing local repository.
+verified import from an existing local repository. Both import paths parallelize
+across version directories (up to eight workers) under the pool writer lock.
+All classifiers and tracking records for one version stay on the same worker.
 
 `gc` prunes overlays of deleted/pruned Git worktrees (checked via `git worktree
 list --porcelain` when no build lease is held), evicts manifests by recency to

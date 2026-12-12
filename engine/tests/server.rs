@@ -15,6 +15,40 @@ fn call(s: &mut Server, v: Value) -> Value {
     r
 }
 
+#[test]
+fn parallel_seed_preserves_each_versions_tracking_and_counts() {
+    let cache = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    for version in 1..=32 {
+        let dir = repo.path().join(format!("org/example/lib/{version}"));
+        fs::create_dir_all(&dir).unwrap();
+        let mut tracking = String::new();
+        for ext in ["jar", "pom"] {
+            let name = format!("lib-{version}.{ext}");
+            let path = dir.join(&name);
+            fs::write(&path, b"abc").unwrap();
+            fs::write(dir.join(format!("{name}.sha1")), sha1_file(&path).unwrap()).unwrap();
+            tracking.push_str(&format!("{name}>central=\n"));
+        }
+        fs::write(dir.join("_remote.repositories"), tracking).unwrap();
+    }
+    let stats = seed_pool(cache.path(), repo.path()).unwrap();
+    assert_eq!((stats.promoted_files, stats.promoted_bytes), (64, 192));
+    for version in 1..=32 {
+        let dir = cache.path().join(format!("m2/org/example/lib/{version}"));
+        let text = fs::read_to_string(dir.join("_remote.repositories")).unwrap();
+        for ext in ["jar", "pom"] {
+            let name = format!("lib-{version}.{ext}");
+            assert!(text.contains(&format!("{name}>central=")));
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"abc");
+        }
+    }
+    assert_eq!(
+        seed_pool(cache.path(), repo.path()).unwrap().promoted_files,
+        0
+    );
+}
+
 fn lookup(s: &mut Server, base: &Path, src: &str) -> Value {
     call(
         s,
