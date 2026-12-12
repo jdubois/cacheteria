@@ -22,7 +22,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// JSON-lines protocol on stdin/stdout, used by the Maven extension
+    /// Run the shared instance that Maven builds connect to (foreground, live console output)
+    Start {
+        /// Detach and run in the background, logging to <dir>/run/daemon.log
+        #[arg(long)]
+        daemon: bool,
+        /// Seconds between status lines while there is activity; 0 disables them
+        #[arg(long, default_value_t = 10)]
+        status_interval: u64,
+    },
+    /// Stop the running instance after its active clients finish
+    Stop {
+        /// Seconds to wait for the instance to exit
+        #[arg(long, default_value_t = 10)]
+        wait_secs: u64,
+    },
+    /// Show whether an instance is running and its live counters (exit 1 if not)
+    Status,
+    /// JSON-lines protocol on stdin/stdout, private to one caller (Maven fallback)
     Serve,
     /// Show cache location, entry count and size
     Stats,
@@ -51,10 +68,56 @@ fn parse_size(s: &str) -> Result<u64> {
     Ok(num.parse::<u64>()? * mul)
 }
 
+#[cfg(unix)]
+fn start(root: PathBuf, daemon: bool, status_interval: u64) -> Result<()> {
+    // Absolute, so the instance keeps working regardless of its working directory.
+    let root = std::path::absolute(root)?;
+    if daemon {
+        cacheteria::daemon::spawn_detached(&root, status_interval)
+    } else {
+        cacheteria::daemon::run(root, Duration::from_secs(status_interval))
+    }
+}
+
+#[cfg(unix)]
+fn stop(root: PathBuf, wait_secs: u64) -> Result<()> {
+    cacheteria::daemon::stop(&std::path::absolute(root)?, Duration::from_secs(wait_secs))
+}
+
+#[cfg(unix)]
+fn status(root: PathBuf) -> Result<()> {
+    if cacheteria::daemon::print_status(&std::path::absolute(root)?)? {
+        Ok(())
+    } else {
+        std::process::exit(1)
+    }
+}
+
+#[cfg(not(unix))]
+fn start(_: PathBuf, _: bool, _: u64) -> Result<()> {
+    bail!("start requires a Unix platform; Maven falls back to a private `serve` process")
+}
+
+#[cfg(not(unix))]
+fn stop(_: PathBuf, _: u64) -> Result<()> {
+    bail!("stop requires a Unix platform")
+}
+
+#[cfg(not(unix))]
+fn status(_: PathBuf) -> Result<()> {
+    bail!("status requires a Unix platform")
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let root = cli.dir.unwrap_or_else(default_root);
     match cli.cmd {
+        Cmd::Start {
+            daemon,
+            status_interval,
+        } => start(root, daemon, status_interval),
+        Cmd::Stop { wait_secs } => stop(root, wait_secs),
+        Cmd::Status => status(root),
         Cmd::Serve => Server::new(Store::open(root)?).run(io::stdin().lock(), io::stdout().lock()),
         Cmd::Stats => {
             let (entries, blobs, size) = Store::open(root.clone())?.stats()?;
@@ -75,6 +138,8 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Clear => {
+            #[cfg(unix)]
+            cacheteria::daemon::ensure_not_running(&root, "clear")?;
             if root.exists() {
                 std::fs::remove_dir_all(&root)?;
             }

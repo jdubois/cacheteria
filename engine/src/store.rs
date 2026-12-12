@@ -35,6 +35,7 @@ pub struct Latest {
     pub components: BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
 }
