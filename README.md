@@ -20,10 +20,13 @@ archived with GitHub Actions' cache.
   store let developers and parallel agents reuse the same outputs.
 - **Persistent and inspectable:** content-addressed, zstd-compressed files,
   integrity checks, miss explanations and size-bounded garbage collection.
-- **No cache server:** a local CLI process communicates with Maven over JSON lines.
+- **No remote cache server:** a local process communicates with Maven over JSON
+  lines, either privately (stdin/stdout) or through one shared per-machine
+  instance on a Unix domain socket (no TCP port).
 
 This is a **build-output cache**, not a replacement for Maven's dependency cache
-in `~/.m2`, and not a Maven daemon.
+in `~/.m2`, and not a Maven daemon. The optional shared instance below only
+serves cache lookups; it does not run builds.
 
 ## Quick start
 
@@ -61,11 +64,48 @@ mvn clean verify  # reuses eligible steps from the first build
 Windows users should set `CACHETERIA_BIN` to the absolute path of `cacheteria.exe`
 using their shell's environment syntax. The commands above use a POSIX shell.
 
+### Shared instance (foreground or daemon)
+
+By default each Maven invocation starts a private `cacheteria serve` process.
+To share one engine across builds, run a single instance per store:
+
+```sh
+"$CACHETERIA_BIN" start             # foreground (default): live console output
+"$CACHETERIA_BIN" start --daemon    # background: output goes to <store>/run/daemon.log
+"$CACHETERIA_BIN" status            # pid, uptime, clients and counters (exit 1 if not running)
+"$CACHETERIA_BIN" stop              # stop; waits for connected builds to finish
+```
+
+The foreground console prints one timestamped line per event, then a status
+line every `--status-interval` seconds (default 10, `0` disables) when something
+changed:
+
+```text
+06:09:18Z cacheteria 0.1.0 started (pid 4355), store /home/me/.cache/cacheteria
+06:09:18Z listening on /home/me/.cache/cacheteria/run/daemon.sock
+06:09:20Z client #1 connected (1 active)
+06:09:21Z #1 MISS g:a:compiler:compile:default key=3f9a1c07be52 changed: sources > src/A.java (41ms)
+06:09:22Z #1 SAVE g:a:compiler:compile:default 12 files stored (9ms)
+06:09:30Z #1 HIT  g:a:surefire:test:default key=a07c19d2e4b8 3 files restored (2ms)
+06:09:30Z status: up 12s | 1 clients | 1 hits, 1 misses (50% hit rate) | 15 files restored, 12 stored | 0 errors
+```
+
+Only one instance can run per store (the default store, or the one given by
+`--dir`/`CACHETERIA_DIR`): a second `start` fails in the foreground and reports
+the running pid with `--daemon`. Maven connects to a running instance
+automatically and otherwise falls back to a private `serve` process, so builds
+never depend on it. Stop it with Ctrl-C (foreground) or `stop`; `clear` refuses
+to run while an instance is active. The socket lives in a private `run/`
+directory (mode 0700) of the store, so only the owning user can connect.
+The instance requires a Unix platform; the socket path is limited to about
+100 bytes, so avoid very long store paths.
+
 | Setting | Default | Purpose |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | enabled | Run Maven without caching |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
+| `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment

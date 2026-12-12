@@ -7,7 +7,8 @@ Maven core extension (Java 17)
   -> explicit Rule allow-list
   -> dependency resolution + normalized mojo configuration
   -> JSON-lines client
-       -> cacheteria serve (one Rust process per Maven invocation)
+       -> shared `cacheteria start` instance (one per store, Unix socket), or
+       -> cacheteria serve (private Rust process per Maven invocation, fallback)
             -> fingerprints + store lookup
             -> hit: restore files and skip mojo
             -> miss: snapshot outputs, run mojo, save successful changes
@@ -108,10 +109,37 @@ GC grace is best-effort protection, not a lease for arbitrary-duration builds.
 Do not run `clear` while builds use the store. The shared store is a performance
 optimization for trusted writers, not an isolation boundary.
 
+## Shared instance
+
+`cacheteria start` runs one engine per store that every Maven invocation can
+share. It runs in the foreground by default, printing timestamped events
+(client connect/disconnect, HIT/MISS with the changed components, SAVE, errors)
+and a periodic status line. `start --daemon` re-executes `start` detached in its
+own process group with stdout/stderr appended to `run/daemon.log`
+(truncated at startup beyond 5 MiB). `status` and `stop` talk to the instance.
+
+- **Single instance:** an exclusive advisory lock on `run/daemon.lock` (holding the
+  pid) is taken before binding. The kernel drops it when the process dies, so a
+  crash leaves no stale lock; a leftover socket file is removed under the lock.
+- **Transport:** `run/daemon.sock`, a Unix domain socket (no TCP port) inside a
+  mode 0700 `run/` directory. Unix only; the Java client uses
+  `UnixDomainSocketAddress`. Restores write below the requested `base`, so the
+  socket must stay private to the owning user.
+- **Isolation:** every connection gets its own request/snapshot/key state and hash
+  memoization, exactly like a `serve` process, over the same atomic store writes.
+- **Shutdown:** `stop` removes the socket (new builds fall back to `serve`) and the
+  instance exits when connected clients disconnect. A killed instance makes
+  connected clients log a cache failure and run Maven normally; Ctrl-C leaves a
+  stale socket that the next `start` replaces. `clear` refuses while the lock
+  is held.
+- **Selection:** the extension connects to `<store>/run/daemon.sock` when it
+  exists (`-Dcacheteria.daemon=false` disables this) and otherwise spawns `serve`.
+
 ## JSON-lines protocol
 
 Each UTF-8 request and response occupies one line. The extension serializes calls
-to one subprocess. Stdout carries only JSON; diagnostics use stderr.
+to one subprocess or socket connection. In `serve`, stdout carries only JSON and
+diagnostics use stderr; `start` prints human-readable console output to stdout.
 Requests and snapshots are scoped to that process and are not persistent handles.
 
 | Operation | Request fields | Successful response |
@@ -119,6 +147,8 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
+| `status` (shared instance only) | none | `running`, `pid`, `dir`, uptime and counters |
+| `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `name`/`paths`, and `classpath` uses `name`/`entries`.

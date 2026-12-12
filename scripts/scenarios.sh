@@ -123,7 +123,7 @@ build "$W" $TOTAL "warm rebuild, other git worktree"
 
 # An unavailable test-only classifier must not prevent a compile-only cache hit.
 # The dependency POM is already local; only this classifier's JAR is absent.
-sed -i.bak 's@<artifactId>junit-jupiter</artifactId>@<artifactId>junit-jupiter</artifactId><version>${junit.version}</version><classifier>cacheteria-absent</classifier><scope>test</scope>@' "$W/core/pom.xml"
+sed -i.bak 's@<artifactId>junit-jupiter</artifactId></dependency>@<artifactId>junit-jupiter</artifactId><version>${junit.version}</version><classifier>cacheteria-absent</classifier><scope>test</scope></dependency>@' "$W/core/pom.xml"
 rm "$W/core/pom.xml.bak"
 (
   cd "$W"
@@ -257,6 +257,24 @@ printf 'changed' > "$WORK/extra-test-classes/cacheteria-extra-input.txt"
 build "$W" fail "changed extra classpath contents invalidate and fail tests" -pl core \
   "-Dmaven.test.additionalClasspath=$WORK/extra-test-classes"
 grep -Fq 'expected: <expected> but was: <changed>' "$W.build.log"
+rm -f "$W/core/src/test/java/demo/core/ExtraClasspathTest.java"
+reset "$W"
+
+# One shared background instance serves the same warm store; Maven connects instead of spawning.
+check() { # check <description> <condition-exit-status>
+  if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
+}
+"$CACHETERIA_BIN" start --daemon
+trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
+build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
+status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
+check "Maven connected to the running instance" $status
+served=$(grep -c ' HIT ' "$CACHETERIA_DIR/run/daemon.log" || true)
+status=0; [ "$served" = "$TOTAL" ] || status=1
+check "instance logged $TOTAL hits (saw $served)" $status
+status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
+check "a second instance is refused" $status
+"$CACHETERIA_BIN" stop
 
 "$CACHETERIA_BIN" stats
 [ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"
