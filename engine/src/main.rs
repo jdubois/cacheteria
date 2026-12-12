@@ -28,9 +28,14 @@ enum Cmd {
         /// Detach and run in the background, logging to <dir>/run/daemon.log
         #[arg(long)]
         daemon: bool,
-        /// Seconds between status lines while there is activity; 0 disables them
-        #[arg(long, default_value_t = 10)]
-        status_interval: u64,
+        /// Log individual cache operations and client connections
+        #[arg(short, long)]
+        verbose: bool,
+        /// Seconds between activity summaries (default: off, 10 with --verbose; 0 disables)
+        #[arg(long)]
+        status_interval: Option<u64>,
+        #[arg(long, hide = true, conflicts_with = "daemon")]
+        daemon_child: bool,
     },
     /// Stop the running instance after its active clients finish
     Stop {
@@ -44,6 +49,8 @@ enum Cmd {
     Serve,
     /// Show cache location, entry count and size
     Stats,
+    /// Print a snapshot inventory for read-through caching (never uploads anything)
+    RemoteIndex,
     /// Import verified third-party release artifacts from a Maven local repository into the shared pool
     SeedPool {
         /// Source Maven local repository (default: ~/.m2/repository)
@@ -87,13 +94,24 @@ fn parse_size(s: &str) -> Result<u64> {
 }
 
 #[cfg(unix)]
-fn start(root: PathBuf, daemon: bool, status_interval: u64) -> Result<()> {
+fn start(
+    root: PathBuf,
+    daemon: bool,
+    verbose: bool,
+    status_interval: u64,
+    daemon_child: bool,
+) -> Result<()> {
     // Absolute, so the instance keeps working regardless of its working directory.
     let root = std::path::absolute(root)?;
     if daemon {
-        cacheteria::daemon::spawn_detached(&root, status_interval)
+        cacheteria::daemon::spawn_detached(&root, status_interval, verbose)
     } else {
-        cacheteria::daemon::run(root, Duration::from_secs(status_interval))
+        cacheteria::daemon::run(
+            root,
+            Duration::from_secs(status_interval),
+            verbose,
+            daemon_child,
+        )
     }
 }
 
@@ -112,7 +130,7 @@ fn status(root: PathBuf) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn start(_: PathBuf, _: bool, _: u64) -> Result<()> {
+fn start(_: PathBuf, _: bool, _: bool, _: u64, _: bool) -> Result<()> {
     bail!("start requires a Unix platform; Maven falls back to a private `serve` process")
 }
 
@@ -132,11 +150,27 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Start {
             daemon,
+            verbose,
             status_interval,
-        } => start(root, daemon, status_interval),
+            daemon_child,
+        } => start(
+            root,
+            daemon,
+            verbose,
+            status_interval.unwrap_or(if verbose { 10 } else { 0 }),
+            daemon_child,
+        ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),
-        Cmd::Serve => Server::new(Store::open(root)?).run(io::stdin().lock(), io::stdout().lock()),
+        Cmd::Serve => Server::new(Store::open(root)?.with_remote_env())
+            .run(io::stdin().lock(), io::stdout().lock()),
+        Cmd::RemoteIndex => {
+            use std::io::Write;
+            io::stdout()
+                .lock()
+                .write_all(&Store::open(root)?.remote_index()?)?;
+            Ok(())
+        }
         Cmd::Stats => {
             let (entries, blobs, size) = Store::open(root.clone())?.stats()?;
             let (pool_files, pool_bytes, wt_count, wt_bytes) = pool_stats(&root);

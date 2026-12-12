@@ -34,7 +34,8 @@ final class ConfigNormalizer {
             return "";
         }
         PluginParameterExpressionEvaluator ev = new PluginParameterExpressionEvaluator(session, m);
-        boolean surefire = "maven-surefire-plugin".equals(m.getArtifactId());
+        boolean surefire =
+                "maven-surefire-plugin".equals(m.getArtifactId()) || "maven-failsafe-plugin".equals(m.getArtifactId());
         List<String> lines = new ArrayList<>();
         for (Xpp3Dom child : dom.getChildren()) {
             int start = lines.size();

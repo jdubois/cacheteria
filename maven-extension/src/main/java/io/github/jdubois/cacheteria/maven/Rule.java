@@ -52,6 +52,16 @@ enum Rule {
     COMPILE("maven-compiler-plugin", "compile"),
     TEST_COMPILE("maven-compiler-plugin", "testCompile"),
     SUREFIRE("maven-surefire-plugin", "test"),
+    SPOTLESS("com.diffplug.spotless", "spotless-maven-plugin", "check"),
+    CHECKSTYLE("maven-checkstyle-plugin", "check"),
+    PMD("maven-pmd-plugin", "check"),
+    ENFORCER("maven-enforcer-plugin", "enforce"),
+    KOTLIN("org.jetbrains.kotlin", "kotlin-maven-plugin", "compile"),
+    KOTLIN_TEST("org.jetbrains.kotlin", "kotlin-maven-plugin", "test-compile"),
+    SHADE("maven-shade-plugin", "shade"),
+    REPACKAGE("org.springframework.boot", "spring-boot-maven-plugin", "repackage"),
+    QUARKUS("io.quarkus.platform", "quarkus-maven-plugin", "build"),
+    FAILSAFE("maven-failsafe-plugin", "integration-test"),
     JAR("maven-jar-plugin", "jar"),
     TEST_JAR("maven-jar-plugin", "test-jar");
 
@@ -74,49 +84,100 @@ enum Rule {
             "-p");
     private static final Pattern LATE_PROP_PATTERN = Pattern.compile("@\\{([^}]+)}");
 
+    private final String groupId;
     private final String artifactId;
     private final String goal;
 
     Rule(String artifactId, String goal) {
+        this("org.apache.maven.plugins", artifactId, goal);
+    }
+
+    Rule(String groupId, String artifactId, String goal) {
+        this.groupId = groupId;
         this.artifactId = artifactId;
         this.goal = goal;
     }
 
     static Rule of(MojoExecution m) {
-        if (!"org.apache.maven.plugins".equals(m.getGroupId())) {
-            return null;
+        if ("io.quarkus".equals(m.getGroupId())
+                && QUARKUS.artifactId.equals(m.getArtifactId())
+                && QUARKUS.goal.equals(m.getGoal())) {
+            return QUARKUS;
         }
         for (Rule r : values()) {
-            if (r.artifactId.equals(m.getArtifactId()) && r.goal.equals(m.getGoal())) {
+            if (r.groupId.equals(m.getGroupId())
+                    && r.artifactId.equals(m.getArtifactId())
+                    && r.goal.equals(m.getGoal())) {
                 return r;
             }
         }
         return null;
     }
 
-    boolean isJar() {
-        return this == JAR || this == TEST_JAR;
+    boolean isCheck() {
+        return this == SPOTLESS || this == CHECKSTYLE || this == PMD || this == ENFORCER;
     }
 
     boolean isCompiler() {
         return this == COMPILE || this == TEST_COMPILE;
     }
 
+    boolean isKotlin() {
+        return this == KOTLIN || this == KOTLIN_TEST;
+    }
+
+    boolean extended() {
+        return isKotlin() || this == SHADE || this == REPACKAGE || this == QUARKUS || this == FAILSAFE;
+    }
+
+    boolean isJar() {
+        return this == JAR || this == TEST_JAR;
+    }
+
+    static boolean usesRuntimeManifest(Xpp3Dom configuration) {
+        Xpp3Dom archive = configuration == null ? null : configuration.getChild("archive");
+        if (archive == null) {
+            return false;
+        }
+        Xpp3Dom manifest = archive.getChild("manifest");
+        // Expressions and custom implementations must not silently drop dependencies.
+        return archive.getValue() != null
+                || archive.getAttribute("implementation") != null
+                || (manifest != null
+                        && (manifest.getValue() != null
+                                || manifest.getAttribute("implementation") != null
+                                || manifest.getChild("addClasspath") != null
+                                || manifest.getChild("addExtensions") != null))
+                || archive.getChild("index") != null;
+    }
+
     void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
-        if (version == null || !version.startsWith("3.")) {
+        if (version == null
+                || !(version.startsWith(isKotlin() ? "2." : "3.") || (this == REPACKAGE && version.startsWith("4.")))) {
             throw new IllegalStateException("unsupported plugin version: " + version);
         }
         Path basedir = Path.of(ConfigNormalizer.canonical(p.getBasedir()));
         for (File outDir : outputs(mojo, session, p)) {
             Path norm = Path.of(ConfigNormalizer.canonical(outDir));
-            if (!norm.startsWith(basedir)) {
+            if (!norm.startsWith(basedir) || norm.equals(basedir)) {
                 throw new IllegalStateException("output directory outside module basedir: " + outDir);
             }
         }
         if (isJar()) {
             checkJarCacheable(mojo, session, p);
+            return;
+        }
+        if (isCheck()) {
+            Verification.check(this, mojo, session, p);
+            return;
+        }
+        if (extended()) {
+            if (this == FAILSAFE) {
+                checkSurefireCacheable(mojo, session, p);
+            }
+            Extended.check(this, mojo, session, p);
             return;
         }
         if (this != SUREFIRE) {
@@ -270,7 +331,8 @@ enum Rule {
         Path classOut = outs.get(0).toPath();
         if (!Files.notExists(classOut)) {
             try (Stream<Path> files = Files.walk(classOut, FileVisitOption.FOLLOW_LINKS)) {
-                if (files.anyMatch(path -> path.toString().endsWith(".class"))) {
+                if (files.anyMatch(path -> path.toString().endsWith(".class"))
+                        && !Extended.followsKotlin(p, classOut)) {
                     throw new IllegalStateException("compiler output already contains class files");
                 }
             }
@@ -434,7 +496,7 @@ enum Rule {
             tc = lookupBuildContextToolchain(mojo, session, p, toolchainManager, mojoScope);
         }
         if (tc != null) {
-            String tool = tc.findTool(this == SUREFIRE ? "java" : (isJar() ? "jar" : "javac"));
+            String tool = tc.findTool(this == SUREFIRE || this == FAILSAFE ? "java" : (isJar() ? "jar" : "javac"));
             if (tool == null) {
                 throw new IllegalStateException("JDK toolchain missing executable");
             }
@@ -509,6 +571,15 @@ enum Rule {
 
     List<File> sources(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         Set<File> files = new LinkedHashSet<>();
+        if (isCheck()) {
+            return Verification.inputs(this, p);
+        }
+        if (extended()) {
+            files.addAll(Extended.inputs(this, mojo, session, p));
+            if (this != FAILSAFE) {
+                return new ArrayList<>(files);
+            }
+        }
         if (isJar()) {
             files.add(jarClassesDir(mojo, session, p));
             if (p.getFile() != null) {
@@ -561,14 +632,14 @@ enum Rule {
 
     List<File> outputResources(MojoExecution mojo, MavenSession session, MavenProject p)
             throws IOException, ExpressionEvaluationException {
-        if (this == SUREFIRE || isJar()) {
-            return List.of();
-        }
-        String proc = ConfigNormalizer.evalString(mojo, session, "proc");
-        if ("none".equalsIgnoreCase(proc)) {
+        if (!isCompiler() && !isKotlin()) {
             return List.of();
         }
         Path classOut = outputs(mojo, session, p).get(0).toPath();
+        String proc = ConfigNormalizer.evalString(mojo, session, "proc");
+        if ("none".equalsIgnoreCase(proc) && !isKotlin() && !Extended.followsKotlin(p, classOut)) {
+            return List.of();
+        }
         if (Files.notExists(classOut)) {
             return List.of();
         }
@@ -584,12 +655,8 @@ enum Rule {
      * the classpath before omitting non-javac resources.
      */
     boolean isCompileOnlyClasspathSafe(MojoExecution mojo, MavenSession session) throws ExpressionEvaluationException {
-        if (this == SUREFIRE || isJar()) {
+        if (!isCompiler()) {
             return false;
-        }
-        String proc = ConfigNormalizer.evalString(mojo, session, "proc");
-        if ("none".equalsIgnoreCase(proc)) {
-            return true;
         }
         if (ConfigNormalizer.hasValue(mojo, session, "annotationProcessorPaths")
                 || ConfigNormalizer.hasValue(mojo, session, "annotationProcessors")) {
@@ -643,13 +710,24 @@ enum Rule {
     /** Classpath, excluding the directory this mojo writes to (it is an output, not an input). */
     List<File> classpath(MojoExecution mojo, MavenSession session, MavenProject p)
             throws DependencyResolutionRequiredException, ExpressionEvaluationException {
+        if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
+            return List.of();
+        }
+        if (isCheck()) {
+            return this == PMD
+                    ? p.getCompileClasspathElements().stream().map(File::new).toList()
+                    : List.of();
+        }
+        if (extended() && !isKotlin() && this != FAILSAFE) {
+            return Extended.dependencies(p);
+        }
         List<String> cp =
                 switch (this) {
-                    case COMPILE -> new ArrayList<>(p.getCompileClasspathElements());
-                    case JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
-                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> new ArrayList<>(p.getTestClasspathElements());
+                    case COMPILE, KOTLIN -> new ArrayList<>(p.getCompileClasspathElements());
+                    case JAR, TEST_JAR -> new ArrayList<>(p.getRuntimeClasspathElements());
+                    default -> new ArrayList<>(p.getTestClasspathElements());
                 };
-        if (this == COMPILE || this == TEST_COMPILE) {
+        if (isCompiler() || isKotlin()) {
             File effectiveOut = outputs(mojo, session, p).get(0);
             cp.remove(effectiveOut.getAbsolutePath());
             if (effectiveOut.equals(new File(
@@ -716,7 +794,7 @@ enum Rule {
 
     List<File> processorClasspath(MojoExecution mojo, MavenSession session, MavenProject p, RepositorySystem repoSystem)
             throws ExpressionEvaluationException, DependencyResolutionException {
-        if (this == SUREFIRE || isJar()) {
+        if (!isCompiler()) {
             return List.of();
         }
         String proc = ConfigNormalizer.evalString(mojo, session, "proc");
@@ -842,12 +920,16 @@ enum Rule {
      * when worktree repository isolation is active no reactor artifact may resolve outside the
      * reactor or current worktree overlay.
      */
-    void checkDependenciesResolved(MavenSession session, MavenProject p, CacheteriaClient client) {
+    void checkDependenciesResolved(MojoExecution mojo, MavenSession session, MavenProject p, CacheteriaClient client) {
+        if ((isCheck() && this != PMD) || (isJar() && !usesRuntimeManifest(mojo.getConfiguration()))) {
+            return;
+        }
         Set<String> scopes =
                 switch (this) {
-                    case COMPILE -> Set.of("compile", "provided", "system");
-                    case JAR -> Set.of("compile", "provided", "system", "runtime");
-                    case TEST_COMPILE, SUREFIRE, TEST_JAR -> Set.of("compile", "provided", "system", "runtime", "test");
+                    case COMPILE, PMD, KOTLIN -> Set.of("compile", "provided", "system");
+                    case JAR, TEST_JAR, SHADE -> Set.of("compile", "runtime");
+                    case QUARKUS, REPACKAGE -> Set.of("compile", "provided", "system", "runtime");
+                    default -> Set.of("compile", "provided", "system", "runtime", "test");
                 };
         Path rootNorm = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
         Path overlayNorm =
@@ -908,6 +990,8 @@ enum Rule {
     List<File> outputs(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         File target = new File(p.getBuild().getDirectory());
         return switch (this) {
+            case SPOTLESS, CHECKSTYLE, PMD, ENFORCER -> Verification.outputs(this, target);
+            case KOTLIN, KOTLIN_TEST, SHADE, REPACKAGE, QUARKUS, FAILSAFE -> Extended.outputs(this, mojo, session, p);
             case COMPILE -> {
                 File baseOut = ConfigNormalizer.evalFile(
                         mojo,
@@ -978,7 +1062,7 @@ enum Rule {
                 org != null ? Objects.toString(org.getName(), "") + "|" + Objects.toString(org.getUrl(), "") : "";
         String mavenVer = session.getSystemProperties().getProperty("maven.version", "");
         boolean attach = isJarAttached(mojo, session);
-        Collection<Artifact> arts = this == TEST_JAR ? p.getTestArtifacts() : p.getRuntimeArtifacts();
+        Collection<Artifact> arts = usesRuntimeManifest(mojo.getConfiguration()) ? p.getRuntimeArtifacts() : List.of();
         List<String> coords = new ArrayList<>();
         if (arts != null) {
             for (Artifact a : arts) {
@@ -998,7 +1082,7 @@ enum Rule {
                         + fn);
             }
         }
-        return "project="
+        return "jar-v2\nproject="
                 + p.getGroupId()
                 + ":"
                 + p.getArtifactId()

@@ -18,6 +18,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -53,16 +54,21 @@ public class CacheteriaClient {
     final AtomicInteger restoredFiles = new AtomicInteger();
     final Set<String> reactorGroups = ConcurrentHashMap.newKeySet();
     final Set<String> reactorGAs = ConcurrentHashMap.newKeySet();
+    final Set<String> reactorVersions = ConcurrentHashMap.newKeySet();
+    private final Set<String> warnedCollisions = ConcurrentHashMap.newKeySet();
     final Set<Path> reactorBasedirs = ConcurrentHashMap.newKeySet();
     final Set<String> remoteRepos = ConcurrentHashMap.newKeySet();
 
     volatile String overlayDir;
     volatile String poolDir;
+    volatile String projectName;
+    volatile boolean downloaded;
 
     private Process process;
     private Writer in;
     private BufferedReader out;
     private Path daemonSocket;
+    private String buildId;
     private Conn initialDaemonConn;
     private Conn repoConn;
     private final AtomicBoolean initialConnClaimed = new AtomicBoolean();
@@ -136,12 +142,29 @@ public class CacheteriaClient {
         try {
             timed("connect", () -> channel.connect(UnixDomainSocketAddress.of(socket)));
             Conn connection = new Conn(channel);
+            String project = projectName;
+            exchange(
+                    "hello",
+                    "{\"op\":\"hello\",\"build\":" + q(buildId) + ",\"project\":"
+                            + q(project == null || project.isBlank() ? "Maven" : project) + "}",
+                    connection.in,
+                    connection.out);
             daemonConns.add(connection);
             return connection;
         } catch (IOException | RuntimeException e) {
             channel.close();
             throw e;
         }
+    }
+
+    /** mvnd can reuse this singleton after a cancelled build or a build with no eligible goals. */
+    synchronized void beginSession() {
+        close();
+        hits.set(0);
+        misses.set(0);
+        bypassed.set(0);
+        restoredFiles.set(0);
+        finished.set(false);
     }
 
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
@@ -236,13 +259,16 @@ public class CacheteriaClient {
                 return null;
             }
         }
+        projectName = worktreeRoot.getName();
         if (!enabled(user, sys)) {
             return null;
         }
         String reqJson = "{\"op\":\"repo_open\",\"worktree\":" + q(worktreeRoot.getAbsolutePath()) + "}";
         Response r;
         if (daemonSocket != null) {
-            repoConn = openConnection(daemonSocket);
+            // Keep the overlay lease on its own connection until promotion at session end.
+            initialConnClaimed.set(true);
+            repoConn = initialDaemonConn;
             r = exchange("repo_open", reqJson, repoConn.in, repoConn.out);
         } else {
             r = call("repo_open", reqJson);
@@ -261,9 +287,9 @@ public class CacheteriaClient {
             return false;
         }
         try {
-            Conn conn = openConnection(socket);
+            buildId = UUID.randomUUID().toString();
+            initialDaemonConn = openConnection(socket);
             daemonSocket = socket;
-            initialDaemonConn = conn;
             LOG.info("[cacheteria] using the running instance at {}", socket);
             return true;
         } catch (IOException | UnsupportedOperationException e) {
@@ -278,6 +304,16 @@ public class CacheteriaClient {
 
     static String prop(MavenSession s, String key, String def) {
         return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
+    }
+
+    boolean firstPoolCollision(String gav, File file) {
+        String pool = poolDir;
+        return pool != null
+                && file != null
+                && reactorVersions.contains(gav)
+                && Path.of(ConfigNormalizer.canonical(file))
+                        .startsWith(Path.of(ConfigNormalizer.canonical(new File(pool))))
+                && warnedCollisions.add(gav);
     }
 
     static String prop(Properties user, Properties sys, String key, String def) {
@@ -305,7 +341,7 @@ public class CacheteriaClient {
         } else if (b > 0) {
             SUMMARY_LOG.info("[cacheteria] 0 hits, 0 misses, {} bypassed", b);
         }
-        if (overlayDir != null && Boolean.TRUE.equals(enabled)) {
+        if (downloaded && overlayDir != null && Boolean.TRUE.equals(enabled)) {
             String reqJson = "{\"op\":\"repo_promote\",\"reactor_groups\":"
                     + strings(reactorGroups)
                     + ",\"remote_repos\":"
@@ -383,6 +419,8 @@ public class CacheteriaClient {
         repoConn = null;
         initialConnClaimed.set(false);
         daemonSocket = null;
+        buildId = null;
+        projectName = null;
         if (process != null) {
             try {
                 in.close();
@@ -396,11 +434,16 @@ public class CacheteriaClient {
                 Thread.currentThread().interrupt();
             }
             process = null;
+            in = null;
+            out = null;
         }
         overlayDir = null;
         poolDir = null;
+        downloaded = false;
         reactorGroups.clear();
         reactorGAs.clear();
+        reactorVersions.clear();
+        warnedCollisions.clear();
         reactorBasedirs.clear();
         remoteRepos.clear();
         enabled = null;
@@ -423,6 +466,9 @@ public class CacheteriaClient {
 
         Response(String operation, String json) throws IOException {
             ResponseReader reader = new ResponseReader(json);
+            if (operation.equals("hello") && !reader.take("ok", Boolean.class)) {
+                throw new IOException("engine rejected build handshake");
+            }
             boolean lookup = operation.equals("lookup");
             boolean repo = operation.equals("repo_open");
             boolean promotion = operation.equals("repo_promote");

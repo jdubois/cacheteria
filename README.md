@@ -8,7 +8,7 @@ A small Java core extension coordinates Maven; a Rust engine fingerprints inputs
 manages content-addressed outputs and promotes verified remote dependencies.
 The store survives restarts and can be archived with GitHub Actions' cache.
 
-> **Experimental prototype.** Only compiler `compile`, compiler `testCompile`,
+> **Experimental prototype.** By default only compiler `compile`, compiler `testCompile`,
 > Surefire `test`, and JAR `jar`/`test-jar` are cached. Hidden inputs and plugin
 > side effects are not fully modeled. Use only with trusted projects and cache
 > writers, and compare against uncached builds before relying on results.
@@ -27,9 +27,10 @@ The store survives restarts and can be archived with GitHub Actions' cache.
   supported) and worktree-aware garbage collection.
 - **Persistent and inspectable:** content-addressed files, integrity checks,
   miss explanations and size-bounded garbage collection.
-- **No remote cache server:** a local process communicates with Maven over JSON
+- **No server required:** a local process communicates with Maven over JSON
   lines, either privately (stdin/stdout) or through one shared per-machine
-  instance on a Unix domain socket (no TCP port).
+  instance on a Unix domain socket (no TCP port). A pinned remote snapshot
+  can optionally supply missing entries.
 
 The optional shared instance below only serves cache and pool operations; it
 does not run builds.
@@ -108,29 +109,54 @@ using their shell's environment syntax. The commands above use a POSIX shell.
 
 ### Shared instance (foreground or daemon)
 
+`mvnd` can also reuse Maven's JVM independently of the Rust instance. Use the
+same extension configuration and replace `mvn` with `mvnd`. Each new Maven
+request resets connections, worktree state and counters. With `mvnd` on PATH,
+`scripts/mvnd-scenarios.sh` checks repeated builds, failure recovery and store
+switching in a private Maven daemon registry.
+Run `MVN=mvnd python3 scripts/benchmark.py --suite synthetic` to benchmark
+with a warm Maven JVM. The audit passes store paths explicitly and disables
+repository redirection so cold trials don't measure dependency downloads.
+
 By default each Maven invocation starts a private `cacheteria serve` process.
 To share one engine across builds, run a single instance per store:
 
 ```sh
-"$CACHETERIA_BIN" start             # foreground (default): live console output
-"$CACHETERIA_BIN" start --daemon    # background: output goes to <store>/run/daemon.log
+"$CACHETERIA_BIN" start             # live progress in a terminal, one summary per build
+"$CACHETERIA_BIN" start --verbose   # include individual operations and cache keys
+"$CACHETERIA_BIN" start --daemon    # compact log in <store>/run/daemon.log
 "$CACHETERIA_BIN" status            # pid, uptime, clients and counters (exit 1 if not running)
 "$CACHETERIA_BIN" stop              # stop; waits for connected builds to finish
 ```
 
-The foreground console prints one timestamped line per event, then a status
-line every `--status-interval` seconds (default 10, `0` disables) when something
-changed:
+In a terminal, one line updates in place while Maven runs. The counts cover
+cache lookups so far, not a prediction of how many steps remain:
 
 ```text
-06:09:18Z cacheteria 0.1.0 started (pid 4355), store /home/me/.cache/cacheteria
-06:09:18Z listening on /home/me/.cache/cacheteria/run/daemon.sock
-06:09:20Z client #1 connected (1 active)
-06:09:21Z #1 MISS g:a:compiler:compile:default key=3f9a1c07be52 changed: sources > src/A.java (41ms)
-06:09:22Z #1 SAVE g:a:compiler:compile:default 12 files stored (9ms)
-06:09:30Z #1 HIT  g:a:surefire:test:default key=a07c19d2e4b8 3 files restored (2ms)
-06:09:30Z status: up 12s | 1 clients | 1 hits, 1 misses (50% hit rate) | 15 files restored, 12 stored | 0 errors
+> build #1 my-app | 18 steps | 15 hits, 3 misses | 3 clients
 ```
+
+When the build disconnects, the live line gives way to a summary, even for
+parallel `mvn -T` builds. Misses are grouped by changed input and module;
+only the three largest groups are shown. Concurrent builds share the live
+line but get separate summaries. Errors appear immediately.
+
+```text
+06:09:18Z cacheteria 0.1.0 ready (pid 4355), store /home/me/.cache/cacheteria
+06:09:30Z build #1 my-app | 24 steps | 21 hits (87%), 3 misses, 3 saves | 42ms on hits | 0 errors
+           misses: sources changed in core (2), config changed in web (1)
+06:10:12Z build #2 my-app | 24 steps | 24 hits (100%), 0 misses, 0 saves | 51ms on hits | 0 errors
+```
+
+These are cache results, **not Maven's build verdict**. Hit time adds up
+lookup and restore time across workers, not wall-clock time saved. Redirected
+output and `--daemon` get the same summaries without terminal controls.
+The daemon rotates `daemon.log` at 5 MiB and keeps one backup (`daemon.log.1`).
+
+For individual `HIT`, `MISS`, `SAVE`, pool and connection events, use
+`--verbose` (also works with `--daemon`). `--status-interval N` adds an
+instance-wide status line every N seconds when counters change. It defaults
+to off in compact mode and 10 seconds in verbose mode; `0` disables it.
 
 Only one instance can run per store (the default store, or the one given by
 `--dir`/`CACHETERIA_DIR`): a second `start` fails in the foreground and reports
@@ -150,6 +176,10 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
 | `-Dcacheteria.timeoutMillis=...` | `30000` | Deadline in milliseconds for each engine connection or request. A timeout disables caching for the rest of the build. |
+| `-Dcacheteria.checks=true` | false | Opt in to bounded verification rules on clean builds |
+| `-Dcacheteria.extended=true` | false | Opt in to the additional Kotlin, packaging and Failsafe profiles below |
+| `CACHETERIA_IMMUTABLE_M2` | unset | Absolute root of a trusted, immutable release snapshot (engine startup only) |
+| `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | unset | Read missing objects from a [pinned snapshot](#read-only-remote-snapshots) |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 Offline builds (`mvn -o`) keep Maven's normal local repository by default.
@@ -168,6 +198,85 @@ lifecycle can run `"$CACHETERIA_BIN" exec -- <command>`. Engine startup failures
 log a warning and leave Maven running uncached. Use separate stores for
 unrelated trust boundaries. Stop builds using a store before running the
 destructive `clear` command.
+
+If a partial build resolves an exact reactor release version from the pool,
+Cacheteria warns once per coordinate. Maven can still use that published
+artifact: use `-pl ... -am` or install the matching sources in this worktree
+first. The warning covers projects visible in Maven's reactor, not unrelated
+standalone invocations.
+
+For ephemeral CI, set `CACHETERIA_IMMUTABLE_M2` only for a **sealed** Maven
+repository snapshot (or a read-only pooled release tree) whose files, remote
+tracking and checksums are restored together with preserved mtimes. A first
+read verifies the checksums and indexes the archive in `jar/`. Later runners
+can reuse that index without reading the JAR. Do not point this at a writable
+developer repository: a stale checksum on a replaced file with identical
+size and mtime violates the immutability contract. Normal hashing is the default.
+
+`cacheteria.checks` covers Enforcer Java/Maven version requirements,
+Spotless Java with UNIX line endings and built-in steps, Checkstyle's bundled
+Sun/Google policies, and PMD 3.28.0 `check` with `skipPmdError=false` and
+default rules and reports. These checks are **not all pure predicates**.
+Reports and indexes containing local paths are only reused in the same
+checkout. Custom policies, Git-dependent formatting and unsupported options
+run normally. Run `scripts/plugin-scenarios.sh` after building both tools.
+
+**Extended profiles** are experimental. Use only with clean, deterministic,
+self-contained builds. Unsupported configurations run the original mojo.
+
+- Kotlin 2.x `compile`/`test-compile`: standard outputs, non-incremental,
+  no custom compiler plugins, arguments or scripts. A following javac run
+  fingerprints these classes rather than assuming an empty output directory.
+- Shade 3.x `shade`: attached classifier, `createDependencyReducedPom=false`,
+  no minimization, transformers or extra archives. Spring Boot 3.x/4.x
+  `repackage`: separate attached classifier, no custom layout or launch script.
+  Neither rule replaces the main artifact.
+- Quarkus 3.x `build`: explicitly pass `-Dquarkus.package.jar.type=fast-jar`
+  and `-Dcacheteria.quarkusInputs=DIR`. Supply a directory covering **all**
+  extra augmentation inputs, including locked deployment dependencies and
+  external configuration. Don't enable this for native builds, external
+  services, mutable deployment inputs or build-time side effects.
+- Failsafe 3.x `integration-test`: standard reports and a packaged JAR.
+  Only successful nonempty summaries qualify. `failsafe:verify` always runs.
+  Do not opt in for integration tests requiring live systems or other hidden
+  inputs. Quarkus and Failsafe hits are checkout-local.
+
+## Read-only remote snapshots
+
+For a new CI runner or worktree with an empty store, Cacheteria can fetch
+only the actions, output blobs and JAR summaries it needs. Local hits still
+win. This is independent of Maven dependency downloads and Maven's `-o` flag.
+No remote is contacted by default. Cacheteria never uploads a snapshot.
+
+On a trusted producer, with builds and GC stopped, generate the inventory:
+
+```sh
+cacheteria --dir "$CACHETERIA_DIR" remote-index > index.json
+shasum -a 256 index.json
+```
+
+The inventory is an OCI manifest. For HTTP(S) or S3, the snapshot must expose
+`index.json` and each listed object at its `org.opencontainers.image.title`
+path relative to the same prefix. For OCI, use the exact manifest bytes and
+the corresponding blobs, including the empty JSON config (`{}`). Publication
+is a separate operator responsibility. Do not expose the whole store.
+
+On the consumer, set these **before starting the engine**:
+
+```sh
+export CACHETERIA_REMOTE=https://cache.example.org/project/snapshot
+export CACHETERIA_REMOTE_SHA256="$TRUSTED_SNAPSHOT_SHA256"
+```
+
+Alternatively use `s3://bucket/prefix` (`AWS_REGION`, default `us-east-1`;
+`CACHETERIA_S3_ENDPOINT` for path-style S3-compatible storage) or
+`oci://registry.example.org/team/project` without a tag. Only direct,
+anonymous GETs are supported: no credentials, redirects or registry token
+exchange. Use a private network or trusted gateway and prefer HTTPS. Obtain
+the 64-digit lowercase hex digest independently from a **trusted writer**, not from the remote
+being verified. Restart a shared engine to change snapshots. Use a separate
+local store for each trust boundary: imported entries persist offline.
+See [limits and failure behavior](docs/architecture.md#remote-read-through).
 
 ## GitHub Actions
 
@@ -242,16 +351,17 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
   `additionalClasspathDependencies`.
 - **Pre-existing class files:** compiler goals run uncached if their effective
   output directory already contains classes (for example, classes generated by
-  Kotlin or left by an incremental build), while multi-release `META-INF/versions/<N>`
+  an unmodeled Kotlin execution or left by an incremental build), while multi-release `META-INF/versions/<N>`
   overlays remain eligible when their versioned directory is clean.
-- **No ABI awareness:** method-body changes invalidate downstream compilation
-  even when public signatures are unchanged.
+- **Conservative Java ABI reuse:** plain `javac` can reuse compilation across
+  method-body edits. Annotations, records, unfamiliar class attributes and
+  signed archives retain full class bytes. Tests still see bytecode changes.
 - **Internal Maven APIs:** interception depends on `MojosExecutionStrategy` and
   `MojoExecutor`, which can change between Maven releases.
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility
-  promise, prebuilt native binaries, auto-download or remote cache service.
+  promise, prebuilt native binaries, auto-download or hosted cache service.
 
 ## Alternatives and initial findings
 

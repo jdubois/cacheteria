@@ -40,8 +40,8 @@ the current classpath and files. Running any mojo discards this context.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
 per eligible lookup, separately from the Rust engine timings.
 
-Only Maven 3.x compiler `compile`/`testCompile`, Surefire `test`, and JAR
-`jar`/`test-jar` are eligible. Other goals always run. Compilation evaluates the mojo's effective source roots,
+By default only 3.x compiler `compile`/`testCompile`, Surefire `test`, and JAR
+`jar`/`test-jar` plugins are eligible. Compilation evaluates the mojo's effective source roots,
 output directory (including `multiReleaseOutput` `META-INF/versions/<release>`
 overlays) and generated-sources directory, and bypasses the cache if the output
 directory already contains class files or uses unsupported flags (`failOnError=false`,
@@ -66,10 +66,15 @@ or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
 mutate while the mojo ran.
 
+Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
+manifest and project metadata, not unrelated dependency files. Class-Path,
+extension-list and index generation retain runtime coordinates and files.
+Maven's own dependency preparation still runs for the complete plan.
+
 ## Keys and portability
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
-execution ID. BLAKE3 (`cacheteria-v3`) hashes that identity and named components:
+execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
 
 - Plugin coordinates, version, goal and resolved plugin classpath.
 - Dependency preparation mode (`maven-plan-v2`).
@@ -105,7 +110,19 @@ Rust memoizes file and archive hashes in-process by path and metadata stamp
 in memory across connections in `start`, and caches content-addressed (`jar/`)
 and Unix stat-stamped (`stat/`) digests on disk across Maven invocations.
 Checkout path and git branch names are not inputs; source changes still are.
-This is whole-output hashing, not public-signature/ABI hashing.
+For eligible javac classpaths the v4 archive/stat summaries and directory
+digests use a conservative class ABI: resolve constant-pool references and
+retain declarations at all visibilities, constants, generic signatures and
+exceptions, omitting method Code. Unsupported attributes, signed archives
+and unparseable classes keep full class bytes. Runtime and processor paths
+never select the ABI digest.
+
+`CACHETERIA_IMMUTABLE_M2` optionally permits a portable `jar/` alias for
+read-only release JARs with remote-only Resolver provenance. The alias includes
+the Maven-relative path (including classifier), length, mtime, SHA-1 and
+optional SHA-256. Only checksums verified against the bytes that produced the
+summary can populate it. A restored alias trusts the operator's immutable
+snapshot; absent, malformed or writable sidecars and snapshots use raw hashing.
 
 Changing the meaning of keys or manifests requires explicit invalidation.
 The current key namespace is prototype versioned in `engine/src/hash.rs`;
@@ -141,14 +158,56 @@ Only files produced/changed since the pre-execution snapshot are saved;
 outputs outside the module or symlinks fail the save rather than being silently
 omitted.
 
-At session end (`repo_promote`), when no other build holds a lease on the
+### Remote read-through
+
+Only `serve` and `start` read `CACHETERIA_REMOTE` and
+`CACHETERIA_REMOTE_SHA256`. On the first local miss the engine retrieves one
+inventory, shared across daemon clients. The SHA-256 pin covers the exact
+inventory bytes, binding action keys and archive aliases to specific objects.
+It does not establish that the producer is trustworthy. `remote-index` emits
+an OCI schema 2 manifest with the portable `ac/` entries, their referenced
+`cas/` objects and `jar/` summaries as layers. It excludes checkout-local
+actions, overlays, Maven repositories, stat caches and diagnostic indexes.
+Generate it on a quiescent, project-specific store. No new Maven protocol
+fields are required.
+
+HTTP(S) and S3 use `index.json` and the original sharded paths. S3 defaults
+to the regional virtual-host endpoint. OCI uses the Distribution API
+`/v2/<repo>/manifests/sha256:<pin>` and `/v2/<repo>/blobs/sha256:<digest>`
+over HTTPS (HTTP for `127.0.0.1:port`). The engine checks the inventory
+before requesting any object, validates each layer's SHA-256 and size,
+checks the requested action identity, components, output paths and Maven
+state, and verifies decoded file sizes and BLAKE3 hashes. Staged lookups
+validate declared outputs against the module but restore only into the stage.
+Compiler input records refer to existing module files, not writable outputs.
+The local CAS is populated atomically. A remote action is retained only after
+normal restore preflight and successful restore. Valid individual blobs can
+survive a miss.
+
+Limits: 32 MiB inventory, 8 MiB action, 256-byte archive summary, 128 MiB per
+stored and decoded output. A missing entry, rejected action or oversized object
+falls back to normal local computation. A failed index or transfer (including
+a digest mismatch) disables further requests for the engine lifetime. The
+pooled client allows 3 seconds to connect and 15 seconds per request; no
+redirects, credentials or proxy discovery. Diagnostics go to stderr. Many
+small objects can still cost more to fetch than to rebuild on high-latency
+links. Maven offline mode does not control this independent transport.
+
+### Release promotion
+
+Only sessions that observe a successful Resolver `ARTIFACT_DOWNLOADED` event
+request `repo_promote`. Other sessions just close the connection to release
+the lease; deferred downloads remain usable locally until the next promotion.
+At session end, when no other build holds a lease on the
 worktree overlay, remote release artifacts in the overlay are staged, verified
 against all present `.sha256`/`.sha1` sidecars and `_remote.repositories`
 provenance (excluding `SNAPSHOT`s, reactor groupIds and locally installed
 coordinates), checked against any existing pool copy to prevent silent byte
 conflicts, and promoted atomically into `m2/` (read-only `0444` on Unix) with
 `maven.repo.local.tail.ignoreAvailability=false`. `seed-pool` performs the same
-verified import from an existing local repository.
+verified import from an existing local repository. Both import paths parallelize
+across version directories (up to eight workers) under the pool writer lock.
+All classifiers and tracking records for one version stay on the same worker.
 
 `gc` prunes overlays of deleted/pruned Git worktrees (checked via `git worktree
 list --porcelain` when no build lease is held), evicts manifests by recency to
@@ -162,11 +221,23 @@ optimization for trusted writers, not an isolation boundary.
 ## Shared instance
 
 `cacheteria start` runs one engine per store that every Maven invocation can
-share. It runs in the foreground by default, printing timestamped events
-(client connect/disconnect, HIT/MISS with the changed components, SAVE, errors)
-and a periodic status line. `start --daemon` re-executes `start` detached in its
-own process group with stdout/stderr appended to `run/daemon.log`
-(truncated at startup beyond 5 MiB). `status` and `stop` talk to the instance.
+share. The foreground console shows one in-place progress row on a terminal
+(unless `TERM=dumb`) and a permanent summary on the last disconnect for
+each build. Overlapping builds share the row, not the final counts. Steps
+are lookups, not the Maven execution plan. Hit time is summed across workers,
+and the summary does not indicate Maven success. Each miss counts once:
+changed entries collapse into their component names, grouped by set of
+components and module. The top three groups are followed by the remaining
+miss count. Cache errors and pool conflicts are reported immediately.
+
+`--verbose` prints connections, `HIT`/`MISS` with key prefixes, `SAVE` and pool
+events instead of the live row. Periodic instance totals are opt-in with
+`--status-interval` (10 seconds by default in verbose mode, `0` disables).
+`start --daemon` re-executes `start` detached in its own process group with
+stdout/stderr appended to `run/daemon.log`. The instance rotates before a
+console write would exceed 5 MiB, replacing `daemon.log.1` and redirecting
+both descriptors to the new log. `status` and `stop` talk to the instance
+without starting builds.
 
 - **Single instance:** an exclusive advisory lock on `run/daemon.lock` (holding the
   pid) is taken before binding. The kernel drops it when the process dies, so a
@@ -179,6 +250,16 @@ own process group with stdout/stderr appended to `run/daemon.log`
   sharing non-racy file/archive digests in memory across connections over the
   same atomic store writes. Parallel Maven `-T` threads each open their own
   Unix domain socket connection for lock-free concurrent lookups and saves.
+- **Build identity:** the extension sends `hello` on each shared connection,
+  including the repository lease connection, with one random UUID per Maven
+  session. The project label starts as the checkout directory name if the
+  overlay opens before project discovery; workers supply the top-level
+  artifact ID when available. The UUID only groups console statistics. It
+  never affects keys, snapshots, repository leases or the private `serve`
+  protocol. Closing the last socket releases the counters even on abrupt
+  disconnect. Older clients without `hello` get a summary per connection
+  that looks up or saves entries. If an older instance rejects the initial
+  handshake, the extension falls back to `serve`.
 - **Shutdown:** `stop` removes the socket (new builds fall back to `serve`) and the
   instance exits when connected clients disconnect. A killed instance makes
   connected clients log a cache failure and run Maven normally; Ctrl-C leaves a
@@ -196,6 +277,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 
 | Operation | Request fields | Successful response |
 |---|---|---|
+| `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
@@ -205,7 +287,26 @@ Requests and snapshots are scoped to that process and are not persistent handles
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `name`/`paths`, and `classpath` uses `name`/`entries` (plus optional boolean
-`compile_only`).
+`compile_only`). A `local` component records a digest of the module location
+in manifest details, not the key. Restore requires a matching location before
+touching outputs. Older engines reject the unfamiliar component and bypass.
+The opt-in checks use effective config (including PMD's fork), user properties,
+JVM/Maven versions, plugin classpath, parent POMs, and source/resource trees
+for file-based checks. PMD also keys the compile classpath. On a clean target
+the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
+the version-only Enforcer profile has no file outputs.
+
+Opt-in extended goals send `ordered` components (`name`, `paths`) for raw
+input trees and classpaths. Unlike `files`, positions including missing roots
+are significant; unlike `classpath`, archives are not normalized. This covers
+Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
+records the produced class paths in project context; only a matching set can
+pass javac's pre-existing-class guard, with paths and bytes keyed separately.
+Shade and Spring Boot restore classified artifacts via the existing attachment
+replay. Quarkus snapshots fast-jar output and metadata, requiring an explicit
+directory of extra build inputs. Failsafe uses the Surefire guards plus packaged
+artifacts, and checks the summary for actual success before save. Its verify
+goal is never intercepted. See README for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 

@@ -56,7 +56,7 @@ impl Foreground {
             lines,
             seen: vec![],
         };
-        fg.wait_for("listening on");
+        fg.wait_for("ready (pid");
         fg
     }
 
@@ -107,6 +107,13 @@ impl Client {
         serde_json::from_str(&line).unwrap()
     }
 
+    fn join(&mut self, build: &str, project: &str) {
+        assert_eq!(
+            self.call(json!({"op":"hello","build":build,"project":project})),
+            json!({"ok":true})
+        );
+    }
+
     /// Simulates one mojo execution: lookup, then snapshot + save on a miss.
     fn build(&mut self, base: &Path, output: &str) -> Value {
         let lookup = self.call(json!({"op":"lookup","id":ID,"base":base,"components":[
@@ -142,10 +149,10 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
-fn foreground_prints_live_events_and_serves_clients() {
+fn verbose_foreground_prints_live_events_and_serves_clients() {
     let cache = tempfile::tempdir().unwrap();
     let (wt1, wt2) = (worktree(), worktree());
-    let mut fg = Foreground::start(cache.path(), &["--status-interval", "1"]);
+    let mut fg = Foreground::start(cache.path(), &["--verbose", "--status-interval", "1"]);
 
     let mut client = Client::connect(cache.path());
     fg.wait_for("client #1 connected (1 active)");
@@ -171,6 +178,75 @@ fn foreground_prints_live_events_and_serves_clients() {
 
     drop(client);
     fg.wait_for("client #1 disconnected");
+}
+
+#[test]
+fn compact_output_groups_workers_but_not_concurrent_builds_or_status_probes() {
+    let cache = tempfile::tempdir().unwrap();
+    let (wt1, wt2) = (worktree(), worktree());
+    let mut fg = Foreground::start(cache.path(), &[]);
+    let mut repo = Client::connect(cache.path());
+    repo.join("one", "checkout");
+    let mut worker = Client::connect(cache.path());
+    worker.join("one", "parent");
+    assert_eq!(worker.build(wt1.path(), "bytecode")["hit"], false);
+    drop(worker);
+    assert!(cli(cache.path(), &["status"]).status.success());
+    let mut other = Client::connect(cache.path());
+    other.join("two", "parent");
+    assert_eq!(other.build(wt2.path(), "unused")["hit"], true);
+    assert_eq!(
+        fs::read(wt2.path().join("target/classes/A.class")).unwrap(),
+        b"bytecode"
+    );
+    drop(other);
+    fg.wait_for("build #2 parent | 1 step | 1 hit (100%), 0 misses");
+    assert_eq!(fg.seen.len(), 2, "{:?}", fg.seen);
+    let mut second = Client::connect(cache.path());
+    second.join("one", "parent");
+    assert_eq!(second.build(wt2.path(), "unused")["hit"], true);
+    drop(second);
+    drop(repo);
+    fg.wait_for("build #1 parent | 2 steps | 1 hit (50%), 1 miss, 1 save");
+    fg.wait_for("misses: first build in a (1)");
+    assert_eq!(fg.seen.len(), 4, "{:?}", fg.seen);
+    fs::write(wt2.path().join("src/A.java"), "class Edited {}").unwrap();
+    fs::write(wt2.path().join("src/B.java"), "class B {}").unwrap();
+    let mut edited = Client::connect(cache.path());
+    edited.join("three", "parent");
+    assert_eq!(edited.build(wt2.path(), "new bytecode")["hit"], false);
+    drop(edited);
+    fg.wait_for("build #3 parent | 1 step | 0 hits (0%), 1 miss, 1 save");
+    assert!(fg.wait_for("misses:").ends_with("sources changed in a (1)"));
+    assert!(!fg.seen.join("").contains(['\r', '\x1b']));
+}
+
+#[test]
+fn compact_errors_are_immediate_and_miss_groups_are_bounded() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = worktree();
+    let mut fg = Foreground::start(cache.path(), &[]);
+    let mut client = Client::connect(cache.path());
+    client.join("one", "demo\n\x1b");
+    let invalid = client.call(json!({"op":"hello","build":"other","project":"oops"}));
+    assert!(invalid["error"].is_string());
+    fg.wait_for("build #1 demo?? ERROR hello");
+    for module in ["api", "core", "util", "web", "web", "web"] {
+        let resp = client.call(
+            json!({"op":"lookup","id":format!("g:{module}:plugin:goal:id"),
+            "base":wt.path(),"components":[]}),
+        );
+        assert_eq!(resp["first"], true);
+    }
+    drop(client);
+    let summary = fg.wait_for("6 misses");
+    assert!(summary.contains("1 error"), "{summary}");
+    let reasons = fg.wait_for("misses:");
+    assert!(
+        reasons.contains("first build in web (3), api (1), core (1), +1 more"),
+        "{reasons}"
+    );
+    assert_eq!(fg.seen.len(), 4);
 }
 
 #[test]
@@ -239,7 +315,7 @@ fn concurrent_clients_share_one_store() {
 fn daemon_mode_runs_in_background_and_stops_after_clients_finish() {
     let cache = tempfile::tempdir().unwrap();
     let wt = worktree();
-    let started = cli(cache.path(), &["start", "--daemon"]);
+    let started = cli(cache.path(), &["start", "--daemon", "--verbose"]);
     assert!(started.status.success(), "{started:?}");
     assert!(String::from_utf8_lossy(&started.stdout).contains("started in the background"));
 
@@ -269,4 +345,36 @@ fn daemon_mode_runs_in_background_and_stops_after_clients_finish() {
     assert!(again.status.success(), "{again:?}");
     let stop = cli(cache.path(), &["stop"]);
     assert!(String::from_utf8_lossy(&stop.stdout).contains("cacheteria stopped"));
+}
+
+#[test]
+fn compact_daemon_rotates_its_open_log_and_keeps_one_backup() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = worktree();
+    let dir = cache.path();
+    let started = cli(dir, &["start", "--daemon"]);
+    assert!(started.status.success(), "{started:?}");
+    let log = cacheteria::daemon::log_path(dir);
+    let backup = log.with_extension("log.1");
+    let mut client = Client::connect(dir);
+    client.join("one", "demo");
+    assert_eq!(client.build(wt.path(), "bytecode")["hit"], false);
+    fs::write(&backup, "previous backup").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_len(5 << 20)
+        .unwrap();
+    drop(client);
+    assert!(cli(dir, &["stop"]).status.success());
+    assert_eq!(fs::metadata(&backup).unwrap().len(), 5 << 20);
+    let output = fs::read_to_string(log).unwrap();
+    assert!(
+        output.contains("build #1 demo") && output.contains("stopped."),
+        "{output}"
+    );
+    for noise in ["connected", " MISS ", " SAVE ", "status:", "\x1b", "\r"] {
+        assert!(!output.contains(noise), "{output}");
+    }
 }

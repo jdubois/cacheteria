@@ -122,9 +122,14 @@ impl Server {
         let (key, parts) = self
             .hasher
             .key_excluding(&id, &base, &components, &outputs)?;
-        if let Some(m) = self.store.get_manifest(&key)
-            && self.store.restore(&m, stage.as_deref().unwrap_or(&base))?
-        {
+        if let Some(m) = self.store.lookup(
+            &id,
+            &key,
+            &parts,
+            &base,
+            &outputs,
+            stage.as_deref().unwrap_or(&base),
+        )? {
             self.hasher.invalidate_under(&base);
             return Ok(json!({
                 "hit": true,

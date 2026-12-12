@@ -2,17 +2,22 @@ package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -23,7 +28,7 @@ class CacheteriaClientTest {
     @Test
     @Timeout(10)
     @EnabledOnOs({OS.LINUX, OS.MAC})
-    void stopsUsingAnUnresponsiveSharedInstance() throws IOException {
+    void stopsUsingAnUnresponsiveSharedInstance() throws Exception {
         Path root = Files.createTempDirectory(Path.of("/tmp"), "ct-");
         Path socket = root.resolve("run/daemon.sock");
         Files.createDirectory(socket.getParent());
@@ -33,8 +38,13 @@ class CacheteriaClientTest {
         user.setProperty("cacheteria.timeoutMillis", "500");
         try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
             listener.bind(UnixDomainSocketAddress.of(socket));
-            assertTrue(client.enabled(user, null));
+            FutureTask<Boolean> connect = new FutureTask<>(() -> client.enabled(user, null));
+            new Thread(connect).start();
             try (var peer = listener.accept()) {
+                var reader = new BufferedReader(Channels.newReader(peer, StandardCharsets.UTF_8));
+                assertTrue(reader.readLine().contains("\"op\":\"hello\""));
+                Channels.newOutputStream(peer).write("{\"ok\":true}\n".getBytes(StandardCharsets.UTF_8));
+                assertTrue(connect.get());
                 IOException timeout = assertThrows(IOException.class, () -> client.call("lookup", "{}"));
                 assertTrue(timeout.getMessage().contains("timed out"));
                 assertFalse(client.enabled(user, null));
@@ -76,6 +86,41 @@ class CacheteriaClientTest {
                     IOException.class,
                     () -> CacheteriaMojosExecutionStrategy.validateState(Rule.SUREFIRE, List.of(entry)));
         }
+    }
+
+    @Test
+    void newDaemonRequestDropsAbandonedStateAndFinishesEvenWithoutGoals() {
+        CacheteriaClient client = new CacheteriaClient();
+        client.overlayDir = "old";
+        client.poolDir = "pool";
+        client.downloaded = true;
+        client.reactorGAs.add("previous:module");
+        client.hits.incrementAndGet();
+        client.beginSession();
+        assertFalse(client.downloaded);
+        assertNull(client.overlayDir);
+        assertNull(client.poolDir);
+        assertTrue(client.reactorGAs.isEmpty());
+        assertEquals(0, client.hits.get());
+        client.finishSession();
+        client.beginSession();
+        client.remoteRepos.add("another");
+        client.finishSession();
+        assertTrue(client.remoteRepos.isEmpty());
+    }
+
+    @Test
+    void warnsOncePerMatchingReactorVersionResolvedFromPool(@TempDir Path store) {
+        CacheteriaClient client = new CacheteriaClient();
+        String gav = "demo:core:2.7.0";
+        client.poolDir = store.resolve("m2").toString();
+        client.reactorVersions.add(gav);
+        var jar = store.resolve("m2/demo/core/2.7.0/core-2.7.0.jar").toFile();
+        assertFalse(client.firstPoolCollision("demo:core:2.6.0", jar));
+        assertFalse(client.firstPoolCollision(
+                gav, store.resolve("m2-overlay/core.jar").toFile()));
+        assertTrue(client.firstPoolCollision(gav, jar));
+        assertFalse(client.firstPoolCollision(gav, jar));
     }
 
     @Test

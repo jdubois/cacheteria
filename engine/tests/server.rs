@@ -15,6 +15,40 @@ fn call(s: &mut Server, v: Value) -> Value {
     r
 }
 
+#[test]
+fn parallel_seed_preserves_each_versions_tracking_and_counts() {
+    let cache = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    for version in 1..=32 {
+        let dir = repo.path().join(format!("org/example/lib/{version}"));
+        fs::create_dir_all(&dir).unwrap();
+        let mut tracking = String::new();
+        for ext in ["jar", "pom"] {
+            let name = format!("lib-{version}.{ext}");
+            let path = dir.join(&name);
+            fs::write(&path, b"abc").unwrap();
+            fs::write(dir.join(format!("{name}.sha1")), sha1_file(&path).unwrap()).unwrap();
+            tracking.push_str(&format!("{name}>central=\n"));
+        }
+        fs::write(dir.join("_remote.repositories"), tracking).unwrap();
+    }
+    let stats = seed_pool(cache.path(), repo.path()).unwrap();
+    assert_eq!((stats.promoted_files, stats.promoted_bytes), (64, 192));
+    for version in 1..=32 {
+        let dir = cache.path().join(format!("m2/org/example/lib/{version}"));
+        let text = fs::read_to_string(dir.join("_remote.repositories")).unwrap();
+        for ext in ["jar", "pom"] {
+            let name = format!("lib-{version}.{ext}");
+            assert!(text.contains(&format!("{name}>central=")));
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"abc");
+        }
+    }
+    assert_eq!(
+        seed_pool(cache.path(), repo.path()).unwrap().promoted_files,
+        0
+    );
+}
+
 fn lookup(s: &mut Server, base: &Path, src: &str) -> Value {
     call(
         s,
@@ -73,6 +107,50 @@ fn staged_hit_never_writes_to_the_build_tree() {
         fs::read_to_string(wt.path().join(class)).unwrap(),
         "from Maven"
     );
+}
+
+#[test]
+fn ordered_inputs_preserve_positions_and_missing_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(root.path().join("store")).unwrap());
+    let a = root.path().join("a");
+    let b = root.path().join("b");
+    fs::write(&a, "first").unwrap();
+    let mut key = |paths: Vec<&Path>| {
+        call(
+            &mut server,
+            json!({
+        "op":"lookup","base":root.path(),"id":"packager",
+        "components":[{"kind":"ordered","name":"raw","paths":paths}]}),
+        )["key"]
+            .clone()
+    };
+    assert_ne!(key(vec![&a, &b]), key(vec![&b, &a]));
+    assert_ne!(key(vec![&a, &b]), key(vec![&a]));
+    fs::write(&b, "second").unwrap();
+    assert_ne!(key(vec![&a, &b]), key(vec![&b, &a]));
+}
+
+#[test]
+fn checkout_bound_reports_cannot_restore_in_another_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(root.path().join("store")).unwrap());
+    let base = root.path().join("original");
+    let request = |dir: &Path| json!({"op":"lookup","id":"report","base":dir,"components":[{"kind":"local"}]});
+    let key = call(&mut server, request(&base))["key"].clone();
+    let snap = call(&mut server, json!({"op":"snapshot","dirs":[&base]}));
+    fs::create_dir_all(&base).unwrap();
+    fs::write(base.join("report.xml"), "local").unwrap();
+    call(
+        &mut server,
+        json!({"op":"save","id":"report","key":key,"base":base,"snapshot":snap["snapshot"]}),
+    );
+    fs::remove_file(base.join("report.xml")).unwrap();
+    assert_eq!(call(&mut server, request(&base))["hit"], true);
+    assert_eq!(fs::read(base.join("report.xml")).unwrap(), b"local");
+    let other = root.path().join("other");
+    assert_eq!(call(&mut server, request(&other))["hit"], false);
+    assert!(!other.exists());
 }
 
 #[test]
