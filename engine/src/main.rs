@@ -206,7 +206,7 @@ fn clear_store(root: &std::path::Path) -> Result<()> {
     {
         for e in walkdir::WalkDir::new(root).into_iter().flatten() {
             if e.file_type().is_file()
-                && let Ok(meta) = e.metadata()
+                && let Ok(meta) = std::fs::metadata(e.path())
             {
                 let mut p = meta.permissions();
                 if p.readonly() {
