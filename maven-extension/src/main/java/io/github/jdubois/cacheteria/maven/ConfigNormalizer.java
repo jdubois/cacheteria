@@ -46,17 +46,21 @@ final class ConfigNormalizer {
     static String normalizeUserProperties(MavenSession session, MavenProject p, CacheteriaClient client) {
         Properties user = session.getUserProperties();
         if (user == null || user.isEmpty()) {
-            return "";
+            return "[]";
         }
-        List<String> lines = new ArrayList<>();
-        for (String name : user.stringPropertyNames()) {
+        List<String> pairs = new ArrayList<>();
+        for (String name : user.stringPropertyNames().stream().sorted().toList()) {
             if (name.startsWith("cacheteria.")) {
                 continue;
             }
-            lines.add(name + "=" + user.getProperty(name, ""));
+            String value = user.getProperty(name, "");
+            if (name.equals("maven.repo.local") || name.equals("maven.repo.local.tail")) {
+                value = relativize(value, session, p, client);
+            }
+            pairs.add(name);
+            pairs.add(value);
         }
-        lines.sort(Comparator.naturalOrder());
-        return relativize(String.join("\n", lines), session, p, client);
+        return CacheteriaClient.strings(pairs);
     }
 
     static boolean hasValue(MojoExecution mojo, MavenSession session, String parameter)

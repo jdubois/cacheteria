@@ -75,7 +75,9 @@ execution ID. BLAKE3 (`cacheteria-v3`) hashes that identity and named components
 - Project version for JPMS compilations containing `module-info.java`.
 - Evaluated effective mojo configuration (including `default-value` fallbacks,
   `Properties` maps, XML attributes and Surefire `@{...}` interpolation), plus
-  promoted Maven user properties for Surefire. Known module, reactor root,
+  promoted Maven user properties for Surefire. `user-properties-v2` hashes sorted
+  names and values as separate JSON strings, including literal newlines; only
+  repository location properties are relativized in this component. Known module, reactor root,
   Maven repository and home paths become boundary-checked placeholders.
 - Source-root content (including `lombok.config` and Surefire filter/property
   files), plus pre-existing output resources unless `-proc:none` is set.

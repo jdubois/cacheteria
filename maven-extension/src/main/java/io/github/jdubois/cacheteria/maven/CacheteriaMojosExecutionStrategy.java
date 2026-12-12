@@ -166,7 +166,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (rule == Rule.SUREFIRE) {
                 components
                         .append(',')
-                        .append(text("user-properties", ConfigNormalizer.normalizeUserProperties(session, p, client)));
+                        .append(text(
+                                "user-properties-v2", ConfigNormalizer.normalizeUserProperties(session, p, client)));
             } else if (rule.isJar()) {
                 components.append(',').append(text("jar-metadata", rule.jarMetadata(m, session, p)));
             }

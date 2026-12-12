@@ -228,6 +228,9 @@ grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
 build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
 build "$W" 4 "same -Ddemo.mode=good hits Surefire" -pl core -Ddemo.mode=good
 build "$W" fail "-Ddemo.mode=bad invalidates Surefire and fails" -pl core -Ddemo.mode=bad
+build "$W" 3 "one multiline property passes" -pl core $'-Ddemo.a=ok\ndemo.mode=bad'
+build "$W" fail "two distinct properties must not reuse a multiline value" -pl core -Ddemo.a=ok -Ddemo.mode=bad
+grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
 
 # Ignored test failures must bypass rather than store failing reports as a cache entry.
 build "$W" 3 "testFailureIgnore bypasses Surefire" -pl core -Ddemo.mode=bad -Dmaven.test.failure.ignore=true
