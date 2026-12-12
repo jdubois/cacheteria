@@ -37,9 +37,35 @@ does not run builds.
 
 ## Quick start
 
-Prerequisites: Rust 1.100.1, JDK 21 and Maven 3.9.9 or 4.0.0-rc-7.
-The extension targets Java 17 bytecode. No binaries or Maven artifacts are
-published yet; build both components from source:
+Prerequisites: JDK 21 and Maven 3.9.9 or 4.0.0-rc-7 (plus Rust 1.100.1 to
+build from source). The extension targets Java 17 bytecode.
+
+**Prebuilt binaries.** [GitHub Releases](https://github.com/jdubois/cacheteria/releases)
+carry the engine for Linux (x64, arm64; glibc 2.39+), macOS (arm64, x64) and
+Windows (x64), the Maven extension JAR and POM, `COMMIT` and `SHA256SUMS`.
+`edge` is a rolling prerelease of the latest `main` commit that passed CI;
+`v*` tags are versioned releases. Always use the engine and the extension from
+the same release: there is no cross-version protocol compatibility promise.
+
+```sh
+TAG=edge ASSET=cacheteria-macos-arm64   # pick your platform's asset
+gh release download "$TAG" --repo jdubois/cacheteria \
+  --pattern "$ASSET" --pattern 'cacheteria-maven-extension.*' --pattern SHA256SUMS
+shasum -a 256 --check --ignore-missing SHA256SUMS   # or: sha256sum --check --ignore-missing
+chmod +x "$ASSET"
+mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
+  -Dfile=cacheteria-maven-extension.jar -DpomFile=cacheteria-maven-extension.pom
+export CACHETERIA_BIN="$PWD/$ASSET"
+```
+
+Binaries are not code-signed or notarized. Command-line downloads (`gh`, `curl`)
+are not quarantined on macOS; if you downloaded with a browser, run
+`xattr -d com.apple.quarantine <file>` (macOS) or accept the SmartScreen prompt
+(Windows). Checksums prove integrity against the release, not provenance; releases
+published while the repository is public also carry GitHub build provenance,
+checked with `gh attestation verify <file> --repo jdubois/cacheteria`.
+
+**From source:**
 
 ```sh
 git clone https://github.com/jdubois/cacheteria.git
@@ -251,11 +277,18 @@ the Maven/JDK versions when the extension is included. Only use tools from trust
 Custom engine paths, dirty or non-Git checkouts and self-hosted runners build
 from source. Set `cache-tools: "false"` for custom build flags or toolchains.
 
+Set `release: <tag>` (for example a `v*` tag, or `edge`) to download the
+prebuilt engine and extension from GitHub Releases instead of building them.
+The action verifies them against the release's `SHA256SUMS` and needs `gh` on
+the runner (preinstalled on GitHub-hosted runners). `edge` changes with every
+successful `main` build, so pin a versioned tag for reproducible builds.
+
 See the [consumer workflow](examples/github-workflow.yml). **This repository is
 private:** a different repository normally needs a read-scoped token or GitHub
 App token to check it out. The example uses `CACHETERIA_READ_TOKEN`; fork PRs
 without that secret cannot run the example unchanged. Pin the checkout to a
-reviewed commit. Never give untrusted PR code a privileged token.
+reviewed commit. Never give untrusted PR code a privileged token. While the
+repository is private, `release` downloads also need that token as `github-token`.
 
 Cache snapshots use OS, architecture, branch, commit and run identifiers, with
 branch/platform restore fallbacks. Each run can save a new immutable snapshot.
@@ -320,7 +353,9 @@ Windows and runs scenarios on Linux with Maven 3.9.9 and 4.0.0-rc-7.
 - **Not a security boundary:** stored hashes check integrity, not provenance.
   Cache archives must come from trusted writers; see [SECURITY.md](SECURITY.md).
 - **Prototype protocol and distribution:** no stable cache/protocol compatibility
-  promise, prebuilt native binaries, auto-download or hosted cache service.
+  promise, Maven Central artifact, code signing, auto-update or hosted cache
+  service. Prebuilt binaries are unsigned and Linux builds need glibc 2.39+;
+  other platforms must build from source.
 
 ## Alternatives and initial findings
 

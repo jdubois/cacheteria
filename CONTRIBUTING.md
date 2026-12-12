@@ -42,6 +42,17 @@ release and a Maven 4 release candidate. Passing those versions does not establi
 support for every release or plugin. Keep the compatibility statement in the
 README evidence-based.
 
+## Releases
+
+`.github/workflows/release.yml` publishes binaries; nothing is uploaded by hand.
+After CI passes for a push to `main`, it replaces the rolling `edge` prerelease
+(skipping commits that are no longer the tip of `main`). Pushing a `v*` tag
+creates a versioned release from that commit; only maintainers should push such
+tags. Each release holds every platform's engine, the extension JAR/POM, `COMMIT`
+and `SHA256SUMS`, plus build-provenance attestations when the repository is
+public. Do not enable immutable releases while `edge` is used: an immutable
+release's tag can never be reused, so `edge` could not be replaced.
+
 ## License
 
 Contributions are provided under the project's Apache-2.0 license.

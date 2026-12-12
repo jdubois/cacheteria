@@ -1,6 +1,6 @@
 name: Setup Cacheteria
 description: >
-  Build the Cacheteria engine and restore its build cache with actions/cache.
+  Build (or download a prebuilt) Cacheteria engine and restore its build cache with actions/cache.
   The cache is saved automatically at the end of the job (post step of actions/cache).
   Run `cacheteria gc --max-size <size>` as the last step of your job to keep entries small.
 inputs:
@@ -19,6 +19,17 @@ inputs:
   cache-tools:
     description: Reuse tools from an exact, clean Cacheteria checkout on GitHub-hosted runners.
     default: "true"
+  release:
+    description: >
+      Download the engine (and extension) from this GitHub release tag of the
+      release repository instead of building from source, e.g. `v0.1.0` or `edge`.
+    default: ""
+  release-repository:
+    description: Repository hosting the prebuilt releases.
+    default: jdubois/cacheteria
+  github-token:
+    description: Token used by `gh` to download release assets.
+    default: ${{ github.token }}
 outputs:
   cache-hit:
     description: Whether an exact cache entry was restored.
@@ -35,6 +46,7 @@ runs:
         EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
         CACHE_TOOLS: ${{ inputs.cache-tools == 'true' && runner.environment == 'github-hosted' }}
         INSTALL_EXTENSION: ${{ inputs.install-extension }}
+        RELEASE: ${{ inputs.release }}
       run: |
         set -euo pipefail
         ROOT=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
@@ -45,7 +57,11 @@ runs:
         echo "dir=$DIR" >> "$GITHUB_OUTPUT"
         echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
         # A custom or edited source tree must never consume or populate a clean build's key.
-        if [[ "$CACHE_TOOLS" == true && -z "$SRC" && -e "$ROOT/.git" ]]; then
+        if [[ -n "$RELEASE" && -n "$SRC" ]]; then
+          echo "::error::Set either release or engine-path, not both."
+          exit 1
+        fi
+        if [[ "$CACHE_TOOLS" == true && -z "$RELEASE" && -z "$SRC" && -e "$ROOT/.git" ]]; then
           dirty=$(git -C "$ROOT" status --porcelain --untracked-files=normal)
           if [[ -z "$dirty" ]]; then
             rev=$(git -C "$ROOT" rev-parse --verify HEAD)
@@ -64,8 +80,55 @@ runs:
       with:
         path: ${{ steps.setup.outputs.tools }}
         key: ${{ steps.setup.outputs.tool-key }}
+    - name: Download prebuilt Cacheteria release
+      if: inputs.release != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ inputs.release-repository }}
+        TAG: ${{ inputs.release }}
+        TOOLS: ${{ steps.setup.outputs.tools }}
+        INSTALL_EXTENSION: ${{ inputs.install-extension }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) asset=cacheteria-linux-x64 ;;
+          Linux-ARM64) asset=cacheteria-linux-arm64 ;;
+          macOS-X64) asset=cacheteria-macos-x64 ;;
+          macOS-ARM64) asset=cacheteria-macos-arm64 ;;
+          Windows-X64) asset=cacheteria-windows-x64.exe ;;
+          *) echo "::error::No prebuilt Cacheteria engine for $RUNNER_OS-$RUNNER_ARCH; omit release to build from source."; exit 1 ;;
+        esac
+        assets=("$asset")
+        if [[ "$INSTALL_EXTENSION" == true ]]; then
+          assets+=(cacheteria-maven-extension.jar cacheteria-maven-extension.pom)
+        fi
+        DL=$(mktemp -d "$RUNNER_TEMP/cacheteria-release.XXXXXX")
+        patterns=()
+        for a in SHA256SUMS COMMIT "${assets[@]}"; do patterns+=(--pattern "$a"); done
+        gh release download "$TAG" --repo "$REPO" --dir "$DL" "${patterns[@]}"
+        for a in "${assets[@]}"; do
+          expected=$(awk -v f="$a" '$2 == f || $2 == "*" f { print $1 }' "$DL/SHA256SUMS")
+          if command -v sha256sum > /dev/null; then
+            actual=$(sha256sum "$DL/$a" | cut -d' ' -f1)
+          else
+            actual=$(shasum -a 256 "$DL/$a" | cut -d' ' -f1)
+          fi
+          if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+            echo "::error::Checksum mismatch for $a in $REPO@$TAG."
+            exit 1
+          fi
+        done
+        mkdir -p "$TOOLS"
+        cp "$DL/$asset" "$CACHETERIA_BIN"
+        chmod +x "$CACHETERIA_BIN"
+        if [[ "$INSTALL_EXTENSION" == true ]]; then
+          cp "$DL/cacheteria-maven-extension.jar" "$TOOLS/extension.jar"
+          cp "$DL/cacheteria-maven-extension.pom" "$TOOLS/extension.pom"
+        fi
+        echo "Using Cacheteria $TAG ($(cat "$DL/COMMIT")) from $REPO: $("$CACHETERIA_BIN" --version)"
     - name: Build Cacheteria engine on tool cache miss
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: inputs.release == '' && steps.tools.outputs.cache-hit != 'true'
       shell: bash
       env:
         SRC: ${{ inputs.engine-path }}
@@ -85,12 +148,16 @@ runs:
       env:
         TOOLS: ${{ steps.setup.outputs.tools }}
         HIT: ${{ steps.tools.outputs.cache-hit }}
+        RELEASE: ${{ inputs.release }}
       run: |
         set -euo pipefail
         SRC=$GITHUB_ACTION_PATH/../../../maven-extension
         # Bootstrap outside the consumer's checkout: its .mvn/extensions.xml needs this very JAR.
         cd "$(mktemp -d "$RUNNER_TEMP/cacheteria-install.XXXXXX")"
-        if [[ "$HIT" == true ]]; then
+        if [[ -n "$RELEASE" ]]; then
+          mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
+            "-Dfile=$TOOLS/extension.jar" "-DpomFile=$TOOLS/extension.pom"
+        elif [[ "$HIT" == true ]]; then
           mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
             "-Dfile=$TOOLS/extension.jar" "-DpomFile=$SRC/pom.xml"
         else
