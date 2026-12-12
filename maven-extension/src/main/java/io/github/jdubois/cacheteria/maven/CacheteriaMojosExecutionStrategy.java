@@ -14,6 +14,7 @@ import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.execution.scope.internal.MojoExecutionScope;
 import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.internal.DependencyContext;
 import org.apache.maven.lifecycle.internal.MojoExecutor;
@@ -44,17 +45,20 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     private final MojoExecutor executor;
     private final RepositorySystem repoSystem;
     private final ToolchainManager toolchainManager;
+    private final MojoExecutionScope mojoScope;
 
     @Inject
     public CacheteriaMojosExecutionStrategy(
             CacheteriaClient client,
             MojoExecutor executor,
             RepositorySystem repoSystem,
-            ToolchainManager toolchainManager) {
+            ToolchainManager toolchainManager,
+            MojoExecutionScope mojoScope) {
         this.client = client;
         this.executor = executor;
         this.repoSystem = repoSystem;
         this.toolchainManager = toolchainManager;
+        this.mojoScope = mojoScope;
     }
 
     @Override
@@ -113,7 +117,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
             rule.checkDependenciesResolved(p);
             long resolved = TRACE ? System.nanoTime() : 0;
-            String jvm = rule.jvmDescription(m, session, p, toolchainManager);
+            String jvm = rule.jvmDescription(m, session, p, toolchainManager, mojoScope);
             String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
             List<File> outs = rule.outputs(m, session, p);
             List<File> sources = rule.sources(m, session, p);
@@ -121,6 +125,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
             List<File> pluginCp = rule.pluginClasspath(m);
             List<File> cp = rule.classpath(m, session, p);
+            boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v2"));
@@ -158,7 +163,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         .append('}');
             }
             components
-                    .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"entries\":")
+                    .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"compile_only\":")
+                    .append(compileOnlyCp)
+                    .append(",\"entries\":")
                     .append(paths(cp))
                     .append("}]");
 

@@ -2,6 +2,8 @@ package io.github.jdubois.cacheteria.maven;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.charset.Charset;
 import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,10 +14,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.artifact.DependencyResolutionRequiredException;
 import org.apache.maven.execution.MavenSession;
+import org.apache.maven.execution.scope.internal.MojoExecutionScope;
 import org.apache.maven.model.Dependency;
 import org.apache.maven.model.DependencyManagement;
 import org.apache.maven.plugin.MojoExecution;
@@ -44,8 +50,24 @@ enum Rule {
     TEST_COMPILE("maven-compiler-plugin", "testCompile"),
     SUREFIRE("maven-surefire-plugin", "test");
 
-    private static final Set<String> UNSUPPORTED_COMPILER_FLAGS =
-            Set.of("-d", "-s", "-h", "-processorpath", "--processor-path", "--processor-module-path");
+    private static final Set<String> UNSUPPORTED_COMPILER_FLAGS = Set.of(
+            "-d",
+            "-s",
+            "-h",
+            "-processorpath",
+            "--processor-path",
+            "--processor-module-path",
+            "--patch-module",
+            "--module-source-path",
+            "--upgrade-module-path",
+            "-bootclasspath",
+            "--system",
+            "-cp",
+            "-classpath",
+            "--class-path",
+            "--module-path",
+            "-p");
+    private static final Pattern LATE_PROP_PATTERN = Pattern.compile("@\\{([^}]+)}");
 
     private final String artifactId;
     private final String goal;
@@ -104,17 +126,22 @@ enum Rule {
         if (multiRelease && ConfigNormalizer.evalString(mojo, session, "release") == null) {
             throw new IllegalStateException("multiReleaseOutput requires release");
         }
-        checkCompilerArgs(ConfigNormalizer.evalStringList(mojo, session, "compilerArgs"));
+        checkCompilerArgs(ConfigNormalizer.evalStringList(mojo, session, "compilerArgs"), p.getBasedir());
         String singleArg = ConfigNormalizer.evalString(
                 mojo, session, this == COMPILE ? "compilerArgument" : "testCompilerArgument");
         if (singleArg != null) {
-            checkCompilerArgs(List.of(singleArg.split("\\s+")));
+            checkCompilerArgs(List.of(singleArg.split("\\s+")), p.getBasedir());
         }
         Map<String, String> argMap = ConfigNormalizer.evalStringMap(
                 mojo, session, this == COMPILE ? "compilerArguments" : "testCompilerArguments");
-        for (String key : argMap.keySet()) {
+        for (Map.Entry<String, String> entry : argMap.entrySet()) {
+            String key = entry.getKey();
             String flag = key.startsWith("-") ? key : "-" + key;
             if (UNSUPPORTED_COMPILER_FLAGS.contains(flag)) {
+                throw new IllegalStateException("compiler argument " + flag + " is not modeled");
+            }
+            if (("-sourcepath".equals(flag) || "--source-path".equals(flag))
+                    && hasExistingPathEntry(entry.getValue(), p.getBasedir())) {
                 throw new IllegalStateException("compiler argument " + flag + " is not modeled");
             }
         }
@@ -141,7 +168,8 @@ enum Rule {
         }
     }
 
-    private static void checkCompilerArgs(List<String> args) {
+    private static void checkCompilerArgs(List<String> args, File basedir) {
+        List<String> tokens = new ArrayList<>();
         for (String arg : args) {
             String trimmed = arg.trim();
             if (trimmed.isEmpty()) {
@@ -151,19 +179,54 @@ enum Rule {
                 throw new IllegalStateException("compiler @argfile is not modeled");
             }
             for (String token : trimmed.split("\\s+")) {
-                if (UNSUPPORTED_COMPILER_FLAGS.contains(token)
-                        || token.startsWith("--processor-path=")
-                        || token.startsWith("--processor-module-path=")) {
-                    throw new IllegalStateException("compiler argument " + token + " is not modeled");
+                if (!token.isEmpty()) {
+                    tokens.add(token);
                 }
             }
         }
+        for (int i = 0; i < tokens.size(); i++) {
+            String token = tokens.get(i);
+            if (UNSUPPORTED_COMPILER_FLAGS.contains(token)) {
+                throw new IllegalStateException("compiler argument " + token + " is not modeled");
+            }
+            int eq = token.indexOf('=');
+            if (eq > 0 && UNSUPPORTED_COMPILER_FLAGS.contains(token.substring(0, eq))) {
+                throw new IllegalStateException("compiler argument " + token.substring(0, eq) + " is not modeled");
+            }
+            if ("-sourcepath".equals(token) || "--source-path".equals(token)) {
+                String next = i + 1 < tokens.size() ? tokens.get(i + 1) : "";
+                if (hasExistingPathEntry(next, basedir)) {
+                    throw new IllegalStateException("compiler argument " + token + " is not modeled");
+                }
+            } else if (token.startsWith("--source-path=")) {
+                if (hasExistingPathEntry(token.substring("--source-path=".length()), basedir)) {
+                    throw new IllegalStateException("compiler argument --source-path is not modeled");
+                }
+            }
+        }
+    }
+
+    private static boolean hasExistingPathEntry(String pathSpec, File basedir) {
+        if (pathSpec == null || pathSpec.isBlank()) {
+            return false;
+        }
+        for (String entry : pathSpec.split(Pattern.quote(File.pathSeparator))) {
+            String trimmed = entry.trim();
+            if (!trimmed.isEmpty()
+                    && ConfigNormalizer.alignToBase(new File(trimmed), basedir).exists()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void checkSurefireCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
             throws ExpressionEvaluationException {
         if (ConfigNormalizer.evalBoolean(mojo, session, "testFailureIgnore", false)) {
             throw new IllegalStateException("Surefire testFailureIgnore=true is not cacheable");
+        }
+        if (new File(p.getBuild().getDirectory(), "generated-classes/jacoco").exists()) {
+            throw new IllegalStateException("JaCoCo offline instrumentation active");
         }
         if (ConfigNormalizer.hasValue(mojo, session, "jvm")) {
             throw new IllegalStateException("custom Surefire jvm executable is not modeled");
@@ -180,6 +243,13 @@ enum Rule {
         }
         String rawArgLine = ConfigNormalizer.evalString(mojo, session, "argLine");
         String argLine = ConfigNormalizer.interpolateSurefireArgLine(rawArgLine, session, p);
+        Matcher unresolved = LATE_PROP_PATTERN.matcher(argLine);
+        while (unresolved.find()) {
+            String prop = unresolved.group(1);
+            if (!"surefire.forkNumber".equals(prop) && !"surefire.threadNumber".equals(prop)) {
+                throw new IllegalStateException("unresolved Surefire @{" + prop + "} in argLine");
+            }
+        }
         String lower = argLine.toLowerCase(Locale.ROOT);
         if (lower.contains("jacoco") || lower.contains("destfile=")) {
             throw new IllegalStateException("JaCoCo agent preparation active in argLine");
@@ -217,8 +287,19 @@ enum Rule {
         return agents;
     }
 
-    String jvmDescription(MojoExecution mojo, MavenSession session, MavenProject p, ToolchainManager toolchainManager)
+    String jvmDescription(
+            MojoExecution mojo,
+            MavenSession session,
+            MavenProject p,
+            ToolchainManager toolchainManager,
+            MojoExecutionScope mojoScope)
             throws IOException, ExpressionEvaluationException {
+        String envSuffix = " "
+                + Locale.getDefault()
+                + " "
+                + TimeZone.getDefault().getID()
+                + " "
+                + Charset.defaultCharset().name();
         Map<String, String> reqs = ConfigNormalizer.evalStringMap(mojo, session, "jdkToolchain");
         boolean usesToolchainPlugin = p.getBuildPlugins().stream()
                 .anyMatch(pl -> pl.getArtifactId() != null && pl.getArtifactId().contains("toolchain"));
@@ -230,7 +311,7 @@ enum Rule {
             }
             tc = matched.get(0);
         } else if (usesToolchainPlugin && toolchainManager != null) {
-            tc = toolchainManager.getToolchainFromBuildContext("jdk", session);
+            tc = lookupBuildContextToolchain(mojo, session, p, toolchainManager, mojoScope);
         }
         if (tc != null) {
             String tool = tc.findTool(this == SUREFIRE ? "java" : "javac");
@@ -248,6 +329,7 @@ enum Rule {
                     + System.getProperty("os.name")
                     + " "
                     + System.getProperty("os.arch")
+                    + envSuffix
                     + "\n"
                     + Files.readString(releaseFile);
         }
@@ -257,7 +339,52 @@ enum Rule {
                 + " "
                 + System.getProperty("os.name")
                 + " "
-                + System.getProperty("os.arch");
+                + System.getProperty("os.arch")
+                + envSuffix;
+    }
+
+    private static Toolchain lookupBuildContextToolchain(
+            MojoExecution mojo,
+            MavenSession session,
+            MavenProject p,
+            ToolchainManager toolchainManager,
+            MojoExecutionScope mojoScope) {
+        if (mojoScope == null) {
+            return toolchainManager.getToolchainFromBuildContext("jdk", session);
+        }
+        mojoScope.enter();
+        try {
+            mojoScope.seed(MavenProject.class, p);
+            mojoScope.seed(MojoExecution.class, mojo);
+            seedMaven4ProjectIfPresent(mojoScope, session, p);
+            return toolchainManager.getToolchainFromBuildContext("jdk", session);
+        } finally {
+            try {
+                mojoScope.exit();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void seedMaven4ProjectIfPresent(MojoExecutionScope mojoScope, MavenSession session, MavenProject p) {
+        try {
+            Method getSession = session.getClass().getMethod("getSession");
+            Object apiSession = getSession.invoke(session);
+            ClassLoader cl = session.getClass().getClassLoader();
+            Class<?> sessionIface = Class.forName("org.apache.maven.api.Session", false, cl);
+            Class<?> internalClass = Class.forName("org.apache.maven.internal.impl.InternalMavenSession", false, cl);
+            Object internalSession =
+                    internalClass.getMethod("from", sessionIface).invoke(null, apiSession);
+            Object apiProject =
+                    internalClass.getMethod("getProject", MavenProject.class).invoke(internalSession, p);
+            Class projectClass = Class.forName("org.apache.maven.api.Project", false, cl);
+            mojoScope.seed(projectClass, apiProject);
+        } catch (NoSuchMethodException | ClassNotFoundException ignored) {
+            // Maven 3.x does not define org.apache.maven.api.Project.
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("could not seed Maven 4 project scope", e);
+        }
     }
 
     List<File> sources(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
@@ -306,11 +433,6 @@ enum Rule {
         if ("none".equalsIgnoreCase(proc)) {
             return List.of();
         }
-        boolean hasProcessors = ConfigNormalizer.hasValue(mojo, session, "annotationProcessorPaths")
-                || ConfigNormalizer.hasValue(mojo, session, "annotationProcessors");
-        if (!hasProcessors) {
-            return List.of();
-        }
         Path classOut = outputs(mojo, session, p).get(0).toPath();
         if (Files.notExists(classOut)) {
             return List.of();
@@ -318,6 +440,48 @@ enum Rule {
         try (Stream<Path> walk = Files.walk(classOut, FileVisitOption.FOLLOW_LINKS)) {
             return walk.filter(Files::isRegularFile).sorted().map(Path::toFile).toList();
         }
+    }
+
+    /**
+     * True when {@code javac} cannot run an external processor or {@code -Xplugin} that reads
+     * arbitrary non-class resources from {@code -classpath}. The Rust engine still verifies that no
+     * {@code META-INF/services/javax.annotation.processing.Processor} or {@code Plugin} exists on
+     * the classpath before omitting non-javac resources.
+     */
+    boolean isCompileOnlyClasspathSafe(MojoExecution mojo, MavenSession session) throws ExpressionEvaluationException {
+        if (this == SUREFIRE) {
+            return false;
+        }
+        String proc = ConfigNormalizer.evalString(mojo, session, "proc");
+        if ("none".equalsIgnoreCase(proc)) {
+            return true;
+        }
+        if (ConfigNormalizer.hasValue(mojo, session, "annotationProcessorPaths")
+                || ConfigNormalizer.hasValue(mojo, session, "annotationProcessors")) {
+            return false;
+        }
+        List<String> args = new ArrayList<>(ConfigNormalizer.evalStringList(mojo, session, "compilerArgs"));
+        String single = ConfigNormalizer.evalString(
+                mojo, session, this == COMPILE ? "compilerArgument" : "testCompilerArgument");
+        if (single != null) {
+            args.add(single);
+        }
+        for (String arg : args) {
+            for (String token : arg.trim().split("\\s+")) {
+                if (token.startsWith("-Xplugin") || "-processor".equals(token) || token.startsWith("--processor")) {
+                    return false;
+                }
+            }
+        }
+        Map<String, String> argMap = ConfigNormalizer.evalStringMap(
+                mojo, session, this == COMPILE ? "compilerArguments" : "testCompilerArguments");
+        for (String key : argMap.keySet()) {
+            String flag = key.startsWith("-") ? key : "-" + key;
+            if (flag.startsWith("-Xplugin") || "-processor".equals(flag) || flag.startsWith("--processor")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<File> lombokConfigs(MavenSession session, MavenProject p) {

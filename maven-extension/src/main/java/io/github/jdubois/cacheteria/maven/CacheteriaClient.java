@@ -14,7 +14,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,46 +42,92 @@ public class CacheteriaClient {
     final AtomicInteger restoredFiles = new AtomicInteger();
 
     private Process process;
-    private SocketChannel channel;
     private Writer in;
     private BufferedReader out;
-    private Boolean enabled;
+    private Path daemonSocket;
+    private Conn initialDaemonConn;
+    private final AtomicBoolean initialConnClaimed = new AtomicBoolean();
+    private final List<Conn> daemonConns = new CopyOnWriteArrayList<>();
+    private final ThreadLocal<Conn> threadConn = new ThreadLocal<>();
+    private volatile Boolean enabled;
+
+    private static final class Conn {
+        private final SocketChannel channel;
+        private final Writer in;
+        private final BufferedReader out;
+
+        Conn(SocketChannel channel) {
+            this.channel = channel;
+            this.in = new OutputStreamWriter(Channels.newOutputStream(channel), StandardCharsets.UTF_8);
+            this.out =
+                    new BufferedReader(new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
+        }
+
+        Response send(String json) throws IOException {
+            in.write(json);
+            in.write('\n');
+            in.flush();
+            String line = out.readLine();
+            if (line == null) {
+                throw new IOException("cacheteria engine closed the connection");
+            }
+            Response r = new Response(line);
+            if (r.error != null) {
+                throw new IOException("cacheteria: " + r.error);
+            }
+            return r;
+        }
+
+        void close() {
+            try {
+                channel.close();
+            } catch (IOException e) {
+                LOG.debug("[cacheteria] closing the connection failed", e);
+            }
+        }
+    }
 
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
-    public synchronized boolean enabled(MavenSession session) {
-        if (enabled != null) {
+    public boolean enabled(MavenSession session) {
+        Boolean current = enabled;
+        if (current != null) {
+            return current;
+        }
+        synchronized (this) {
+            if (enabled != null) {
+                return enabled;
+            }
+            enabled = false;
+            if (!Boolean.parseBoolean(prop(session, "cacheteria.enabled", "true"))) {
+                return false;
+            }
+            if (Boolean.parseBoolean(prop(session, "cacheteria.daemon", "true")) && connect(session)) {
+                enabled = true;
+                return true;
+            }
+            String bin = prop(session, "cacheteria.bin", System.getenv().getOrDefault("CACHETERIA_BIN", "cacheteria"));
+            List<String> cmd = new ArrayList<>(List.of(bin));
+            String dir = prop(session, "cacheteria.dir", null);
+            if (dir != null) {
+                cmd.add("--dir");
+                cmd.add(dir);
+            }
+            cmd.add("serve");
+            try {
+                process = new ProcessBuilder(cmd)
+                        .redirectError(ProcessBuilder.Redirect.INHERIT)
+                        .start();
+                in = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);
+                out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+                enabled = true;
+            } catch (IOException e) {
+                LOG.warn(
+                        "[cacheteria] cache disabled: cannot start '{}' ({}). Set -Dcacheteria.bin or CACHETERIA_BIN.",
+                        bin,
+                        e.getMessage());
+            }
             return enabled;
         }
-        enabled = false;
-        if (!Boolean.parseBoolean(prop(session, "cacheteria.enabled", "true"))) {
-            return false;
-        }
-        if (Boolean.parseBoolean(prop(session, "cacheteria.daemon", "true")) && connect(session)) {
-            enabled = true;
-            return true;
-        }
-        String bin = prop(session, "cacheteria.bin", System.getenv().getOrDefault("CACHETERIA_BIN", "cacheteria"));
-        List<String> cmd = new ArrayList<>(List.of(bin));
-        String dir = prop(session, "cacheteria.dir", null);
-        if (dir != null) {
-            cmd.add("--dir");
-            cmd.add(dir);
-        }
-        cmd.add("serve");
-        try {
-            process = new ProcessBuilder(cmd)
-                    .redirectError(ProcessBuilder.Redirect.INHERIT)
-                    .start();
-            in = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);
-            out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-            enabled = true;
-        } catch (IOException e) {
-            LOG.warn(
-                    "[cacheteria] cache disabled: cannot start '{}' ({}). Set -Dcacheteria.bin or CACHETERIA_BIN.",
-                    bin,
-                    e.getMessage());
-        }
-        return enabled;
     }
 
     /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
@@ -92,9 +140,10 @@ public class CacheteriaClient {
         }
         try {
             SocketChannel ch = SocketChannel.open(UnixDomainSocketAddress.of(socket));
-            channel = ch;
-            in = new OutputStreamWriter(Channels.newOutputStream(ch), StandardCharsets.UTF_8);
-            out = new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8));
+            Conn conn = new Conn(ch);
+            daemonSocket = socket;
+            initialDaemonConn = conn;
+            daemonConns.add(conn);
             LOG.info("[cacheteria] using the running instance at {}", socket);
             return true;
         } catch (IOException | UnsupportedOperationException e) {
@@ -111,43 +160,68 @@ public class CacheteriaClient {
         return v != null ? v : def;
     }
 
-    public synchronized Response call(String json) throws IOException {
-        if ((process == null && channel == null) || !Boolean.TRUE.equals(enabled)) {
+    public Response call(String json) throws IOException {
+        if (!Boolean.TRUE.equals(enabled)) {
             throw new IOException("cacheteria engine is not running");
         }
-        try {
-            in.write(json);
-            in.write('\n');
-            in.flush();
-            String line = out.readLine();
-            if (line == null) {
-                enabled = false;
-                close();
-                throw new IOException("cacheteria engine closed the connection");
+        Path socket = daemonSocket;
+        if (socket != null) {
+            Conn conn = threadConn.get();
+            if (conn == null || !conn.channel.isOpen()) {
+                if (initialConnClaimed.compareAndSet(false, true) && initialDaemonConn != null) {
+                    conn = initialDaemonConn;
+                } else {
+                    conn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(socket)));
+                    daemonConns.add(conn);
+                }
+                threadConn.set(conn);
             }
-            Response r = new Response(line);
-            if (r.error != null) {
-                throw new IOException("cacheteria: " + r.error);
+            try {
+                return conn.send(json);
+            } catch (IOException e) {
+                if (!conn.channel.isOpen()) {
+                    threadConn.remove();
+                }
+                throw e;
             }
-            return r;
-        } catch (IOException e) {
-            if ((process != null && !process.isAlive()) || (channel != null && !channel.isOpen())) {
-                enabled = false;
-                close();
+        }
+        synchronized (this) {
+            if (process == null || !Boolean.TRUE.equals(enabled)) {
+                throw new IOException("cacheteria engine is not running");
             }
-            throw e;
+            try {
+                in.write(json);
+                in.write('\n');
+                in.flush();
+                String line = out.readLine();
+                if (line == null) {
+                    enabled = false;
+                    close();
+                    throw new IOException("cacheteria engine closed the connection");
+                }
+                Response r = new Response(line);
+                if (r.error != null) {
+                    throw new IOException("cacheteria: " + r.error);
+                }
+                return r;
+            } catch (IOException e) {
+                if (process != null && !process.isAlive()) {
+                    enabled = false;
+                    close();
+                }
+                throw e;
+            }
         }
     }
 
     public synchronized void close() {
-        if (channel != null) {
-            try {
-                channel.close();
-            } catch (IOException e) {
-                LOG.debug("[cacheteria] closing the connection failed", e);
-            }
-            channel = null;
+        threadConn.remove();
+        for (Conn c : daemonConns) {
+            c.close();
         }
+        daemonConns.clear();
+        initialDaemonConn = null;
+        daemonSocket = null;
         if (process != null) {
             try {
                 in.close();

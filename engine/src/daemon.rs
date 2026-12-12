@@ -4,6 +4,7 @@
 //! the owning user can connect. An exclusive lock on `run/daemon.lock` enforces one instance
 //! per store; the kernel releases it if the process dies, so a crash never leaves a stale lock.
 
+use crate::hash::SharedMemo;
 use crate::server::Server;
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
@@ -16,7 +17,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -208,6 +212,7 @@ struct Shared {
     started: Instant,
     counters: Counters,
     shutdown: AtomicBool,
+    memo: Arc<SharedMemo>,
 }
 
 impl Shared {
@@ -283,6 +288,7 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
         started: Instant::now(),
         counters: Counters::default(),
         shutdown: AtomicBool::new(false),
+        memo: Arc::new(SharedMemo::default()),
     });
     emit(&format!(
         "cacheteria {} started (pid {}), store {}",
@@ -298,11 +304,14 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
     }
 
     for stream in listener.incoming() {
-        if shared.shutdown.load(Relaxed) {
+        if shared.shutdown.load(Acquire) {
             break;
         }
         match stream {
             Ok(stream) => {
+                if shared.shutdown.load(Acquire) {
+                    break;
+                }
                 let id = shared.counters.clients_total.fetch_add(1, Relaxed) + 1;
                 shared.counters.clients_active.fetch_add(1, Relaxed);
                 let (shared, store) = (Arc::clone(&shared), store.clone());
@@ -348,7 +357,7 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
 fn status_loop(shared: &Shared, interval: Duration) {
     let mut last = shared.counters.activity();
     let mut next = Instant::now() + interval;
-    while !shared.shutdown.load(Relaxed) {
+    while !shared.shutdown.load(Acquire) {
         thread::sleep(Duration::from_millis(200));
         if Instant::now() < next {
             continue;
@@ -367,8 +376,8 @@ fn status_loop(shared: &Shared, interval: Duration) {
 }
 
 fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> Result<()> {
-    // Lookups, snapshots and key memoization are scoped to this connection, like `serve`.
-    let mut server = Server::new(store);
+    // Lookups and snapshots are scoped to this connection; non-racy file/jar digests are shared.
+    let mut server = Server::with_shared_memo(store, Arc::clone(&shared.memo));
     let mut out = stream.try_clone()?;
     for line in BufReader::new(stream).lines() {
         let line = line?;
@@ -380,7 +389,7 @@ fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> R
         let resp = match req["op"].as_str() {
             Some("status") => shared.status(),
             Some("shutdown") => {
-                shared.shutdown.store(true, Relaxed);
+                shared.shutdown.store(true, Release);
                 let others = shared
                     .counters
                     .clients_active

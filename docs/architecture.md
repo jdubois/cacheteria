@@ -37,7 +37,8 @@ Compiler hits replay completed lifecycle phases, module-local artifact directory
 bindings and generated-source-root registrations so downstream reactor modules
 and packaging plugins observe the same `MavenProject` state as an uncached run.
 Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
-JaCoCo agent or parameterized `-javaagent` is active, when `testFailureIgnore=true`
+JaCoCo agent, offline JaCoCo instrumentation (`target/generated-classes/jacoco`),
+or parameterized `-javaagent` is active, when `testFailureIgnore=true`
 or `forkCount=0`, or when `additionalClasspathDependencies`, `dependenciesToScan`
 or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
@@ -46,31 +47,37 @@ mutate while the mojo ran.
 ## Keys and portability
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
-execution ID. BLAKE3 (`cacheteria-v2`) hashes that identity and named components:
+execution ID. BLAKE3 (`cacheteria-v3`) hashes that identity and named components:
 
 - Plugin coordinates, version, goal and resolved plugin classpath.
 - Dependency preparation mode (`maven-plan-v2`).
-- JVM vendor/version and OS/architecture, or the resolved Maven JDK toolchain's
-  `release` metadata when a toolchain is active.
+- JVM vendor/version, OS/architecture, locale, timezone and default charset, or
+  the resolved Maven JDK toolchain's `release` metadata (using `MojoExecutionScope`
+  for build-context toolchains across Maven 3.9 and 4.x).
 - Project version for JPMS compilations containing `module-info.java`.
 - Evaluated effective mojo configuration (including `default-value` fallbacks,
-  sorted maps, XML attributes and Surefire `@{...}` interpolation), plus
+  `Properties` maps, XML attributes and Surefire `@{...}` interpolation), plus
   promoted Maven user properties for Surefire. Known module, reactor root,
   Maven repository and home paths become boundary-checked placeholders.
 - Source-root content (including `lombok.config` and Surefire filter/property
-  files), plus pre-existing output resources when annotation processors are
-  configured.
+  files), plus pre-existing output resources unless `-proc:none` is set.
 - Resolved `annotationProcessorPaths` artifacts when configured.
 - Ordered classpath content (including Surefire `additionalClasspathElements`
   and option-free `-javaagent` JARs). JAR entries (including directory entries
   and duplicates) are sorted and hashed by name/content; archive timestamps,
   compression, unsigned `Bnd-LastModified` headers in `META-INF/MANIFEST.MF` and
   leading `#` comments in `META-INF/maven/<g>/<a>/pom.properties` do not affect
-  the key.
+  the key. For `javac` compilations without external processor paths or
+  `-Xplugin` flags and with no `Processor`/`Plugin` service descriptors on the
+  classpath, `compile_only` classpath mode hashes only `.class`/`.java` entries,
+  `META-INF/services/*` and `javac`-observable manifest attributes
+  (`Automatic-Module-Name`, `Class-Path`, `Multi-Release`), preventing build-time
+  resource timestamps from invalidating downstream compilation.
 
 Rust memoizes file and archive hashes in-process by path and metadata stamp
-(parallelizing cold file and archive hashing) and caches content-addressed
-raw-JAR-to-normalized-JAR digests under `jar/` across Maven invocations.
+(parallelizing cold file and archive hashing), shares non-racy (>2s old) digests
+in memory across connections in `start`, and caches content-addressed (`jar/`)
+and Unix stat-stamped (`stat/`) digests on disk across Maven invocations.
 Checkout path and git branch names are not inputs; source changes still are.
 This is whole-output hashing, not public-signature/ABI hashing.
 
@@ -87,7 +94,8 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 | `cas/` | Sharded BLAKE3-addressed, zstd-compressed output blobs |
 | `ac/` | Action manifests: identity, key, components, file metadata and replayed Maven state |
 | `idx/` | Last key/components per identity, for miss explanations |
-| `jar/` | Content-addressed raw-archive to normalized-entry digest index |
+| `jar/` | Content-addressed raw-archive to normalized/compile-only digest summaries |
+| `stat/` | Non-racy Unix stat-stamp fast-path index for unchanged files and archives |
 | `tmp/` | Unique per-process staging files for atomic rename |
 
 Writes use temporary files and rename so readers do not observe partial files.
@@ -125,8 +133,10 @@ own process group with stdout/stderr appended to `run/daemon.log`
   mode 0700 `run/` directory. Unix only; the Java client uses
   `UnixDomainSocketAddress`. Restores write below the requested `base`, so the
   socket must stay private to the owning user.
-- **Isolation:** every connection gets its own request/snapshot/key state and hash
-  memoization, exactly like a `serve` process, over the same atomic store writes.
+- **Isolation:** every connection gets its own request/snapshot/key state, while
+  sharing non-racy file/archive digests in memory across connections over the
+  same atomic store writes. Parallel Maven `-T` threads each open their own
+  Unix domain socket connection for lock-free concurrent lookups and saves.
 - **Shutdown:** `stop` removes the socket (new builds fall back to `serve`) and the
   instance exits when connected clients disconnect. A killed instance makes
   connected clients log a cache failure and run Maven normally; Ctrl-C leaves a
@@ -151,7 +161,8 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
-`name`/`paths`, and `classpath` uses `name`/`entries`.
+`name`/`paths`, and `classpath` uses `name`/`entries` (plus optional boolean
+`compile_only`).
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 

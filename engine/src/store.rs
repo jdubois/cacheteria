@@ -36,6 +36,49 @@ pub struct Latest {
     pub components: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveSummary {
+    pub full_hex: String,
+    pub compile_hex: String,
+    pub has_javac_ext: bool,
+}
+
+impl ArchiveSummary {
+    pub fn encode(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.full_hex,
+            self.compile_hex,
+            u8::from(self.has_javac_ext)
+        )
+    }
+
+    pub fn decode(s: &str) -> Option<Self> {
+        let mut parts = s.trim().split(':');
+        let full = parts.next()?;
+        let compile = parts.next()?;
+        let flag = parts.next()?;
+        if parts.next().is_some()
+            || full.len() != 64
+            || compile.len() != 64
+            || !full.bytes().all(|b| b.is_ascii_hexdigit())
+            || !compile.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let has_javac_ext = match flag {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        Some(ArchiveSummary {
+            full_hex: full.to_string(),
+            compile_hex: compile.to_string(),
+            has_javac_ext,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
@@ -122,7 +165,7 @@ pub fn validate_rel_path(rel: &str) -> Result<()> {
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
-        for d in ["cas", "ac", "idx", "jar", "tmp"] {
+        for d in ["cas", "ac", "idx", "jar", "stat", "tmp"] {
             fs::create_dir_all(root.join(d))
                 .with_context(|| format!("creating {}", root.display()))?;
         }
@@ -167,25 +210,40 @@ impl Store {
     pub(crate) fn jar_index_path(&self, raw_key: &str) -> Result<PathBuf> {
         shard(&self.root.join("jar"), raw_key, ".hex")
     }
+    pub(crate) fn stat_index_path(&self, stat_key: &str) -> Result<PathBuf> {
+        shard(&self.root.join("stat"), stat_key, ".hex")
+    }
 
-    pub fn get_jar_hash(&self, raw_key: &str) -> Option<String> {
+    pub fn get_jar_summary(&self, raw_key: &str) -> Option<ArchiveSummary> {
         let p = self.jar_index_path(raw_key).ok()?;
         let s = fs::read_to_string(&p).ok()?;
-        let trimmed = s.trim();
-        if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
-            Some(trimmed.to_string())
+        if let Some(summary) = ArchiveSummary::decode(&s) {
+            Some(summary)
         } else {
             fs::remove_file(&p).ok();
             None
         }
     }
 
-    pub fn put_jar_hash(&self, raw_key: &str, normalized_hex: &str) -> Result<()> {
+    pub fn put_jar_summary(&self, raw_key: &str, summary: &ArchiveSummary) -> Result<()> {
         let dest = self.jar_index_path(raw_key)?;
         if dest.exists() {
             return Ok(());
         }
-        self.atomic_write(&dest, normalized_hex.as_bytes())
+        self.atomic_write(&dest, summary.encode().as_bytes())
+    }
+
+    pub fn get_stat_value(&self, stat_key: &str) -> Option<String> {
+        let p = self.stat_index_path(stat_key).ok()?;
+        fs::read_to_string(&p).ok().map(|s| s.trim().to_string())
+    }
+
+    pub fn put_stat_value(&self, stat_key: &str, val: &str) -> Result<()> {
+        let dest = self.stat_index_path(stat_key)?;
+        if dest.exists() {
+            return Ok(());
+        }
+        self.atomic_write(&dest, val.as_bytes())
     }
 
     pub fn put_blob_bytes(
@@ -458,7 +516,7 @@ pub fn dir_size(p: &Path) -> u64 {
 }
 
 /// High-resolution metadata stamp used to detect file mutations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileStamp {
     pub len: u64,
     pub mtime: SystemTime,
@@ -488,6 +546,49 @@ impl FileStamp {
             #[cfg(unix)]
             ctime_nsec: m.ctime_nsec(),
         }
+    }
+
+    /// Git-style racy-clean guard: a file modified/changed at least 2s in the past cannot
+    /// undergo a subsequent mutation that keeps identical `(dev, ino, len, mtime, ctime)`.
+    pub fn is_non_racy(&self, now: SystemTime) -> bool {
+        let Ok(age) = now.duration_since(self.mtime) else {
+            return false;
+        };
+        if age < Duration::from_secs(2) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            let Ok(now_unix) = now.duration_since(SystemTime::UNIX_EPOCH) else {
+                return false;
+            };
+            (now_unix.as_secs() as i64).saturating_sub(self.ctime_sec) >= 2
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn stat_key(&self, namespace: &[u8], path: &Path) -> String {
+        use std::os::unix::ffi::OsStrExt;
+        let mut h = blake3::Hasher::new();
+        h.update(namespace);
+        h.update(path.as_os_str().as_bytes());
+        h.update(&[0]);
+        h.update(&self.len.to_le_bytes());
+        let dur = self
+            .mtime
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        h.update(&dur.as_secs().to_le_bytes());
+        h.update(&dur.subsec_nanos().to_le_bytes());
+        h.update(&self.dev.to_le_bytes());
+        h.update(&self.ino.to_le_bytes());
+        h.update(&self.ctime_sec.to_le_bytes());
+        h.update(&self.ctime_nsec.to_le_bytes());
+        h.finalize().to_hex().to_string()
     }
 }
 

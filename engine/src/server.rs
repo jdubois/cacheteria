@@ -1,4 +1,4 @@
-use crate::hash::{Component, Hasher};
+use crate::hash::{Component, Hasher, SharedMemo};
 use crate::store::{
     FileEntry, Manifest, Snapshot, Store, changed_files, par_map_init, snapshot, validate_rel_path,
 };
@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// One request per line on stdin, one JSON response per line on stdout.
 #[derive(Deserialize)]
@@ -53,6 +54,17 @@ pub struct Server {
 impl Server {
     pub fn new(store: Store) -> Self {
         let hasher = Hasher::with_store(store.clone());
+        Server {
+            store,
+            hasher,
+            snapshots: HashMap::new(),
+            keys: HashMap::new(),
+            next: 1,
+        }
+    }
+
+    pub fn with_shared_memo(store: Store, shared: Arc<SharedMemo>) -> Self {
+        let hasher = Hasher::with_store_and_shared(store.clone(), shared);
         Server {
             store,
             hasher,
@@ -142,7 +154,7 @@ impl Server {
                     .ok_or_else(|| anyhow!("unknown snapshot {snapshot}"))?;
                 let pending = self
                     .keys
-                    .get(&key)
+                    .remove(&key)
                     .ok_or_else(|| anyhow!("save without lookup for {key}"))?;
                 if pending.id != id || pending.base != base {
                     bail!("save metadata mismatch for {key}");

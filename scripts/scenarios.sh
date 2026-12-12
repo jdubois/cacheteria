@@ -220,10 +220,10 @@ build "$W" fail "ignored failure was not cached" -pl core -Ddemo.mode=bad
 mkdir -p "$W/core/src/main/java21/demo/core" "$W/core/src/main/resources/META-INF"
 printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 21; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
 printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1700000000001\r\nBundle-Version: 1.0.0\r\n' > "$W/core/src/main/resources/META-INF/MANIFEST.MF"
-build "$W" 1 "multi-release + manifest cold build" -pl core -Pmulti-release
+build "$W" 0 "multi-release + manifest cold build" -pl core -Pmulti-release
 test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
 printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Version: 1.0.0\r\n' > "$W/core/src/main/resources/META-INF/MANIFEST.MF"
-build "$W" 4 "multi-release overlay + Bnd-LastModified warm hits" -pl core -Pmulti-release
+build "$W" 3 "multi-release overlay + Bnd-LastModified warm hits" -pl core -Pmulti-release
 test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
 printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 22; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
 build "$W" 1 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
@@ -260,7 +260,21 @@ grep -Fq 'expected: <expected> but was: <changed>' "$W.build.log"
 rm -f "$W/core/src/test/java/demo/core/ExtraClasspathTest.java"
 reset "$W"
 
-# One shared background instance serves the same warm store; Maven connects instead of spawning.
+# Non-class resource edits in `core` (e.g. build-timestamped version properties)
+# must re-run Surefire (runtime observes resources) while preserving downstream
+# `compile` and `testCompile` hits via `compile_only` classpath hashing.
+mkdir -p "$W/core/src/main/resources"
+printf 'build.time=1\n' > "$W/core/src/main/resources/build.properties"
+# core: compile misses (output-resources changed), testCompile hits (compile_only), surefire misses (runtime resource);
+# 5 downstream modules: compile + testCompile hit (10 hits), surefire misses (5 misses) -> 1 + 10 = 11 hits!
+build "$W" 11 "resource-only edit in core preserves downstream compiles"
+printf 'build.time=2\n' > "$W/core/src/main/resources/build.properties"
+build "$W" 11 "changing resource timestamp preserves downstream compiles"
+rm -rf "$W/core/src/main/resources"
+reset "$W"
+build "$W" $TOTAL "restoring clean tree hits all steps"
+
+# One shared background instance serves the same warm store, including parallel `-T 2` threads.
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
@@ -272,6 +286,10 @@ check "Maven connected to the running instance" $status
 served=$(grep -c ' HIT ' "$CACHETERIA_DIR/run/daemon.log" || true)
 status=0; [ "$served" = "$TOTAL" ] || status=1
 check "instance logged $TOTAL hits (saw $served)" $status
+# First `-T 2` `clean verify` re-keys dependent Surefire runs (`parallelMavenExecution=true`),
+# reusing all 12 compiles + core Surefire (13 hits); second `-T 2` build hits all 18 steps.
+build "$WORK/wt2" 13 "first -T 2 verify through shared instance" -T 2
+build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
 "$CACHETERIA_BIN" stop

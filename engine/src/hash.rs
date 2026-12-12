@@ -1,16 +1,25 @@
-use crate::store::{FileStamp, Store, par_map};
+use crate::store::{ArchiveSummary, FileStamp, Store, par_map};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 use walkdir::WalkDir;
 
 /// Key namespace; bump whenever key inputs, normalization, or manifest semantics change.
-const KEY_NAMESPACE: &[u8] = b"cacheteria-v2\0";
+const KEY_NAMESPACE: &[u8] = b"cacheteria-v3\0";
 /// Archive-digest namespace for the persistent `jar/` store index.
-const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v2\0";
+const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v3\0";
+/// Stat-stamp namespaces for non-racy local file/archive fast-path lookups.
+#[cfg(unix)]
+const STAT_ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-stat-jar-v3\0";
+#[cfg(unix)]
+const STAT_FILE_NAMESPACE: &[u8] = b"cacheteria-stat-file-v3\0";
+
+const MAX_SHARED_MEMO_ENTRIES: usize = 32_768;
 
 /// A named part of a cache key, sent by the Maven extension.
 #[derive(Debug, Clone, Deserialize)]
@@ -21,7 +30,12 @@ pub enum Component {
     /// Unordered set of files/directories, hashed by path relative to each root.
     Files { name: String, paths: Vec<PathBuf> },
     /// Ordered classpath: directories and archives hashed by normalized content.
-    Classpath { name: String, entries: Vec<PathBuf> },
+    Classpath {
+        name: String,
+        entries: Vec<PathBuf>,
+        #[serde(default)]
+        compile_only: bool,
+    },
 }
 
 impl Component {
@@ -34,14 +48,58 @@ impl Component {
     }
 }
 
+#[derive(Default)]
+struct SharedMemoInner {
+    files: HashMap<(PathBuf, FileStamp), String>,
+    archives: HashMap<(PathBuf, FileStamp), ArchiveSummary>,
+}
+
+/// Process-wide in-memory memo shared across daemon client connections for non-racy files.
+#[derive(Default)]
+pub struct SharedMemo {
+    inner: RwLock<SharedMemoInner>,
+}
+
+impl SharedMemo {
+    pub fn get_file(&self, path: &Path, stamp: &FileStamp) -> Option<String> {
+        let guard = self.inner.read().ok()?;
+        guard.files.get(&(path.to_path_buf(), *stamp)).cloned()
+    }
+
+    pub fn put_file(&self, path: PathBuf, stamp: FileStamp, hex: String) {
+        if let Ok(mut guard) = self.inner.write() {
+            if guard.files.len() >= MAX_SHARED_MEMO_ENTRIES {
+                guard.files.clear();
+            }
+            guard.files.insert((path, stamp), hex);
+        }
+    }
+
+    pub fn get_archive(&self, path: &Path, stamp: &FileStamp) -> Option<ArchiveSummary> {
+        let guard = self.inner.read().ok()?;
+        guard.archives.get(&(path.to_path_buf(), *stamp)).cloned()
+    }
+
+    pub fn put_archive(&self, path: PathBuf, stamp: FileStamp, summary: ArchiveSummary) {
+        if let Ok(mut guard) = self.inner.write() {
+            if guard.archives.len() >= MAX_SHARED_MEMO_ENTRIES {
+                guard.archives.clear();
+            }
+            guard.archives.insert((path, stamp), summary);
+        }
+    }
+}
+
 /// Memoizes file and archive hashes by metadata stamp within a build session, backed by an
-/// optional persistent content-addressed index for archive entries across invocations.
+/// optional shared daemon memo and persistent store indices across invocations.
 #[derive(Default)]
 pub struct Hasher {
     file_memo: HashMap<PathBuf, (FileStamp, String)>,
     classpath_file_memo: HashMap<PathBuf, (FileStamp, String)>,
-    archive_memo: HashMap<PathBuf, (FileStamp, String)>,
+    compile_manifest_memo: HashMap<PathBuf, (FileStamp, String)>,
+    archive_memo: HashMap<PathBuf, (FileStamp, ArchiveSummary)>,
     store: Option<Store>,
+    shared: Option<Arc<SharedMemo>>,
 }
 
 impl Hasher {
@@ -52,10 +110,20 @@ impl Hasher {
         }
     }
 
-    /// Drop memoized entries under `prefix` after files are restored or saved there.
+    pub fn with_store_and_shared(store: Store, shared: Arc<SharedMemo>) -> Self {
+        Hasher {
+            store: Some(store),
+            shared: Some(shared),
+            ..Self::default()
+        }
+    }
+
+    /// Drop session-local memoized entries under `prefix` after files are restored or saved there.
     pub fn invalidate_under(&mut self, prefix: &Path) {
         self.file_memo.retain(|p, _| !p.starts_with(prefix));
         self.classpath_file_memo
+            .retain(|p, _| !p.starts_with(prefix));
+        self.compile_manifest_memo
             .retain(|p, _| !p.starts_with(prefix));
         self.archive_memo.retain(|p, _| !p.starts_with(prefix));
     }
@@ -68,7 +136,14 @@ impl Hasher {
         {
             return Ok(h.clone());
         }
-        let hex = hash_raw_file(path)?;
+        let now = SystemTime::now();
+        let hex = compute_raw_file_hash(
+            path,
+            &stamp,
+            now,
+            self.store.as_ref(),
+            self.shared.as_deref(),
+        )?;
         self.file_memo
             .insert(path.to_path_buf(), (stamp, hex.clone()));
         Ok(hex)
@@ -94,6 +169,7 @@ impl Hasher {
         if meta.is_file() {
             entries.insert(String::new(), self.file(root)?);
         } else if meta.is_dir() {
+            let now = SystemTime::now();
             let mut to_hash = Vec::new();
             let memo = if classpath_mode {
                 &self.classpath_file_memo
@@ -122,13 +198,15 @@ impl Hasher {
                 }
             }
             if !to_hash.is_empty() {
-                let computed = par_map(&to_hash, |(path, rel, _)| {
+                let store = self.store.as_ref();
+                let shared = self.shared.as_deref();
+                let computed = par_map(&to_hash, |(path, rel, stamp)| {
                     if classpath_mode && needs_classpath_meta_normalization(rel) {
                         let data = fs::read(path)?;
                         let norm = normalize_classpath_metadata(rel, &data);
                         Ok(blake3::hash(&norm).to_hex().to_string())
                     } else {
-                        hash_raw_file(path)
+                        compute_raw_file_hash(path, stamp, now, store, shared)
                     }
                 })?;
                 let memo_mut = if classpath_mode {
@@ -154,24 +232,161 @@ impl Hasher {
         Ok(h.finalize().to_hex().to_string())
     }
 
+    fn classpath_dir_summary(
+        &mut self,
+        root: &Path,
+        exclude_dirs: &[PathBuf],
+    ) -> Result<ArchiveSummary> {
+        let meta = match fs::metadata(root) {
+            Ok(m) => m,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Ok(ArchiveSummary {
+                    full_hex: "missing".into(),
+                    compile_hex: "missing".into(),
+                    has_javac_ext: false,
+                });
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !meta.is_dir() {
+            let f = self.file(root)?;
+            return Ok(ArchiveSummary {
+                full_hex: f.clone(),
+                compile_hex: f,
+                has_javac_ext: false,
+            });
+        }
+        let now = SystemTime::now();
+        let mut full_entries = BTreeMap::new();
+        let mut compile_entries = BTreeMap::new();
+        let mut has_javac_ext = false;
+        let mut to_hash = Vec::new();
+
+        for e in WalkDir::new(root)
+            .follow_links(true)
+            .into_iter()
+            .filter_entry(|e| {
+                e.path() == root || !exclude_dirs.iter().any(|ex| e.path().starts_with(ex))
+            })
+        {
+            let e = e?;
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let rel = rel_path(root, e.path());
+            if is_javac_service_file(&rel) {
+                has_javac_ext = true;
+            }
+            let m = fs::metadata(e.path())?;
+            let stamp = FileStamp::from_meta(&m);
+            let full_cached = self
+                .classpath_file_memo
+                .get(e.path())
+                .filter(|(s, _)| *s == stamp)
+                .map(|(_, h)| h.clone());
+            let compile_cached = if rel == "META-INF/MANIFEST.MF" {
+                self.compile_manifest_memo
+                    .get(e.path())
+                    .filter(|(s, _)| *s == stamp)
+                    .map(|(_, h)| h.clone())
+            } else {
+                full_cached.clone()
+            };
+            if let (Some(fh), Some(ch)) = (full_cached, compile_cached) {
+                if is_compile_relevant_entry(&rel) {
+                    compile_entries.insert(rel.clone(), ch);
+                }
+                full_entries.insert(rel, fh);
+            } else {
+                to_hash.push((e.path().to_path_buf(), rel, stamp));
+            }
+        }
+
+        if !to_hash.is_empty() {
+            let store = self.store.as_ref();
+            let shared = self.shared.as_deref();
+            let computed = par_map(&to_hash, |(path, rel, stamp)| {
+                if rel == "META-INF/MANIFEST.MF" {
+                    let data = fs::read(path)?;
+                    let full_norm = normalize_classpath_metadata(rel, &data);
+                    let full_h = blake3::hash(&full_norm).to_hex().to_string();
+                    let comp_h = hash_compile_manifest(&data).to_hex().to_string();
+                    Ok((full_h, comp_h))
+                } else if needs_classpath_meta_normalization(rel) {
+                    let data = fs::read(path)?;
+                    let full_norm = normalize_classpath_metadata(rel, &data);
+                    let full_h = blake3::hash(&full_norm).to_hex().to_string();
+                    Ok((full_h.clone(), full_h))
+                } else {
+                    let h = compute_raw_file_hash(path, stamp, now, store, shared)?;
+                    Ok((h.clone(), h))
+                }
+            })?;
+            for ((path, rel, stamp), (fh, ch)) in to_hash.into_iter().zip(computed) {
+                self.classpath_file_memo
+                    .insert(path.clone(), (stamp, fh.clone()));
+                if rel == "META-INF/MANIFEST.MF" {
+                    self.compile_manifest_memo.insert(path, (stamp, ch.clone()));
+                }
+                if is_compile_relevant_entry(&rel) {
+                    compile_entries.insert(rel.clone(), ch);
+                }
+                full_entries.insert(rel, fh);
+            }
+        }
+
+        let finish = |map: BTreeMap<String, String>| {
+            let mut h = blake3::Hasher::new();
+            for (k, v) in map {
+                h.update(k.as_bytes());
+                h.update(&[0]);
+                h.update(v.as_bytes());
+                h.update(&[0]);
+            }
+            h.finalize().to_hex().to_string()
+        };
+        Ok(ArchiveSummary {
+            full_hex: finish(full_entries),
+            compile_hex: finish(compile_entries),
+            has_javac_ext,
+        })
+    }
+
     /// Hash a jar by sorted entry names and contents, ignoring entry timestamps and
     /// compression, so a re-packaged but identical upstream module is a cache hit.
     pub fn archive(&mut self, path: &Path) -> Result<String> {
+        Ok(self.archive_summary(path)?.full_hex)
+    }
+
+    pub fn archive_summary(&mut self, path: &Path) -> Result<ArchiveSummary> {
         let meta = match fs::metadata(path) {
             Ok(m) => m,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok("missing".into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Ok(ArchiveSummary {
+                    full_hex: "missing".into(),
+                    compile_hex: "missing".into(),
+                    has_javac_ext: false,
+                });
+            }
             Err(e) => return Err(e.into()),
         };
         let stamp = FileStamp::from_meta(&meta);
-        if let Some((s, h)) = self.archive_memo.get(path)
+        if let Some((s, summary)) = self.archive_memo.get(path)
             && *s == stamp
         {
-            return Ok(h.clone());
+            return Ok(summary.clone());
         }
-        let hex = compute_archive_hash(path, self.store.as_ref())?;
+        let now = SystemTime::now();
+        let summary = compute_archive_summary(
+            path,
+            &stamp,
+            now,
+            self.store.as_ref(),
+            self.shared.as_deref(),
+        )?;
         self.archive_memo
-            .insert(path.to_path_buf(), (stamp, hex.clone()));
-        Ok(hex)
+            .insert(path.to_path_buf(), (stamp, summary.clone()));
+        Ok(summary)
     }
 
     /// Component hash plus per-entry hashes (labelled without absolute paths) for diagnostics.
@@ -202,8 +417,12 @@ impl Hasher {
                     h.update(x.as_bytes());
                 }
             }
-            Component::Classpath { entries, .. } => {
-                // Pre-compute uncached archives in parallel; directories use parallel file hashing.
+            Component::Classpath {
+                entries,
+                compile_only,
+                ..
+            } => {
+                let now = SystemTime::now();
                 let mut uncached_archives = Vec::new();
                 for p in entries {
                     if let Ok(meta) = fs::metadata(p)
@@ -218,18 +437,37 @@ impl Hasher {
                 }
                 if !uncached_archives.is_empty() {
                     let store = self.store.as_ref();
-                    let computed =
-                        par_map(&uncached_archives, |(p, _)| compute_archive_hash(p, store))?;
-                    for ((p, stamp), hex) in uncached_archives.into_iter().zip(computed) {
-                        self.archive_memo.insert(p, (stamp, hex));
+                    let shared = self.shared.as_deref();
+                    let computed = par_map(&uncached_archives, |(p, stamp)| {
+                        compute_archive_summary(p, stamp, now, store, shared)
+                    })?;
+                    for ((p, stamp), summary) in uncached_archives.into_iter().zip(computed) {
+                        self.archive_memo.insert(p, (stamp, summary));
                     }
                 }
+                let mut resolved = Vec::with_capacity(entries.len());
                 for p in entries {
-                    let entry = match fs::metadata(p) {
-                        Ok(meta) if is_archive_meta(p, &meta) => self.archive(p)?,
-                        Ok(_) => self.tree_inner(p, true, exclude_dirs)?,
-                        Err(e) if e.kind() == ErrorKind::NotFound => "missing".into(),
+                    let summary = match fs::metadata(p) {
+                        Ok(meta) if is_archive_meta(p, &meta) => self.archive_summary(p)?,
+                        Ok(_) => self.classpath_dir_summary(p, exclude_dirs)?,
+                        Err(e) if e.kind() == ErrorKind::NotFound => ArchiveSummary {
+                            full_hex: "missing".into(),
+                            compile_hex: "missing".into(),
+                            has_javac_ext: false,
+                        },
                         Err(e) => return Err(e.into()),
+                    };
+                    resolved.push((p, summary));
+                }
+                // Fall back to full hashing if any classpath entry carries a javac Processor or Plugin.
+                let effective_compile_only =
+                    *compile_only && resolved.iter().all(|(_, s)| !s.has_javac_ext);
+                h.update(&[u8::from(effective_compile_only)]);
+                for (p, summary) in resolved {
+                    let entry = if effective_compile_only {
+                        summary.compile_hex
+                    } else {
+                        summary.full_hex
                     };
                     h.update(entry.as_bytes());
                     h.update(&[0]);
@@ -281,30 +519,124 @@ impl Hasher {
     }
 }
 
-fn hash_raw_file(path: &Path) -> Result<String> {
+fn compute_raw_file_hash(
+    path: &Path,
+    stamp: &FileStamp,
+    now: SystemTime,
+    store: Option<&Store>,
+    shared: Option<&SharedMemo>,
+) -> Result<String> {
+    let non_racy = stamp.is_non_racy(now);
+    if non_racy {
+        if let Some(sh) = shared
+            && let Some(cached) = sh.get_file(path, stamp)
+        {
+            return Ok(cached);
+        }
+        #[cfg(unix)]
+        if let Some(s) = store {
+            let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
+            if let Some(cached) = s.get_stat_value(&sk)
+                && cached.len() == 64
+                && cached.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                if let Some(sh) = shared {
+                    sh.put_file(path.to_path_buf(), *stamp, cached.clone());
+                }
+                return Ok(cached);
+            }
+        }
+    }
     let data = fs::read(path)?;
-    Ok(blake3::hash(&data).to_hex().to_string())
+    let hex = blake3::hash(&data).to_hex().to_string();
+    if non_racy {
+        #[cfg(unix)]
+        if let Some(s) = store {
+            let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
+            s.put_stat_value(&sk, &hex).ok();
+        }
+        if let Some(sh) = shared {
+            sh.put_file(path.to_path_buf(), *stamp, hex.clone());
+        }
+    }
+    Ok(hex)
 }
 
-fn compute_archive_hash(path: &Path, store: Option<&Store>) -> Result<String> {
+fn compute_archive_summary(
+    path: &Path,
+    stamp: &FileStamp,
+    now: SystemTime,
+    store: Option<&Store>,
+    shared: Option<&SharedMemo>,
+) -> Result<ArchiveSummary> {
+    let non_racy = stamp.is_non_racy(now);
+    if non_racy {
+        if let Some(sh) = shared
+            && let Some(cached) = sh.get_archive(path, stamp)
+        {
+            return Ok(cached);
+        }
+        #[cfg(unix)]
+        if let Some(s) = store {
+            let sk = stamp.stat_key(STAT_ARCHIVE_NAMESPACE, path);
+            if let Some(raw_val) = s.get_stat_value(&sk)
+                && let Some(summary) = ArchiveSummary::decode(&raw_val)
+            {
+                if let Some(sh) = shared {
+                    sh.put_archive(path.to_path_buf(), *stamp, summary.clone());
+                }
+                return Ok(summary);
+            }
+        }
+    }
     let bytes = fs::read(path)?;
     let mut key_hasher = blake3::Hasher::new();
     key_hasher.update(ARCHIVE_NAMESPACE);
     key_hasher.update(&bytes);
     let raw_key = key_hasher.finalize().to_hex().to_string();
     if let Some(s) = store
-        && let Some(cached) = s.get_jar_hash(&raw_key)
+        && let Some(cached) = s.get_jar_summary(&raw_key)
     {
+        if non_racy {
+            #[cfg(unix)]
+            {
+                let sk = stamp.stat_key(STAT_ARCHIVE_NAMESPACE, path);
+                s.put_stat_value(&sk, &cached.encode()).ok();
+            }
+            if let Some(sh) = shared {
+                sh.put_archive(path.to_path_buf(), *stamp, cached.clone());
+            }
+        }
         return Ok(cached);
     }
-    let hex = hash_archive_bytes(&bytes)?;
+    let summary = hash_archive_bytes(&bytes)?;
     if let Some(s) = store {
-        s.put_jar_hash(&raw_key, &hex).ok();
+        s.put_jar_summary(&raw_key, &summary).ok();
+        #[cfg(unix)]
+        if non_racy {
+            let sk = stamp.stat_key(STAT_ARCHIVE_NAMESPACE, path);
+            s.put_stat_value(&sk, &summary.encode()).ok();
+        }
     }
-    Ok(hex)
+    if non_racy && let Some(sh) = shared {
+        sh.put_archive(path.to_path_buf(), *stamp, summary.clone());
+    }
+    Ok(summary)
 }
 
-fn hash_archive_bytes(bytes: &[u8]) -> Result<String> {
+fn is_javac_service_file(rel: &str) -> bool {
+    rel == "META-INF/services/javax.annotation.processing.Processor"
+        || rel == "META-INF/services/com.sun.source.util.Plugin"
+}
+
+fn is_compile_relevant_entry(rel: &str) -> bool {
+    rel.ends_with(".class")
+        || rel.ends_with(".java")
+        || rel == "META-INF/MANIFEST.MF"
+        || rel.starts_with("META-INF/services/")
+}
+
+fn hash_archive_bytes(bytes: &[u8]) -> Result<ArchiveSummary> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut signed = false;
     for i in 0..zip.len() {
@@ -314,36 +646,121 @@ fn hash_archive_bytes(bytes: &[u8]) -> Result<String> {
             break;
         }
     }
-    let mut entries: BTreeMap<String, Vec<(bool, [u8; 32])>> = BTreeMap::new();
+    let mut full_entries: BTreeMap<String, Vec<(bool, [u8; 32])>> = BTreeMap::new();
+    let mut compile_entries: BTreeMap<String, Vec<(bool, [u8; 32])>> = BTreeMap::new();
+    let mut has_javac_ext = false;
     let mut buf = Vec::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
         let name = f.name()?.into_owned();
         if f.is_dir() {
-            entries.entry(name).or_default().push((true, [0u8; 32]));
+            full_entries
+                .entry(name.clone())
+                .or_default()
+                .push((true, [0u8; 32]));
+            if name.starts_with("META-INF/services/") {
+                compile_entries
+                    .entry(name)
+                    .or_default()
+                    .push((true, [0u8; 32]));
+            }
             continue;
+        }
+        if is_javac_service_file(&name) {
+            has_javac_ext = true;
         }
         buf.clear();
         f.read_to_end(&mut buf)?;
-        let digest = if !signed && needs_classpath_meta_normalization(&name) {
+        let full_digest = if !signed && needs_classpath_meta_normalization(&name) {
             let norm = normalize_classpath_metadata(&name, &buf);
             *blake3::hash(&norm).as_bytes()
         } else {
             *blake3::hash(&buf).as_bytes()
         };
-        entries.entry(name).or_default().push((false, digest));
+        if is_compile_relevant_entry(&name) {
+            let comp_digest = if !signed && name == "META-INF/MANIFEST.MF" {
+                *hash_compile_manifest(&buf).as_bytes()
+            } else {
+                full_digest
+            };
+            compile_entries
+                .entry(name.clone())
+                .or_default()
+                .push((false, comp_digest));
+        }
+        full_entries
+            .entry(name)
+            .or_default()
+            .push((false, full_digest));
     }
-    let mut h = blake3::Hasher::new();
-    for (k, occurrences) in entries {
-        h.update(k.as_bytes());
-        h.update(&[0]);
-        h.update(&(occurrences.len() as u64).to_le_bytes());
-        for (is_dir, digest) in occurrences {
-            h.update(&[u8::from(is_dir)]);
-            h.update(&digest);
+    let finish = |map: BTreeMap<String, Vec<(bool, [u8; 32])>>| {
+        let mut h = blake3::Hasher::new();
+        for (k, occurrences) in map {
+            h.update(k.as_bytes());
+            h.update(&[0]);
+            h.update(&(occurrences.len() as u64).to_le_bytes());
+            for (is_dir, digest) in occurrences {
+                h.update(&[u8::from(is_dir)]);
+                h.update(&digest);
+            }
+        }
+        h.finalize().to_hex().to_string()
+    };
+    Ok(ArchiveSummary {
+        full_hex: finish(full_entries),
+        compile_hex: finish(compile_entries),
+        has_javac_ext,
+    })
+}
+
+/// Extract and hash only the main-section manifest attributes observed by `javac`:
+/// `Automatic-Module-Name`, `Class-Path`, and `Multi-Release` (unfolding 72-byte continuations).
+fn hash_compile_manifest(data: &[u8]) -> blake3::Hash {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return blake3::hash(data);
+    };
+    let mut unfolded: Vec<String> = Vec::new();
+    for raw_line in text.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            break; // End of main section
+        }
+        if let Some(cont) = line.strip_prefix(' ') {
+            if let Some(last) = unfolded.last_mut() {
+                last.push_str(cont);
+            } else {
+                return blake3::hash(data);
+            }
+        } else {
+            unfolded.push(line.to_string());
         }
     }
-    Ok(h.finalize().to_hex().to_string())
+    let mut relevant: BTreeMap<String, String> = BTreeMap::new();
+    for entry in unfolded {
+        let Some((k, v)) = entry.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.strip_prefix(' ').unwrap_or(v);
+        match key.as_str() {
+            "automatic-module-name" | "class-path" => {
+                relevant.insert(key, val.to_string());
+            }
+            "multi-release" => {
+                relevant.insert(key, val.trim().to_ascii_lowercase());
+            }
+            _ => {}
+        }
+    }
+    let mut h = blake3::Hasher::new();
+    h.update(b"javac-manifest-v1\0");
+    for (k, v) in relevant {
+        h.update(k.as_bytes());
+        h.update(&[0]);
+        h.update(v.as_bytes());
+        h.update(&[0]);
+    }
+    h.finalize()
 }
 
 fn is_signature_entry(name: &str) -> bool {
@@ -584,8 +1001,8 @@ mod tests {
             buf.into_inner()
         };
         assert_ne!(
-            hash_archive_bytes(&with_dir).unwrap(),
-            hash_archive_bytes(&without_dir).unwrap()
+            hash_archive_bytes(&with_dir).unwrap().full_hex,
+            hash_archive_bytes(&without_dir).unwrap().full_hex
         );
 
         // Signed JARs must not normalize META-INF/MANIFEST.MF.
@@ -600,9 +1017,48 @@ mod tests {
             buf.into_inner()
         };
         assert_ne!(
-            hash_archive_bytes(&make_signed("100")).unwrap(),
-            hash_archive_bytes(&make_signed("200")).unwrap()
+            hash_archive_bytes(&make_signed("100")).unwrap().full_hex,
+            hash_archive_bytes(&make_signed("200")).unwrap().full_hex
         );
+
+        // `compile_hex` ignores non-class resources and non-javac manifest headers,
+        // while preserving Automatic-Module-Name / Multi-Release / Class-Path and
+        // detecting META-INF/services/javax.annotation.processing.Processor.
+        let make_jar_with_resource = |ver_prop: &[u8], auto_mod: &str, with_proc: bool| {
+            let mut buf = Cursor::new(Vec::new());
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+            write!(
+                w,
+                "Manifest-Version: 1.0\r\nAutomatic-Module-Name: {auto_mod}\r\nBuild-Timestamp: 2026-12-12T00:00:00Z\r\n"
+            )
+            .unwrap();
+            w.start_file("META-INF/versions.properties", opts).unwrap();
+            w.write_all(ver_prop).unwrap();
+            if with_proc {
+                w.start_file(
+                    "META-INF/services/javax.annotation.processing.Processor",
+                    opts,
+                )
+                .unwrap();
+                w.write_all(b"demo.MyProc\n").unwrap();
+            }
+            w.start_file("demo/A.class", opts).unwrap();
+            w.write_all(b"bytecode").unwrap();
+            w.finish().unwrap();
+            buf.into_inner()
+        };
+        let s1 = hash_archive_bytes(&make_jar_with_resource(b"date=1", "demo.mod", false)).unwrap();
+        let s2 = hash_archive_bytes(&make_jar_with_resource(b"date=2", "demo.mod", false)).unwrap();
+        let s3 =
+            hash_archive_bytes(&make_jar_with_resource(b"date=2", "other.mod", false)).unwrap();
+        let s_proc =
+            hash_archive_bytes(&make_jar_with_resource(b"date=1", "demo.mod", true)).unwrap();
+        assert_ne!(s1.full_hex, s2.full_hex);
+        assert_eq!(s1.compile_hex, s2.compile_hex);
+        assert_ne!(s2.compile_hex, s3.compile_hex);
+        assert!(!s1.has_javac_ext);
+        assert!(s_proc.has_javac_ext);
 
         // Persistent `jar/` index serves identical archive digest to a fresh Hasher instance.
         let dir = tempfile::tempdir().unwrap();
