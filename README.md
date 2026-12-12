@@ -87,25 +87,41 @@ By default each Maven invocation starts a private `cacheteria serve` process.
 To share one engine across builds, run a single instance per store:
 
 ```sh
-"$CACHETERIA_BIN" start             # foreground (default): live console output
-"$CACHETERIA_BIN" start --daemon    # background: output goes to <store>/run/daemon.log
+"$CACHETERIA_BIN" start             # live progress in a terminal, one summary per build
+"$CACHETERIA_BIN" start --verbose   # include individual operations and cache keys
+"$CACHETERIA_BIN" start --daemon    # compact log in <store>/run/daemon.log
 "$CACHETERIA_BIN" status            # pid, uptime, clients and counters (exit 1 if not running)
 "$CACHETERIA_BIN" stop              # stop; waits for connected builds to finish
 ```
 
-The foreground console prints one timestamped line per event, then a status
-line every `--status-interval` seconds (default 10, `0` disables) when something
-changed:
+In a terminal, one line updates in place while Maven runs. The counts cover
+cache lookups so far, not a prediction of how many steps remain:
 
 ```text
-06:09:18Z cacheteria 0.1.0 started (pid 4355), store /home/me/.cache/cacheteria
-06:09:18Z listening on /home/me/.cache/cacheteria/run/daemon.sock
-06:09:20Z client #1 connected (1 active)
-06:09:21Z #1 MISS g:a:compiler:compile:default key=3f9a1c07be52 changed: sources > src/A.java (41ms)
-06:09:22Z #1 SAVE g:a:compiler:compile:default 12 files stored (9ms)
-06:09:30Z #1 HIT  g:a:surefire:test:default key=a07c19d2e4b8 3 files restored (2ms)
-06:09:30Z status: up 12s | 1 clients | 1 hits, 1 misses (50% hit rate) | 15 files restored, 12 stored | 0 errors
+> build #1 my-app | 18 steps | 15 hits, 3 misses | 3 clients
 ```
+
+When the build disconnects, the live line gives way to a summary, even for
+parallel `mvn -T` builds. Misses are grouped by changed input and module;
+only the three largest groups are shown. Concurrent builds share the live
+line but get separate summaries. Errors appear immediately.
+
+```text
+06:09:18Z cacheteria 0.1.0 ready (pid 4355), store /home/me/.cache/cacheteria
+06:09:30Z build #1 my-app | 24 steps | 21 hits (87%), 3 misses, 3 saves | 42ms on hits | 0 errors
+           misses: sources changed in core (2), config changed in web (1)
+06:10:12Z build #2 my-app | 24 steps | 24 hits (100%), 0 misses, 0 saves | 51ms on hits | 0 errors
+```
+
+These are cache results, **not Maven's build verdict**. Hit time adds up
+lookup and restore time across workers, not wall-clock time saved. Redirected
+output and `--daemon` get the same summaries without terminal controls.
+The daemon rotates `daemon.log` at 5 MiB and keeps one backup (`daemon.log.1`).
+
+For individual `HIT`, `MISS`, `SAVE`, pool and connection events, use
+`--verbose` (also works with `--daemon`). `--status-interval N` adds an
+instance-wide status line every N seconds when counters change. It defaults
+to off in compact mode and 10 seconds in verbose mode; `0` disables it.
 
 Only one instance can run per store (the default store, or the one given by
 `--dir`/`CACHETERIA_DIR`): a second `start` fails in the foreground and reports

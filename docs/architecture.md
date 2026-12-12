@@ -205,11 +205,23 @@ optimization for trusted writers, not an isolation boundary.
 ## Shared instance
 
 `cacheteria start` runs one engine per store that every Maven invocation can
-share. It runs in the foreground by default, printing timestamped events
-(client connect/disconnect, HIT/MISS with the changed components, SAVE, errors)
-and a periodic status line. `start --daemon` re-executes `start` detached in its
-own process group with stdout/stderr appended to `run/daemon.log`
-(truncated at startup beyond 5 MiB). `status` and `stop` talk to the instance.
+share. The foreground console shows one in-place progress row on a terminal
+(unless `TERM=dumb`) and a permanent summary on the last disconnect for
+each build. Overlapping builds share the row, not the final counts. Steps
+are lookups, not the Maven execution plan. Hit time is summed across workers,
+and the summary does not indicate Maven success. Each miss counts once:
+changed entries collapse into their component names, grouped by set of
+components and module. The top three groups are followed by the remaining
+miss count. Cache errors and pool conflicts are reported immediately.
+
+`--verbose` prints connections, `HIT`/`MISS` with key prefixes, `SAVE` and pool
+events instead of the live row. Periodic instance totals are opt-in with
+`--status-interval` (10 seconds by default in verbose mode, `0` disables).
+`start --daemon` re-executes `start` detached in its own process group with
+stdout/stderr appended to `run/daemon.log`. The instance rotates before a
+console write would exceed 5 MiB, replacing `daemon.log.1` and redirecting
+both descriptors to the new log. `status` and `stop` talk to the instance
+without starting builds.
 
 - **Single instance:** an exclusive advisory lock on `run/daemon.lock` (holding the
   pid) is taken before binding. The kernel drops it when the process dies, so a
@@ -222,6 +234,16 @@ own process group with stdout/stderr appended to `run/daemon.log`
   sharing non-racy file/archive digests in memory across connections over the
   same atomic store writes. Parallel Maven `-T` threads each open their own
   Unix domain socket connection for lock-free concurrent lookups and saves.
+- **Build identity:** the extension sends `hello` on each shared connection,
+  including the repository lease connection, with one random UUID per Maven
+  session. The project label starts as the checkout directory name if the
+  overlay opens before project discovery; workers supply the top-level
+  artifact ID when available. The UUID only groups console statistics. It
+  never affects keys, snapshots, repository leases or the private `serve`
+  protocol. Closing the last socket releases the counters even on abrupt
+  disconnect. Older clients without `hello` get a summary per connection
+  that looks up or saves entries. If an older instance rejects the initial
+  handshake, the extension falls back to `serve`.
 - **Shutdown:** `stop` removes the socket (new builds fall back to `serve`) and the
   instance exits when connected clients disconnect. A killed instance makes
   connected clients log a cache failure and run Maven normally; Ctrl-C leaves a
@@ -239,6 +261,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 
 | Operation | Request fields | Successful response |
 |---|---|---|
+| `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |

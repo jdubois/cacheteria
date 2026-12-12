@@ -349,9 +349,6 @@ trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
 build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
 status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
 check "Maven connected to the running instance" $status
-served=$(grep -c ' HIT ' "$CACHETERIA_DIR/run/daemon.log" || true)
-status=0; [ "$served" = "$TOTAL" ] || status=1
-check "instance logged $TOTAL hits (saw $served)" $status
 # First `-T 2` `clean verify` re-keys dependent Surefire runs (`parallelMavenExecution=true`),
 # reusing all 12 compiles + 6 jars + core Surefire (19 hits); second `-T 2` build hits all 24 steps.
 build "$WORK/wt2" 19 "first -T 2 verify through shared instance" -T 2
@@ -359,6 +356,13 @@ build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
 "$CACHETERIA_BIN" stop
+log="$CACHETERIA_DIR/run/daemon.log"
+status=0
+[ "$(grep -c 'build #[0-9]* parent |' "$log")" = 3 ] || status=1
+[ "$(grep -c "$TOTAL steps | $TOTAL hits (100%), 0 misses" "$log")" = 2 ] || status=1
+grep -q "$TOTAL steps | 19 hits (79%), 5 misses" "$log" || status=1
+grep -Eq ' HIT | MISS | SAVE | connected | disconnected ' "$log" && status=1
+check "one compact summary per Maven build, including -T 2" $status
 
 "$CACHETERIA_BIN" stats
 [ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"

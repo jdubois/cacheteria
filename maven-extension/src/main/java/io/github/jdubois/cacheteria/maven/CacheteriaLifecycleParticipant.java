@@ -24,6 +24,10 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
 
     @Override
     public void afterProjectsRead(MavenSession session) {
+        MavenProject root = session.getTopLevelProject();
+        if (root != null) {
+            client.projectName = root.getArtifactId();
+        }
         List<MavenProject> all = session.getAllProjects() != null ? session.getAllProjects() : session.getProjects();
         for (MavenProject p : all) {
             client.reactorGroups.add(p.getGroupId());

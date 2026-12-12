@@ -132,6 +132,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -17,6 +17,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -55,12 +56,14 @@ public class CacheteriaClient {
 
     volatile String overlayDir;
     volatile String poolDir;
+    volatile String projectName;
     volatile boolean downloaded;
 
     private Process process;
     private Writer in;
     private BufferedReader out;
     private Path daemonSocket;
+    private String buildId;
     private Conn initialDaemonConn;
     private Conn repoConn;
     private final AtomicBoolean initialConnClaimed = new AtomicBoolean();
@@ -130,8 +133,8 @@ public class CacheteriaClient {
                 return enabled;
             }
             finished.set(false);
-            enabled = false;
             if (!Boolean.parseBoolean(prop(user, sys, "cacheteria.enabled", "true"))) {
+                enabled = false;
                 return false;
             }
             if (Boolean.parseBoolean(prop(user, sys, "cacheteria.daemon", "true")) && connect(user, sys)) {
@@ -155,6 +158,7 @@ public class CacheteriaClient {
                 out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
                 enabled = true;
             } catch (IOException e) {
+                enabled = false;
                 LOG.warn(
                         "[cacheteria] cache disabled: cannot start '{}' ({}). Set -Dcacheteria.bin or CACHETERIA_BIN.",
                         bin,
@@ -188,14 +192,16 @@ public class CacheteriaClient {
                 return null;
             }
         }
+        projectName = worktreeRoot.getName();
         if (!enabled(user, sys)) {
             return null;
         }
         String reqJson = "{\"op\":\"repo_open\",\"worktree\":" + q(worktreeRoot.getAbsolutePath()) + "}";
         Response r;
         if (daemonSocket != null) {
-            repoConn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(daemonSocket)));
-            daemonConns.add(repoConn);
+            // Keep the overlay lease on its own connection until promotion at session end.
+            initialConnClaimed.set(true);
+            repoConn = initialDaemonConn;
             r = repoConn.send(reqJson);
         } else {
             r = call(reqJson);
@@ -214,16 +220,28 @@ public class CacheteriaClient {
             return false;
         }
         try {
-            SocketChannel ch = SocketChannel.open(UnixDomainSocketAddress.of(socket));
-            Conn conn = new Conn(ch);
+            buildId = UUID.randomUUID().toString();
+            initialDaemonConn = openConnection(socket);
             daemonSocket = socket;
-            initialDaemonConn = conn;
-            daemonConns.add(conn);
             LOG.info("[cacheteria] using the running instance at {}", socket);
             return true;
         } catch (IOException | UnsupportedOperationException e) {
             LOG.info("[cacheteria] no running instance reachable at {} ({}); starting a private engine", socket, e);
             return false;
+        }
+    }
+
+    private Conn openConnection(Path socket) throws IOException {
+        Conn conn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(socket)));
+        try {
+            String project = projectName;
+            conn.send("{\"op\":\"hello\",\"build\":" + q(buildId) + ",\"project\":"
+                    + q(project == null || project.isBlank() ? "Maven" : project) + "}");
+            daemonConns.add(conn);
+            return conn;
+        } catch (IOException e) {
+            conn.close();
+            throw e;
         }
     }
 
@@ -300,8 +318,7 @@ public class CacheteriaClient {
                 if (initialConnClaimed.compareAndSet(false, true) && initialDaemonConn != null) {
                     conn = initialDaemonConn;
                 } else {
-                    conn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(socket)));
-                    daemonConns.add(conn);
+                    conn = openConnection(socket);
                 }
                 threadConn.set(conn);
             }
@@ -353,6 +370,8 @@ public class CacheteriaClient {
         repoConn = null;
         initialConnClaimed.set(false);
         daemonSocket = null;
+        buildId = null;
+        projectName = null;
         if (process != null) {
             try {
                 in.close();

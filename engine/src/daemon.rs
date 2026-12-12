@@ -4,10 +4,13 @@
 //! the owning user can connect. An exclusive lock on `run/daemon.lock` enforces one instance
 //! per store; the kernel releases it if the process dies, so a crash never leaves a stale lock.
 
+mod console;
+
 use crate::hash::SharedMemo;
 use crate::server::Server;
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
+use console::Console;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Write};
@@ -16,16 +19,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{
     AtomicBool, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-/// Truncate the daemon log at startup beyond this size.
-const MAX_LOG_BYTES: u64 = 5 << 20;
+use std::time::{Duration, Instant};
 
 pub fn run_dir(root: &Path) -> PathBuf {
     root.join("run")
@@ -117,24 +117,20 @@ pub fn request(root: &Path, req: &Value) -> Result<Value> {
 }
 
 /// Starts a detached instance logging to `run/daemon.log`, and waits until it accepts clients.
-pub fn spawn_detached(root: &Path, status_interval: u64) -> Result<()> {
+pub fn spawn_detached(root: &Path, status_interval: u64, verbose: bool) -> Result<()> {
     if let Ok(st) = request(root, &json!({"op":"status"})) {
         println!("cacheteria is already running (pid {})", st["pid"]);
         return Ok(());
     }
     private_run_dir(root)?;
     let log = log_path(root);
-    let truncate = fs::metadata(&log).is_ok_and(|m| m.len() > MAX_LOG_BYTES);
-    let out = OpenOptions::new()
-        .create(true)
-        .append(!truncate)
-        .write(true)
-        .truncate(truncate)
-        .open(&log)?;
+    let out = OpenOptions::new().create(true).append(true).open(&log)?;
     let mut child = Command::new(std::env::current_exe()?)
         .arg("--dir")
         .arg(root)
         .arg("start")
+        .arg("--daemon-child")
+        .args(verbose.then_some("--verbose"))
         .arg("--status-interval")
         .arg(status_interval.to_string())
         .stdin(Stdio::null())
@@ -213,9 +209,15 @@ struct Shared {
     counters: Counters,
     shutdown: AtomicBool,
     memo: Arc<SharedMemo>,
+    verbose: bool,
+    console: Mutex<Console>,
 }
 
 impl Shared {
+    fn emit(&self, message: &str) {
+        self.console.lock().unwrap().emit(message);
+    }
+
     fn status(&self) -> Value {
         let c = &self.counters;
         json!({
@@ -236,21 +238,6 @@ impl Shared {
     }
 }
 
-/// Console output (or the daemon log). Lines are written whole so threads never interleave.
-fn emit(msg: &str) {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-        % 86400;
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "{:02}:{:02}:{:02}Z {msg}",
-        secs / 3600,
-        secs / 60 % 60,
-        secs % 60
-    );
-}
-
 /// Request fields come from clients; keep control characters out of the terminal.
 fn clean(s: &str) -> String {
     s.chars()
@@ -268,7 +255,7 @@ pub fn format_duration(secs: u64) -> String {
 
 /// Runs in the foreground until a `shutdown` request (or the process is killed).
 /// `status_interval` of zero disables the periodic status line.
-pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
+pub fn run(root: PathBuf, status_interval: Duration, verbose: bool, detached: bool) -> Result<()> {
     let store = Store::open(root.clone())?.with_remote_env();
     let _instance = Instance::acquire(&root)?;
     let sock = socket_path(&root);
@@ -283,22 +270,28 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
             sock.display()
         )
     })?;
+    let console = Console::new(&root, verbose, detached);
+    let live = console.live;
     let shared = Arc::new(Shared {
         root: root.clone(),
         started: Instant::now(),
         counters: Counters::default(),
         shutdown: AtomicBool::new(false),
         memo: Arc::new(SharedMemo::default()),
+        verbose,
+        console: Mutex::new(console),
     });
-    emit(&format!(
-        "cacheteria {} started (pid {}), store {}",
+    shared.emit(&format!(
+        "cacheteria {} ready (pid {}), store {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
-        root.display()
+        clean(&root.to_string_lossy())
     ));
-    emit(&format!("listening on {}", sock.display()));
+    if verbose {
+        shared.emit(&format!("listening on {}", clean(&sock.to_string_lossy())));
+    }
 
-    if !status_interval.is_zero() {
+    if live || !status_interval.is_zero() {
         let shared = Arc::clone(&shared);
         thread::spawn(move || status_loop(&shared, status_interval));
     }
@@ -317,22 +310,32 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
                 let (shared, store) = (Arc::clone(&shared), store.clone());
                 thread::spawn(move || {
                     let started = Instant::now();
-                    emit(&format!(
-                        "client #{id} connected ({} active)",
-                        shared.counters.clients_active.load(Relaxed)
-                    ));
-                    if let Err(e) = serve_client(stream, id, &shared, store) {
+                    if verbose {
+                        shared.emit(&format!(
+                            "client #{id} connected ({} active)",
+                            shared.counters.clients_active.load(Relaxed)
+                        ));
+                    }
+                    let mut build = None;
+                    let result = serve_client(stream, id, &shared, store, &mut build);
+                    let mut console = shared.console.lock().unwrap();
+                    if let Err(e) = result {
                         shared.counters.errors.fetch_add(1, Relaxed);
-                        emit(&format!("client #{id} ERROR {e:#}"));
+                        console.error(build.as_deref(), &format!("client #{id}: {e:#}"));
+                    }
+                    if let Some(key) = build {
+                        console.leave(&key);
+                    }
+                    if verbose {
+                        console.emit(&format!(
+                            "client #{id} disconnected after {}",
+                            format_duration(started.elapsed().as_secs())
+                        ));
                     }
                     shared.counters.clients_active.fetch_sub(1, Relaxed);
-                    emit(&format!(
-                        "client #{id} disconnected after {}",
-                        format_duration(started.elapsed().as_secs())
-                    ));
                 });
             }
-            Err(e) => emit(&format!("accept failed: {e}")),
+            Err(e) => shared.emit(&format!("ERROR accept failed: {e}")),
         }
     }
 
@@ -345,28 +348,29 @@ pub fn run(root: PathBuf, status_interval: Duration) -> Result<()> {
             break;
         }
         if !announced {
-            emit(&format!("stopping: waiting for {active} active client(s)"));
+            shared.emit(&format!("stopping: waiting for {active} active client(s)"));
             announced = true;
         }
         thread::sleep(Duration::from_millis(100));
     }
-    emit(&format!("stopped. {}", shared.counters.summary()));
+    shared.emit(&format!("stopped. {}", shared.counters.summary()));
     Ok(())
 }
 
 fn status_loop(shared: &Shared, interval: Duration) {
     let mut last = shared.counters.activity();
-    let mut next = Instant::now() + interval;
+    let mut previous = Instant::now();
     while !shared.shutdown.load(Acquire) {
-        thread::sleep(Duration::from_millis(200));
-        if Instant::now() < next {
+        thread::sleep(Duration::from_millis(125));
+        shared.console.lock().unwrap().refresh();
+        if interval.is_zero() || previous.elapsed() < interval {
             continue;
         }
-        next = Instant::now() + interval;
+        previous = Instant::now();
         let now = shared.counters.activity();
         if now != last {
             last = now;
-            emit(&format!(
+            shared.emit(&format!(
                 "status: up {} | {}",
                 format_duration(shared.started.elapsed().as_secs()),
                 shared.counters.summary()
@@ -375,7 +379,13 @@ fn status_loop(shared: &Shared, interval: Duration) {
     }
 }
 
-fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> Result<()> {
+fn serve_client(
+    stream: UnixStream,
+    id: u64,
+    shared: &Shared,
+    store: Store,
+    build: &mut Option<String>,
+) -> Result<()> {
     // Lookups and snapshots are scoped to this connection; non-racy file/jar digests are shared.
     let mut server = Server::with_shared_memo(store, Arc::clone(&shared.memo));
     let mut out = stream.try_clone()?;
@@ -387,6 +397,22 @@ fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> R
         let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let started = Instant::now();
         let resp = match req["op"].as_str() {
+            Some("hello") => {
+                let key = req["build"].as_str().filter(|k| !k.trim().is_empty());
+                let project = req["project"].as_str().filter(|s| !s.trim().is_empty());
+                let mut console = shared.console.lock().unwrap();
+                if let (None, Some(key), Some(project)) = (build.as_ref(), key, project) {
+                    let key = format!("build:{key}");
+                    console.join(&key, project);
+                    *build = Some(key);
+                    json!({"ok":true})
+                } else {
+                    let message = "hello requires a new connection and non-empty build and project";
+                    shared.counters.errors.fetch_add(1, Relaxed);
+                    console.error(build.as_deref(), message);
+                    json!({"error":message})
+                }
+            }
             Some("status") => shared.status(),
             Some("shutdown") => {
                 shared.shutdown.store(true, Release);
@@ -395,14 +421,14 @@ fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> R
                     .clients_active
                     .load(Relaxed)
                     .saturating_sub(1);
-                emit(&format!("shutdown requested by client #{id}"));
+                shared.emit(&format!("shutdown requested by client #{id}"));
                 // Wake the accept loop so it notices the flag.
                 let _ = UnixStream::connect(socket_path(&shared.root));
                 json!({ "ok": true, "clients": others })
             }
             _ => {
                 let resp = server.handle(&line);
-                record(shared, id, &req, &resp, started.elapsed());
+                record(shared, id, build, &req, &resp, started.elapsed());
                 resp
             }
         };
@@ -412,78 +438,120 @@ fn serve_client(stream: UnixStream, id: u64, shared: &Shared, store: Store) -> R
     Ok(())
 }
 
-/// Updates counters and prints one console line per cache operation.
-fn record(shared: &Shared, id: u64, req: &Value, resp: &Value, took: Duration) {
+fn record(
+    shared: &Shared,
+    id: u64,
+    build: &mut Option<String>,
+    req: &Value,
+    resp: &Value,
+    took: Duration,
+) {
     let c = &shared.counters;
     let op = req["op"].as_str().unwrap_or("?");
-    let action = clean(req["id"].as_str().unwrap_or("-"));
+    if resp["error"].is_null() && !matches!(op, "lookup" | "save" | "repo_promote") {
+        return;
+    }
+    let action = req["id"].as_str().unwrap_or("-");
+    let mut console = shared.console.lock().unwrap();
+    // Older clients have no build ID. Only cache work, never a status probe, starts a summary.
+    if build.is_none() && matches!(op, "lookup" | "save") {
+        let key = format!("client:{id}");
+        console.join(&key, &format!("client #{id}"));
+        *build = Some(key);
+    }
     let ms = took.as_secs_f64() * 1000.0;
     if let Some(err) = resp["error"].as_str() {
         c.errors.fetch_add(1, Relaxed);
-        emit(&format!("#{id} ERROR {op} {action}: {}", clean(err)));
+        console.error(
+            build.as_deref(),
+            &format!("#{id} {} {}: {}", clean(op), clean(action), clean(err)),
+        );
         return;
     }
-    let key = |v: &Value| {
-        clean(v["key"].as_str().unwrap_or(""))
+    let key = || {
+        resp["key"]
+            .as_str()
+            .unwrap_or("")
             .chars()
             .take(12)
             .collect::<String>()
     };
+    let build = build.as_ref().and_then(|k| console.builds.get_mut(k));
     match op {
         "lookup" if resp["hit"] == true => {
             let files = resp["files"].as_u64().unwrap_or(0);
             c.hits.fetch_add(1, Relaxed);
             c.files_restored.fetch_add(files, Relaxed);
-            emit(&format!(
-                "#{id} HIT  {action} key={} {files} files restored ({ms:.0}ms)",
-                key(resp)
-            ));
+            if let Some(build) = build {
+                build.hits += 1;
+                build.hit_time += took;
+            }
+            if shared.verbose {
+                console.emit(&format!(
+                    "#{id} HIT  {} key={} {files} files restored ({ms:.0}ms)",
+                    clean(action),
+                    key()
+                ));
+            }
         }
         "lookup" => {
             c.misses.fetch_add(1, Relaxed);
-            let changed: Vec<String> = resp["changed"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|v| v.as_str()).map(clean).collect())
-                .unwrap_or_default();
-            let why = if resp["first"] == true {
-                "first build".to_string()
-            } else if changed.is_empty() {
-                "no changed component".to_string()
-            } else {
-                let shown = changed
-                    .iter()
-                    .take(5)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                match changed.len().saturating_sub(5) {
-                    0 => format!("changed: {shown}"),
-                    more => format!("changed: {shown} (+{more} more)"),
-                }
-            };
-            emit(&format!(
-                "#{id} MISS {action} key={} {why} ({ms:.0}ms)",
-                key(resp)
-            ));
+            if let Some(build) = build {
+                build.miss(action, resp);
+            }
+            if shared.verbose {
+                console.emit(&format!(
+                    "#{id} MISS {} key={} {} ({ms:.0}ms)",
+                    clean(action),
+                    key(),
+                    miss_detail(resp)
+                ));
+            }
         }
         "save" => {
             let files = resp["stored"].as_u64().unwrap_or(0);
             c.saves.fetch_add(1, Relaxed);
             c.files_stored.fetch_add(files, Relaxed);
-            emit(&format!(
-                "#{id} SAVE {action} {files} files stored ({ms:.0}ms)"
-            ));
+            if let Some(build) = build {
+                build.saves += 1;
+            }
+            if shared.verbose {
+                console.emit(&format!(
+                    "#{id} SAVE {} {files} files stored ({ms:.0}ms)",
+                    clean(action)
+                ));
+            }
         }
         "repo_promote" => {
             let promoted = resp["promoted"].as_u64().unwrap_or(0);
             let conflicts = resp["conflicts"].as_u64().unwrap_or(0);
-            if promoted > 0 || conflicts > 0 {
-                emit(&format!(
+            if conflicts > 0 || (shared.verbose && promoted > 0) {
+                console.emit(&format!(
                     "#{id} POOL promoted {promoted} release files ({conflicts} conflicts) ({ms:.0}ms)"
                 ));
             }
         }
         _ => {}
+    }
+}
+
+fn miss_detail(resp: &Value) -> String {
+    if resp["first"] == true {
+        return "first build".to_string();
+    }
+    let Some(changed) = resp["changed"].as_array().filter(|a| !a.is_empty()) else {
+        return "no changed component".to_string();
+    };
+    let shown = changed
+        .iter()
+        .take(5)
+        .filter_map(Value::as_str)
+        .map(clean)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match changed.len().saturating_sub(5) {
+        0 => format!("changed: {shown}"),
+        more => format!("changed: {shown} (+{more} more)"),
     }
 }
 
