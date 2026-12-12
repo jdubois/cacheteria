@@ -149,6 +149,7 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
+| `-Dcacheteria.timeoutMillis=...` | `30000` | Deadline in milliseconds for each engine connection or request. A timeout disables caching for the rest of the build. |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment

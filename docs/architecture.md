@@ -11,7 +11,7 @@ Maven core extension (Java 17)
        -> shared `cacheteria start` instance (one per store, Unix socket), or
        -> cacheteria serve (private Rust process per Maven invocation, fallback)
             -> fingerprints + store lookup
-            -> hit: atomic restore (zstd or raw CoW) + Maven state replay, skip mojo
+            -> hit: staged restore (zstd or raw CoW) + Maven publication and state replay, skip mojo
             -> miss: snapshot outputs, run mojo, save successful changes
             -> session end: checksum-verified release promotion (`repo_promote`)
 ```
@@ -195,6 +195,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | Operation | Request fields | Successful response |
 |---|---|---|
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
+| `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, uptime and counters |
@@ -205,6 +206,14 @@ Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `compile_only`).
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
+
+The extension uses only `lookup_staged`, so an older engine rejects the request
+instead of writing directly to a live output directory. Each connection and
+exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
+client disables caching for the session, interrupts the socket operation or
+terminates its private process, and lets Maven proceed. A late daemon restore
+can only write to that request's private staging directory. Maven checks the
+response, file count and output locations before publishing by atomic rename.
 
 The Java reader accepts only a complete flat object matching the outstanding
 operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative

@@ -13,20 +13,31 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lookup {
+    id: String,
+    base: PathBuf,
+    #[serde(default)]
+    outputs: Vec<PathBuf>,
+    components: Vec<Component>,
+}
+
 /// One request per line on stdin, one JSON response per line on stdout.
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
-    /// Compute the key for an action and try to restore its outputs under `base`.
-    Lookup {
-        id: String,
-        base: PathBuf,
-        #[serde(default)]
-        outputs: Vec<PathBuf>,
-        components: Vec<Component>,
+    Lookup(Lookup),
+    /// Older engines must reject this request instead of restoring directly to `base`.
+    LookupStaged {
+        stage: PathBuf,
+        #[serde(flatten)]
+        lookup: Lookup,
     },
     /// Record the state of output dirs before running the mojo.
-    Snapshot { dirs: Vec<PathBuf> },
+    Snapshot {
+        dirs: Vec<PathBuf>,
+    },
     /// Store the files the mojo produced since `snapshot`, under `key`.
     Save {
         id: String,
@@ -37,7 +48,9 @@ enum Request {
         state: Vec<String>,
     },
     /// Initialize the worktree-isolated Maven local repository overlay + shared tail pool.
-    RepoOpen { worktree: PathBuf },
+    RepoOpen {
+        worktree: PathBuf,
+    },
     /// Promote checksum-verified remote releases from the opened overlay into `<store>/m2`.
     RepoPromote {
         #[serde(default)]
@@ -99,55 +112,64 @@ impl Server {
         }
     }
 
-    fn dispatch(&mut self, req: Request) -> Result<Value> {
-        match req {
-            Request::Lookup {
+    fn lookup(&mut self, lookup: Lookup, stage: Option<PathBuf>) -> Result<Value> {
+        let Lookup {
+            id,
+            base,
+            outputs,
+            components,
+        } = lookup;
+        let (key, parts) = self
+            .hasher
+            .key_excluding(&id, &base, &components, &outputs)?;
+        if let Some(m) = self.store.get_manifest(&key)
+            && self.store.restore(&m, stage.as_deref().unwrap_or(&base))?
+        {
+            self.hasher.invalidate_under(&base);
+            return Ok(json!({
+                "hit": true,
+                "key": key,
+                "files": m.files.len(),
+                "state": m.state,
+            }));
+        }
+        let prev = self.store.latest(&id);
+        let first = prev.is_none();
+        let changed: Vec<String> = match prev {
+            Some(prev) => parts
+                .iter()
+                .filter(|(k, v)| prev.components.get(*k) != Some(*v))
+                .map(|(k, _)| k.clone())
+                .chain(
+                    prev.components
+                        .keys()
+                        .filter(|k| !parts.contains_key(*k))
+                        .cloned(),
+                )
+                .collect(),
+            None => vec![],
+        };
+        self.keys.insert(
+            key.clone(),
+            PendingLookup {
                 id,
                 base,
                 outputs,
                 components,
-            } => {
-                let (key, parts) = self
-                    .hasher
-                    .key_excluding(&id, &base, &components, &outputs)?;
-                if let Some(m) = self.store.get_manifest(&key)
-                    && self.store.restore(&m, &base)?
-                {
-                    self.hasher.invalidate_under(&base);
-                    return Ok(json!({
-                        "hit": true,
-                        "key": key,
-                        "files": m.files.len(),
-                        "state": m.state,
-                    }));
+                parts,
+            },
+        );
+        Ok(json!({ "hit": false, "key": key, "changed": changed, "first": first }))
+    }
+
+    fn dispatch(&mut self, req: Request) -> Result<Value> {
+        match req {
+            Request::Lookup(lookup) => self.lookup(lookup, None),
+            Request::LookupStaged { stage, lookup } => {
+                if !stage.is_absolute() || !stage.is_dir() || stage == lookup.base {
+                    bail!("expected a separate absolute staging directory");
                 }
-                let prev = self.store.latest(&id);
-                let first = prev.is_none();
-                let changed: Vec<String> = match prev {
-                    Some(prev) => parts
-                        .iter()
-                        .filter(|(k, v)| prev.components.get(*k) != Some(*v))
-                        .map(|(k, _)| k.clone())
-                        .chain(
-                            prev.components
-                                .keys()
-                                .filter(|k| !parts.contains_key(*k))
-                                .cloned(),
-                        )
-                        .collect(),
-                    None => vec![],
-                };
-                self.keys.insert(
-                    key.clone(),
-                    PendingLookup {
-                        id,
-                        base,
-                        outputs,
-                        components,
-                        parts,
-                    },
-                );
-                Ok(json!({ "hit": false, "key": key, "changed": changed, "first": first }))
+                self.lookup(lookup, Some(stage))
             }
             Request::Snapshot { dirs } => {
                 let id = self.next;

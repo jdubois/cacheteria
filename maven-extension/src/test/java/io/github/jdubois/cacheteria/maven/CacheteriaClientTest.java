@@ -1,16 +1,64 @@
 package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+    @Test
+    @Timeout(10)
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void stopsUsingAnUnresponsiveSharedInstance() throws IOException {
+        Path root = Files.createTempDirectory(Path.of("/tmp"), "ct-");
+        Path socket = root.resolve("run/daemon.sock");
+        Files.createDirectory(socket.getParent());
+        CacheteriaClient client = new CacheteriaClient();
+        Properties user = new Properties();
+        user.setProperty("cacheteria.dir", root.toString());
+        user.setProperty("cacheteria.timeoutMillis", "500");
+        try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            listener.bind(UnixDomainSocketAddress.of(socket));
+            assertTrue(client.enabled(user, null));
+            try (var peer = listener.accept()) {
+                IOException timeout = assertThrows(IOException.class, () -> client.call("lookup", "{}"));
+                assertTrue(timeout.getMessage().contains("timed out"));
+                assertFalse(client.enabled(user, null));
+            }
+        } finally {
+            client.close();
+            Files.deleteIfExists(socket);
+            Files.delete(socket.getParent());
+            Files.delete(root);
+        }
+    }
+
+    @Test
+    void rejectsPartialRestoresBeforeReplacingAnyFiles(@TempDir Path base) throws IOException {
+        Path classes = Files.createDirectory(base.resolve("classes"));
+        Path output = Files.writeString(classes.resolve("A.class"), "Maven");
+        try (var stage = new RestoreStage()) {
+            Files.createDirectory(stage.directory.resolve("classes"));
+            Files.writeString(stage.directory.resolve("classes/A.class"), "cached");
+            assertThrows(IOException.class, () -> stage.publish(base, List.of(classes.toFile()), 2, false));
+            assertEquals("Maven", Files.readString(output));
+        }
+    }
+
     @Test
     void requiresAbsoluteRepositoryLocations(@TempDir Path temp) throws IOException {
         String prefix = "{\"worktree_id\":\"abc\",\"pool\":" + CacheteriaClient.q(temp.toString()) + ",\"overlay\":";

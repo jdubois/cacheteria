@@ -279,6 +279,18 @@ build "$W" fail "incomplete hits cannot hide failing tests" -o -pl core -Ddemo.m
 grep -Fq 'cache bypassed for core surefire:test: invalid or missing engine response field' "$W.build.log"
 grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
 
+# A stalled private engine must not delay startup indefinitely or be retried by every goal.
+cat > "$WORK/stalled-engine" <<'EOF'
+#!/bin/sh
+read -r request
+exec sleep 20
+EOF
+chmod +x "$WORK/stalled-engine"
+build "$W" 0 "stalled engine falls back to Maven" -o -pl core "-Dmaven.repo.local.tail=$CACHETERIA_DIR/m2" \
+  -Dcacheteria.daemon=false "-Dcacheteria.bin=$WORK/stalled-engine" -Dcacheteria.timeoutMillis=500
+grep -Fq 'repo_open timed out after 500 ms' "$W.build.log"
+cmp "$M/core/target/classes/demo/core/C1.class" "$W/core/target/classes/demo/core/C1.class"
+
 # Ignored test failures must bypass rather than store failing reports as a cache entry.
 build "$W" 3 "testFailureIgnore bypasses Surefire" -pl core -Ddemo.mode=bad -Dmaven.test.failure.ignore=true
 grep -Fq 'Surefire testFailureIgnore=true is not cacheable' "$W.build.log"

@@ -194,15 +194,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     .append(paths(cp))
                     .append("}]");
 
-            String json = "{\"op\":\"lookup\",\"id\":"
+            String json = "{\"op\":\"lookup_staged\",\"id\":"
                     + q(id)
                     + ",\"base\":"
                     + q(base)
                     + ",\"outputs\":"
                     + paths(outs)
                     + ",\"components\":"
-                    + components
-                    + "}";
+                    + components;
             if (TRACE) {
                 LOG.info(
                         "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
@@ -210,12 +209,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         (resolved - start) / 1000,
                         (System.nanoTime() - resolved) / 1000);
             }
-            lookup = client.call("lookup", json);
-            if (lookup.hit) {
-                validateState(rule, lookup.state);
-                if (rule.isJar() && (lookup.files != 1 || !outs.get(0).isFile())) {
-                    throw new IllegalStateException("restored archive output missing");
+            try (RestoreStage stage = new RestoreStage()) {
+                lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
+                if (lookup.hit) {
+                    validateState(rule, lookup.state);
+                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar());
                 }
+            }
+            if (lookup.hit) {
                 catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
                 replayProjectState(p, m, lookup.state, projectHelper);
                 catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);

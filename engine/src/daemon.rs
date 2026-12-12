@@ -430,7 +430,7 @@ fn record(shared: &Shared, id: u64, req: &Value, resp: &Value, took: Duration) {
             .collect::<String>()
     };
     match op {
-        "lookup" if resp["hit"] == true => {
+        "lookup" | "lookup_staged" if resp["hit"] == true => {
             let files = resp["files"].as_u64().unwrap_or(0);
             c.hits.fetch_add(1, Relaxed);
             c.files_restored.fetch_add(files, Relaxed);
@@ -439,7 +439,7 @@ fn record(shared: &Shared, id: u64, req: &Value, resp: &Value, took: Duration) {
                 key(resp)
             ));
         }
-        "lookup" => {
+        "lookup" | "lookup_staged" => {
             c.misses.fetch_add(1, Relaxed);
             let changed: Vec<String> = resp["changed"]
                 .as_array()
