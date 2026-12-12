@@ -573,6 +573,86 @@ fn compute_raw_file_hash(
     Ok(hex)
 }
 
+struct ReleaseIndex {
+    key: String,
+    sha1: String,
+    sha256: Option<String>,
+}
+
+impl ReleaseIndex {
+    fn for_archive(store: &Store, path: &Path, stamp: &FileStamp) -> Option<Self> {
+        let root = store.immutable_m2.as_ref()?;
+        let path = path.canonicalize().ok()?;
+        let rel = path.strip_prefix(root).ok()?;
+        let dir = path.parent()?;
+        let version = dir.file_name()?.to_str()?;
+        let artifact = dir.parent()?.file_name()?.to_str()?;
+        let name = path.file_name()?.to_str()?;
+        let suffix = name
+            .strip_suffix(".jar")?
+            .strip_prefix(&format!("{artifact}-{version}"))?;
+        if rel.components().count() < 4
+            || (!suffix.is_empty() && !suffix.starts_with('-'))
+            || crate::pool::is_snapshot_version(version)
+            || !path.metadata().ok()?.permissions().readonly()
+        {
+            return None;
+        }
+        let tracking = fs::read_to_string(dir.join("_remote.repositories")).ok()?;
+        if !crate::pool::parse_remote_origins(&tracking, &BTreeMap::new()).contains_key(name) {
+            return None;
+        }
+        let sidecar = |file: &Path, len| {
+            let meta = file.symlink_metadata().ok()?;
+            if !meta.is_file() || !meta.permissions().readonly() || meta.len() > 4096 {
+                return None;
+            }
+            let text = fs::read_to_string(file).ok()?;
+            let hex = text.split_whitespace().next()?;
+            (hex.len() == len && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| hex.to_ascii_lowercase())
+        };
+        let sha1 = sidecar(&dir.join(format!("{name}.sha1")), 40)?;
+        let strong = dir.join(format!("{name}.sha256"));
+        let sha256 = if strong.try_exists().ok()? {
+            Some(sidecar(&strong, 64)?)
+        } else {
+            None
+        };
+        let mut h = blake3::Hasher::new();
+        h.update(ARCHIVE_NAMESPACE);
+        h.update(b"immutable-gav-v1\0");
+        h.update(rel.to_str()?.as_bytes());
+        h.update(&[0]);
+        h.update(&stamp.len.to_le_bytes());
+        h.update(
+            &stamp
+                .mtime
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+                .to_le_bytes(),
+        );
+        h.update(sha1.as_bytes());
+        if let Some(digest) = &sha256 {
+            h.update(digest.as_bytes());
+        }
+        Some(Self {
+            key: h.finalize().to_hex().to_string(),
+            sha1,
+            sha256,
+        })
+    }
+
+    fn verifies(&self, bytes: &[u8]) -> bool {
+        crate::sha::sha1_bytes(bytes) == self.sha1
+            && self
+                .sha256
+                .as_ref()
+                .is_none_or(|expected| &crate::sha::sha256_bytes(bytes) == expected)
+    }
+}
+
 fn compute_archive_summary(
     path: &Path,
     stamp: &FileStamp,
@@ -600,29 +680,28 @@ fn compute_archive_summary(
             }
         }
     }
+    let release = store.and_then(|s| ReleaseIndex::for_archive(s, path, stamp));
+    if let (Some(s), Some(index)) = (store, &release)
+        && let Some(summary) = s.get_jar_summary(&index.key)
+    {
+        return Ok(summary);
+    }
     let bytes = fs::read(path)?;
     let mut key_hasher = blake3::Hasher::new();
     key_hasher.update(ARCHIVE_NAMESPACE);
     key_hasher.update(&bytes);
     let raw_key = key_hasher.finalize().to_hex().to_string();
-    if let Some(s) = store
-        && let Some(cached) = s.get_jar_summary(&raw_key)
-    {
-        if non_racy {
-            #[cfg(unix)]
-            {
-                let sk = stamp.stat_key(STAT_ARCHIVE_NAMESPACE, path);
-                s.put_stat_value(&sk, &cached.encode()).ok();
-            }
-            if let Some(sh) = shared {
-                sh.put_archive(path.to_path_buf(), *stamp, cached.clone());
-            }
-        }
-        return Ok(cached);
-    }
-    let summary = hash_archive_bytes(&bytes)?;
+    let summary = match store.and_then(|s| s.get_jar_summary(&raw_key)) {
+        Some(cached) => cached,
+        None => hash_archive_bytes(&bytes)?,
+    };
     if let Some(s) = store {
         s.put_jar_summary(&raw_key, &summary).ok();
+        if let Some(index) = release
+            && index.verifies(&bytes)
+        {
+            s.put_jar_summary(&index.key, &summary)?;
+        }
         #[cfg(unix)]
         if non_racy {
             let sk = stamp.stat_key(STAT_ARCHIVE_NAMESPACE, path);
@@ -918,6 +997,46 @@ mod tests {
         w.start_file("demo/A.class", opts).unwrap();
         w.write_all(content).unwrap();
         w.finish().unwrap();
+    }
+
+    #[test]
+    fn immutable_release_alias_requires_verified_sidecars_and_remote_origin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(tmp.path().join("cache")).unwrap();
+        let repo = tmp.path().join("repository");
+        let dir = repo.join("org/demo/core/1.0");
+        fs::create_dir_all(&dir).unwrap();
+        store.immutable_m2 = Some(repo.canonicalize().unwrap());
+        let path = dir.join("core-1.0.jar");
+        jar(&path, 2024, b"v1");
+        let checksum = dir.join("core-1.0.jar.sha1");
+        fs::write(&checksum, crate::sha::sha1_file(&path).unwrap()).unwrap();
+        let tracking = dir.join("_remote.repositories");
+        fs::write(&tracking, "core-1.0.jar>central=\n").unwrap();
+        let index = || {
+            ReleaseIndex::for_archive(
+                &store,
+                &path,
+                &FileStamp::from_meta(&path.metadata().unwrap()),
+            )
+        };
+        assert!(index().is_none());
+        for file in [&path, &checksum] {
+            let mut perms = file.metadata().unwrap().permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(file, perms).unwrap();
+        }
+        let alias = index().unwrap();
+        assert!(!alias.verifies(b"not the artifact"));
+        let summary = Hasher::with_store(store.clone())
+            .archive_summary(&path)
+            .unwrap();
+        assert_eq!(store.get_jar_summary(&alias.key), Some(summary));
+        fs::write(dir.join("core-1.0.jar.sha256"), "broken").unwrap();
+        assert!(index().is_none());
+        fs::remove_file(dir.join("core-1.0.jar.sha256")).unwrap();
+        fs::write(tracking, "core-1.0.jar>central=\ncore-1.0.jar>=\n").unwrap();
+        assert!(index().is_none());
     }
 
     #[test]

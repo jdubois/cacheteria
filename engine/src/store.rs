@@ -112,6 +112,7 @@ impl ArchiveSummary {
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
+    pub(crate) immutable_m2: Option<PathBuf>,
 }
 
 /// Order-preserving parallel map over a slice, initializing per-chunk state once per worker.
@@ -199,7 +200,12 @@ impl Store {
             fs::create_dir_all(root.join(d))
                 .with_context(|| format!("creating {}", root.display()))?;
         }
-        Ok(Store { root })
+        let immutable_m2 = std::env::var_os("CACHETERIA_IMMUTABLE_M2")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_dir())
+            .and_then(|path| path.canonicalize().ok());
+        Ok(Store { root, immutable_m2 })
     }
 
     /// Write via a unique temp file + rename so concurrent writers never expose partial files.

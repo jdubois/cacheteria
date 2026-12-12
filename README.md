@@ -115,6 +115,7 @@ The instance requires a Unix platform; the socket path is limited to about
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
 | `-Dcacheteria.checks=true` | false | Opt in to bounded verification rules on clean builds |
+| `CACHETERIA_IMMUTABLE_M2` | unset | Absolute root of a trusted, immutable release snapshot (engine startup only) |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
 System/user Maven properties take precedence over the corresponding environment
@@ -134,6 +135,14 @@ Cacheteria warns once per coordinate. Maven can still use that published
 artifact: use `-pl ... -am` or install the matching sources in this worktree
 first. The warning covers projects visible in Maven's reactor, not unrelated
 standalone invocations.
+
+For ephemeral CI, set `CACHETERIA_IMMUTABLE_M2` only for a **sealed** Maven
+repository snapshot (or a read-only pooled release tree) whose files, remote
+tracking and checksums are restored together with preserved mtimes. A first
+read verifies the checksums and indexes the archive in `jar/`. Later runners
+can reuse that index without reading the JAR. Do not point this at a writable
+developer repository: a stale checksum on a replaced file with identical
+size and mtime violates the immutability contract. Normal hashing is the default.
 
 `cacheteria.checks` covers Enforcer Java/Maven version requirements,
 Spotless Java with UNIX line endings and built-in steps, Checkstyle's bundled

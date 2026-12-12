@@ -104,6 +104,13 @@ exceptions, omitting method Code. Unsupported attributes, signed archives
 and unparseable classes keep full class bytes. Runtime and processor paths
 never select the ABI digest.
 
+`CACHETERIA_IMMUTABLE_M2` optionally permits a portable `jar/` alias for
+read-only release JARs with remote-only Resolver provenance. The alias includes
+the Maven-relative path (including classifier), length, mtime, SHA-1 and
+optional SHA-256. Only checksums verified against the bytes that produced the
+summary can populate it. A restored alias trusts the operator's immutable
+snapshot; absent, malformed or writable sidecars and snapshots use raw hashing.
+
 Changing the meaning of keys or manifests requires explicit invalidation.
 The current key namespace is prototype versioned in `engine/src/hash.rs`;
 the GitHub Actions key prefix is a separate archive-level namespace.
