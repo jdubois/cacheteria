@@ -357,6 +357,15 @@ class Runner:
         self.ext_jar = ext_jar
         self.default_jdk = default_jdk
 
+    def command(self, store_dir: Path) -> list[str]:
+        # mvnd can outlive a trial. Pass per-build paths explicitly; the
+        # benchmark measures output reuse, not cold dependency downloads.
+        return [
+            self.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={self.ext_jar}",
+            f"-Dcacheteria.bin={self.engine_bin}", f"-Dcacheteria.dir={store_dir}",
+            "-Dcacheteria.repo=false",
+        ]
+
     def start_daemon(self, store_dir: Path) -> None:
         if os.name == "nt":
             return
@@ -393,7 +402,7 @@ class Runner:
         env["CACHETERIA_DIR"] = str(store_dir)
         env["CACHETERIA_TRACE"] = "1"
 
-        cmd = [self.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={self.ext_jar}"]
+        cmd = self.command(store_dir)
         if not enabled:
             cmd.append("-Dcacheteria.enabled=false")
         elif not use_daemon or os.name == "nt":
@@ -583,7 +592,7 @@ def run_parallel_worktrees(
                 env["JAVA_HOME"] = (jdk or runner.default_jdk)  # type: ignore[assignment]
             env["CACHETERIA_BIN"] = str(runner.engine_bin)
             env["CACHETERIA_DIR"] = str(store_dir)
-            cmd = [runner.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={runner.ext_jar}"]
+            cmd = runner.command(store_dir)
             if not enabled:
                 cmd.append("-Dcacheteria.enabled=false")
             cmd.extend(args)

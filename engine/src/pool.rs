@@ -10,7 +10,7 @@
 //! while preserving repository-origin availability checks.
 
 use crate::sha::{sha1_bytes, sha1_file, sha256_file};
-use crate::store::dir_size;
+use crate::store::{dir_size, par_map};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -394,21 +394,21 @@ fn promote_maven_tree(
         }
     }
 
-    let mut stats = PromoteStats::default();
-
-    for dir in tracking_dirs {
+    // One worker owns a complete GAV so tracking-file merges are serialized.
+    let results = par_map(&tracking_dirs, |dir| {
+        let mut stats = PromoteStats::default();
         let Ok(rel) = dir.strip_prefix(source) else {
-            continue;
+            return Ok(stats);
         };
         if !eligible_gav_rel(rel, &excluded_prefixes) {
-            continue;
+            return Ok(stats);
         }
         let Ok(tracking_text) = fs::read_to_string(dir.join("_remote.repositories")) else {
-            continue;
+            return Ok(stats);
         };
         let remote_files = parse_remote_origins(&tracking_text, &url_hashes);
         if remote_files.is_empty() {
-            continue;
+            return Ok(stats);
         }
         let dst_dir = pool.join(rel);
         let mut reclaimable = Vec::new();
@@ -437,7 +437,7 @@ fn promote_maven_tree(
                 let _ = fs::remove_file(&staged);
                 continue;
             }
-            let verified = match verify_staged_checksum(&dir, filename, &staged) {
+            let verified = match verify_staged_checksum(dir, filename, &staged) {
                 Ok(Some(v)) => v,
                 Ok(None) | Err(_) => {
                     let _ = fs::remove_file(&staged);
@@ -507,8 +507,16 @@ fn promote_maven_tree(
                     let _ = fs::remove_file(dir.join(format!("{filename}{ext}")));
                 }
             }
-            clean_empty_gav_dir(source, &dir);
+            clean_empty_gav_dir(source, dir);
         }
+        Ok(stats)
+    })?;
+    let mut stats = PromoteStats::default();
+    for part in results {
+        stats.promoted_files += part.promoted_files;
+        stats.promoted_bytes += part.promoted_bytes;
+        stats.reclaimed_files += part.reclaimed_files;
+        stats.conflicts += part.conflicts;
     }
 
     Ok(stats)
