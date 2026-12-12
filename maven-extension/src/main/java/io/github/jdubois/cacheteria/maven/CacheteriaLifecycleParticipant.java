@@ -10,7 +10,7 @@ import org.apache.maven.artifact.repository.ArtifactRepository;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.project.MavenProject;
 
-/** Records all reactor project coordinates/repositories and finalizes the session at build end. */
+/** Records reactor project coordinates/repositories and finalizes the session at build end. */
 @Named("cacheteria")
 @Singleton
 public class CacheteriaLifecycleParticipant extends AbstractMavenLifecycleParticipant {

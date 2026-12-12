@@ -10,7 +10,8 @@ Correctness matters more than cache hit rate or speed. Read `README.md` and
 - `engine/`: Rust binary/library, hashing, storage, JSON-lines server and tests.
 - `maven-extension/`: Java 17 extension, explicit mojo rules and Maven integration.
 - `scripts/scenarios.sh`: generated multi-module fixtures and concurrent worktree scenarios.
-- `.github/`: CI, dependency updates, issue templates and the setup action.
+- `scripts/benchmark.py` and `benchmarks/baseline.json`: reproducible synthetic + pinned OSS performance/parity audit and A/B comparator.
+- `.github/`: CI, dependency updates, issue templates, repository skills (`perf-audit`) and the setup action.
 - `examples/`: consumer configuration, not the project's own CI.
 
 ## Commands

@@ -67,6 +67,7 @@ fn corrupt_small_action_leaves_existing_outputs_untouched() {
         key: "key".into(),
         components: Default::default(),
         files,
+        state: vec![],
     };
     let hash = &manifest.files[1].hash;
     let blob = cache
@@ -464,4 +465,132 @@ fn worktree_pool_promotion_provenance_and_gc() {
             .is_file()
     );
     assert!(pool.join("org/example/lib/1.2.0/lib-1.2.0.jar").is_file());
+}
+
+#[test]
+fn corrupt_large_action_leaves_existing_outputs_untouched_and_heals_truncated_zstd() {
+    let cache = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().into()).unwrap();
+    let big = vec![b'a'; 5 * 1024 * 1024]; // 2 files x 5 MiB = 10 MiB > 8 MiB PREFETCH_LIMIT
+    let mut files = vec![];
+    for (i, name) in ["first.bin", "second.bin"].into_iter().enumerate() {
+        let mut bytes = big.clone();
+        bytes[0] = b'0' + i as u8;
+        let src = cache.path().join(name);
+        fs::write(&src, &bytes).unwrap();
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        store.put_blob(&hash, &src).unwrap();
+        files.push(FileEntry {
+            path: name.into(),
+            hash,
+            size: bytes.len() as u64,
+            executable: false,
+            encoding: Encoding::Zstd,
+        });
+    }
+    let manifest = Manifest {
+        id: "large-action".into(),
+        key: "large-key".into(),
+        components: Default::default(),
+        files,
+        state: vec![],
+    };
+    let hash2 = &manifest.files[1].hash;
+    let blob2 = cache
+        .path()
+        .join("cas")
+        .join(&hash2[..2])
+        .join(format!("{hash2}.zst"));
+    fs::write(dst.path().join("first.bin"), "untouched").unwrap();
+    // Write invalid zstd bytes to second blob; preflight must catch it, delete it, and leave dst clean.
+    fs::write(&blob2, b"not-valid-zstd").unwrap();
+    assert!(store.restore(&manifest, dst.path()).is_err());
+    assert_eq!(
+        fs::read(dst.path().join("first.bin")).unwrap(),
+        b"untouched"
+    );
+    assert!(!dst.path().join("second.bin").exists());
+    // Truncated zstd blob was unlinked on error, so subsequent restore cleanly misses (`Ok(false)`).
+    assert!(!store.restore(&manifest, dst.path()).unwrap());
+}
+
+#[test]
+fn rejects_traversal_paths_and_input_mutation_during_save_and_replays_state() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wt.path().join("src")).unwrap();
+    fs::write(wt.path().join("src/A.java"), "class A {}").unwrap();
+
+    let store = Store::open(cache.path().into()).unwrap();
+    let bad_manifest = Manifest {
+        id: "bad".into(),
+        key: "bad".into(),
+        components: Default::default(),
+        files: vec![FileEntry {
+            path: "../escape.txt".into(),
+            hash: "00".repeat(32),
+            size: 0,
+            executable: false,
+            encoding: Encoding::Zstd,
+        }],
+        state: vec![],
+    };
+    assert!(store.restore(&bad_manifest, wt.path()).is_err());
+
+    let mut s = Server::new(store);
+    let l = lookup(&mut s, wt.path(), "src");
+    let snap = call(
+        &mut s,
+        json!({"op":"snapshot","dirs":[wt.path().join("target/classes")]}),
+    );
+    // Simulate concurrent edit to A.java while compiler is running -> save must refuse to poison cache.
+    fs::write(wt.path().join("src/A.java"), "class A { int mutated; }").unwrap();
+    fs::create_dir_all(wt.path().join("target/classes")).unwrap();
+    fs::write(wt.path().join("target/classes/A.class"), "mutated-bytecode").unwrap();
+    let save_err = s.handle(
+        &json!({
+            "op":"save",
+            "id":"g:a:compiler:compile:default",
+            "key":l["key"],
+            "base":wt.path(),
+            "snapshot":snap["snapshot"]
+        })
+        .to_string(),
+    );
+    assert!(save_err.get("error").is_some(), "{save_err}");
+
+    // Restore original source: must still be a cache miss, then save with recorded Maven state.
+    fs::write(wt.path().join("src/A.java"), "class A {}").unwrap();
+    let l2 = lookup(&mut s, wt.path(), "src");
+    assert_eq!(l2["hit"], false);
+    let snap2 = call(
+        &mut s,
+        json!({"op":"snapshot","dirs":[wt.path().join("target/classes")]}),
+    );
+    fs::write(wt.path().join("target/classes/A.class"), "clean-bytecode").unwrap();
+    call(
+        &mut s,
+        json!({
+            "op":"save",
+            "id":"g:a:compiler:compile:default",
+            "key":l2["key"],
+            "base":wt.path(),
+            "snapshot":snap2["snapshot"],
+            "state":["artifact:target/classes","compile_root:target/generated-sources/annotations"]
+        }),
+    );
+
+    let wt_clean = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wt_clean.path().join("src")).unwrap();
+    fs::write(wt_clean.path().join("src/A.java"), "class A {}").unwrap();
+    let hit = lookup(&mut s, wt_clean.path(), "src");
+    assert_eq!(hit["hit"], true);
+    assert_eq!(
+        hit["state"],
+        json!([
+            "artifact:target/classes",
+            "compile_root:target/generated-sources/annotations"
+        ])
+    );
 }

@@ -37,6 +37,41 @@ EOF
     <plugin><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
     <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
   </plugins></pluginManagement></build>
+  <profiles>
+    <profile>
+      <id>coverage</id>
+      <build><plugins>
+        <plugin>
+          <groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+          <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
+        </plugin>
+        <plugin><artifactId>maven-surefire-plugin</artifactId><configuration><argLine>@{argLine}</argLine></configuration></plugin>
+      </plugins></build>
+    </profile>
+    <profile>
+      <id>extra-test-dependency</id>
+      <build><plugins><plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration><additionalClasspathDependencies><additionalClasspathDependency>
+          <groupId>org.junit.platform</groupId><artifactId>junit-platform-launcher</artifactId><version>1.11.4</version>
+        </additionalClasspathDependency></additionalClasspathDependencies></configuration>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
+      <id>multi-release</id>
+      <build><plugins><plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <executions><execution>
+          <id>compile-java21-overlay</id><phase>compile</phase><goals><goal>compile</goal></goals>
+          <configuration>
+            <release>21</release>
+            <multiReleaseOutput>true</multiReleaseOutput>
+            <compileSourceRoots><compileSourceRoot>\${project.basedir}/src/main/java21</compileSourceRoot></compileSourceRoots>
+          </configuration>
+        </execution></executions>
+      </plugin></plugins></build>
+    </profile>
+  </profiles>
 </project>
 EOF
   for m in $MODULES; do
@@ -53,7 +88,7 @@ EOF
 EOF
     for i in $(seq 1 40); do
       printf 'package demo.%s;\npublic class C%s { public int f(int x){ int s=0; for(int k=0;k<x;k++) s+=k*%s; return s; } }\n' "$m" "$i" "$i" > "$p/$m/src/main/java/demo/$m/C$i.java"
-      printf 'package demo.%s;\nimport org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*;\nclass C%sTest { @Test void t(){ assertEquals(0, new C%s().f(1)); } }\n' "$m" "$i" "$i" > "$p/$m/src/test/java/demo/$m/C${i}Test.java"
+      printf 'package demo.%s;\nimport org.junit.jupiter.api.Test; import static org.junit.jupiter.api.Assertions.*;\nclass C%sTest { @Test void t(){ assertNotEquals("bad", System.getProperty("demo.mode")); assertEquals(0, new C%s().f(1)); } }\n' "$m" "$i" "$i" > "$p/$m/src/test/java/demo/$m/C${i}Test.java"
     done
     prev=$m
   done
@@ -129,17 +164,6 @@ build "$W" 18     "-DskipTests re-keys surefire only" -DskipTests
 build "$W" 12     "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
 build "$W" $TOTAL "back to original dependency version"
 
-# Multi-module test-compile without package: COMPILE hit must replay project.artifact.file=target/classes.
-(cd "$W" && "${MVN:-mvn}" -B -ntp clean test-compile > "$WORK/test-compile.log" 2>&1)
-
-# On Maven 4, a fully-hit `clean verify` must replay MojoStarted/lifecycle phases so
-# `.mvn/target/project-local-repo` is populated and a subsequent partial `-pl .,app verify` succeeds.
-build "$W" $TOTAL "warm clean verify before partial build"
-if "${MVN:-mvn}" --version 2>&1 | grep -Fq "Apache Maven 4."; then
-  cmp "$W/.mvn/target/project-local-repo/demo/core/1.0-SNAPSHOT/core-1.0-SNAPSHOT.jar" "$W/core/target/core-1.0-SNAPSHOT.jar"
-  (cd "$W" && "${MVN:-mvn}" -B -ntp -o -pl .,app verify > "$WORK/mvn4-partial.log" 2>&1)
-fi
-
 # Two agents building concurrently in two worktrees, sharing one cache.
 echo "// a" >> "$WORK/wt1/api/src/main/java/demo/api/C2.java"
 echo "// b" >> "$WORK/wt2/web/src/main/java/demo/web/C3.java"
@@ -150,6 +174,114 @@ cat "$WORK/c1.log" "$WORK/c2.log"
 if grep -q FAIL "$WORK/c1.log" "$WORK/c2.log"; then FAILED=1; fi
 reset "$WORK/wt1"; reset "$WORK/wt2"
 build "$WORK/wt2" $TOTAL "after concurrent run, original sources still hit"
+
+# Simulate a class produced before javac, as in a mixed Kotlin/Java module.
+# The remaining Java tests still reference C1, which now comes from the earlier step.
+mkdir -p "$W/core/src/main/resources/demo/core"
+cp "$M/core/target/classes/demo/core/C1.class" "$W/core/src/main/resources/demo/core/"
+rm "$W/core/src/main/java/demo/core/C1.java"
+build "$W" 3 "pre-existing classes are preserved" -pl core
+cmp "$M/core/target/classes/demo/core/C1.class" "$W/core/target/classes/demo/core/C1.class"
+grep -Fq 'cache bypassed for core compiler:compile: compiler output already contains class files' "$W.build.log"
+rm "$W/core/src/main/resources/demo/core/C1.class"
+reset "$W"
+
+# Clean removes the coverage file; both runs must produce new data, not just restore reports.
+for run in first second; do
+  build "$W" 3 "JaCoCo coverage regenerated ($run run)" -pl core -Pcoverage
+  test -s "$W/core/target/jacoco.exec"
+  grep -Fq 'cache bypassed for core surefire:test: JaCoCo agent preparation' "$W.build.log"
+done
+# Skipping JaCoCo leaves argLine clean, so Surefire is eligible again.
+build "$W" 3 "-Djacoco.skip=true re-enables Surefire caching (cold)" -pl core -Pcoverage -Djacoco.skip=true
+build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage -Djacoco.skip=true
+
+# Multi-module `clean test -T 2` without `package` or ~/.m2 install relies on replaying
+# Maven lifecycle phases and project artifact directories on compiler hits.
+# First `clean test` switches downstream classpaths from packaged JARs to `target/classes`
+# (core hits all 3 steps; dependents resolve `core/target/classes`); second hits all 18 steps.
+(
+  cd "$W"
+  "${MVN:-mvn}" -B -ntp -T 2 clean test > "$WORK/parallel-test-1.log" 2>&1
+  "${MVN:-mvn}" -B -ntp -T 2 clean test > "$WORK/parallel-test-2.log" 2>&1
+)
+grep -Fq '[cacheteria] HIT  core compiler:compile' "$WORK/parallel-test-1.log"
+grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
+
+# Maven user properties promoted to Surefire system properties must participate in the key.
+build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
+build "$W" 4 "same -Ddemo.mode=good hits Surefire" -pl core -Ddemo.mode=good
+build "$W" fail "-Ddemo.mode=bad invalidates Surefire and fails" -pl core -Ddemo.mode=bad
+
+# Ignored test failures must bypass rather than store failing reports as a cache entry.
+build "$W" 3 "testFailureIgnore bypasses Surefire" -pl core -Ddemo.mode=bad -Dmaven.test.failure.ignore=true
+grep -Fq 'Surefire testFailureIgnore=true is not cacheable' "$W.build.log"
+build "$W" fail "ignored failure was not cached" -pl core -Ddemo.mode=bad
+
+# Multi-release compiler overlay (`META-INF/versions/21`) and Bnd-LastModified normalization.
+mkdir -p "$W/core/src/main/java21/demo/core" "$W/core/src/main/resources/META-INF"
+printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 21; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
+printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1700000000001\r\nBundle-Version: 1.0.0\r\n' > "$W/core/src/main/resources/META-INF/MANIFEST.MF"
+build "$W" 0 "multi-release + manifest cold build" -pl core -Pmulti-release
+test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
+printf 'Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Version: 1.0.0\r\n' > "$W/core/src/main/resources/META-INF/MANIFEST.MF"
+build "$W" 3 "multi-release overlay + Bnd-LastModified warm hits" -pl core -Pmulti-release
+test -f "$W/core/target/classes/META-INF/versions/21/demo/core/Overlay21.class"
+printf 'package demo.core;\npublic class Overlay21 { public static int v() { return 22; } }\n' > "$W/core/src/main/java21/demo/core/Overlay21.java"
+build "$W" 1 "editing multi-release source invalidates overlay" -pl core -Pmulti-release
+grep -Fq '[cacheteria] MISS core compiler:compile' "$W.build.log"
+rm -rf "$W/core/src/main/java21" "$W/core/src/main/resources"
+reset "$W"
+
+build "$W" 3 "Surefire extra dependencies bypass the cache" -pl core -Pextra-test-dependency
+grep -Fq 'Surefire additionalClasspathDependencies is not fingerprinted' "$W.build.log"
+
+mkdir -p "$WORK/extra-test-classes"
+cat > "$W/core/src/test/java/demo/core/ExtraClasspathTest.java" <<'EOF'
+package demo.core;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+class ExtraClasspathTest {
+    @Test void usesExtraResource() throws Exception {
+        try (var input = getClass().getResourceAsStream("/cacheteria-extra-input.txt")) {
+            assertNotNull(input);
+            assertEquals("expected", new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+}
+EOF
+printf 'expected' > "$WORK/extra-test-classes/cacheteria-extra-input.txt"
+build "$W" 2 "Surefire extra path is available to tests (cold)" -pl core \
+  "-Dmaven.test.additionalClasspath=$WORK/extra-test-classes"
+build "$W" 4 "Surefire extra path hits when unchanged (warm)" -pl core \
+  "-Dmaven.test.additionalClasspath=$WORK/extra-test-classes"
+printf 'changed' > "$WORK/extra-test-classes/cacheteria-extra-input.txt"
+build "$W" fail "changed extra classpath contents invalidate and fail tests" -pl core \
+  "-Dmaven.test.additionalClasspath=$WORK/extra-test-classes"
+grep -Fq 'expected: <expected> but was: <changed>' "$W.build.log"
+rm -f "$W/core/src/test/java/demo/core/ExtraClasspathTest.java"
+reset "$W"
+
+# Non-class resource edits in `core` (e.g. build-timestamped version properties)
+# must re-run Surefire (runtime observes resources) while preserving downstream
+# `compile` and `testCompile` hits via `compile_only` classpath hashing.
+mkdir -p "$W/core/src/main/resources"
+printf 'build.time=1\n' > "$W/core/src/main/resources/build.properties"
+# core: compile misses (output-resources changed), testCompile hits (compile_only), surefire & jar miss;
+# 5 downstream modules: compile + testCompile hit (10 hits), surefire & jar miss -> 1 + 10 = 11 hits!
+build "$W" 11 "resource-only edit in core preserves downstream compiles"
+printf 'build.time=2\n' > "$W/core/src/main/resources/build.properties"
+build "$W" 11 "changing resource timestamp preserves downstream compiles"
+rm -rf "$W/core/src/main/resources"
+reset "$W"
+build "$W" $TOTAL "restoring clean tree hits all steps"
+
+# On Maven 4, a fully-hit `clean verify` must replay MojoStarted/lifecycle phases so
+# `.mvn/target/project-local-repo` is populated and a subsequent partial `-pl .,app verify` succeeds.
+if "${MVN:-mvn}" --version 2>&1 | grep -Fq "Apache Maven 4."; then
+  cmp "$W/.mvn/target/project-local-repo/demo/core/1.0-SNAPSHOT/core-1.0-SNAPSHOT.jar" "$W/core/target/core-1.0-SNAPSHOT.jar"
+  (cd "$W" && "${MVN:-mvn}" -B -ntp -o -pl .,app verify > "$WORK/mvn4-partial.log" 2>&1)
+fi
 
 # Concurrent `mvn install` of conflicting non-SNAPSHOT 2.7.0 artifacts in two git worktrees:
 # each worktree's standalone `-pl util test` must resolve its own installed `core:2.7.0` from its
@@ -169,14 +301,11 @@ p2=$!
 iso_ok=0
 wait "$p1" || iso_ok=1
 wait "$p2" || iso_ok=1
-# Standalone `-pl util test` (without `-am` and with `-Dcacheteria.enabled=false` so Surefire
-# genuinely executes against the overlay-resolved `demo:core:2.7.0` JAR) must see each worktree's own value:
 for wt_idx in 1 2; do
   echo "// force fresh util test run $wt_idx" >> "$WORK/wt$wt_idx/util/src/test/java/demo/util/C1Test.java"
 done
 (cd "$WORK/wt1" && "${MVN:-mvn}" -B -ntp -o -pl util clean test -Dcacheteria.daemon=false >> "$WORK/inst1.log" 2>&1) || iso_ok=1
 (cd "$WORK/wt2" && "${MVN:-mvn}" -B -ntp -o -pl util clean test -Dcacheteria.daemon=false >> "$WORK/inst2.log" 2>&1) || iso_ok=1
-# Installed `core-2.7.0.jar` bytes in the two worktrees must differ and never enter the shared pool:
 if cmp -s "$WORK/wt1/core/target/core-2.7.0.jar" "$WORK/wt2/core/target/core-2.7.0.jar"; then iso_ok=1; fi
 [ ! -e "$CACHETERIA_DIR/m2/demo" ] || iso_ok=1
 [ -d "$CACHETERIA_DIR/m2/org/junit" ] || iso_ok=1
@@ -190,7 +319,7 @@ git -C "$WORK/main" worktree remove --force "$WORK/wt-ephemeral"
 gc_out=$("$CACHETERIA_BIN" gc --grace-secs 0 --max-size 5G)
 if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted git worktree overlay"; else echo "FAIL gc prunes deleted git worktree overlay ($gc_out)"; FAILED=1; fi
 
-# One shared background instance serves the same warm store; Maven connects instead of spawning.
+# One shared background instance serves the same warm store, including parallel `-T 2` threads.
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
@@ -202,6 +331,10 @@ check "Maven connected to the running instance" $status
 served=$(grep -c ' HIT ' "$CACHETERIA_DIR/run/daemon.log" || true)
 status=0; [ "$served" = "$TOTAL" ] || status=1
 check "instance logged $TOTAL hits (saw $served)" $status
+# First `-T 2` `clean verify` re-keys dependent Surefire runs (`parallelMavenExecution=true`),
+# reusing all 12 compiles + 6 jars + core Surefire (19 hits); second `-T 2` build hits all 24 steps.
+build "$WORK/wt2" 19 "first -T 2 verify through shared instance" -T 2
+build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
 "$CACHETERIA_BIN" stop

@@ -1,15 +1,17 @@
-use crate::hash::{Component, Hasher};
+use crate::hash::{Component, Hasher, SharedMemo};
 use crate::pool::{open_repo, promote_overlay};
 use crate::store::{
-    FileEntry, Manifest, Snapshot, Store, changed_files, encoding_for, par_map, snapshot,
+    Encoding, FileEntry, Manifest, Snapshot, Store, changed_files, encoding_for, par_map_init,
+    snapshot, validate_rel_path,
 };
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// One request per line on stdin, one JSON response per line on stdout.
 #[derive(Deserialize)]
@@ -19,6 +21,8 @@ enum Request {
     Lookup {
         id: String,
         base: PathBuf,
+        #[serde(default)]
+        outputs: Vec<PathBuf>,
         components: Vec<Component>,
     },
     /// Record the state of output dirs before running the mojo.
@@ -29,6 +33,8 @@ enum Request {
         key: String,
         base: PathBuf,
         snapshot: u64,
+        #[serde(default)]
+        state: Vec<String>,
     },
     /// Initialize the worktree-isolated Maven local repository overlay + shared tail pool.
     RepoOpen { worktree: PathBuf },
@@ -41,20 +47,41 @@ enum Request {
     },
 }
 
+struct PendingLookup {
+    id: String,
+    base: PathBuf,
+    outputs: Vec<PathBuf>,
+    components: Vec<Component>,
+    parts: BTreeMap<String, String>,
+}
+
 pub struct Server {
     store: Store,
     hasher: Hasher,
     snapshots: HashMap<u64, (Vec<PathBuf>, Snapshot)>,
-    keys: HashMap<String, BTreeMap<String, String>>,
+    keys: HashMap<String, PendingLookup>,
     repo_session: Option<(String, File)>,
     next: u64,
 }
 
 impl Server {
     pub fn new(store: Store) -> Self {
+        let hasher = Hasher::with_store(store.clone());
         Server {
             store,
-            hasher: Hasher::default(),
+            hasher,
+            snapshots: HashMap::new(),
+            keys: HashMap::new(),
+            repo_session: None,
+            next: 1,
+        }
+    }
+
+    pub fn with_shared_memo(store: Store, shared: Arc<SharedMemo>) -> Self {
+        let hasher = Hasher::with_store_and_shared(store.clone(), shared);
+        Server {
+            store,
+            hasher,
             snapshots: HashMap::new(),
             keys: HashMap::new(),
             repo_session: None,
@@ -77,15 +104,26 @@ impl Server {
             Request::Lookup {
                 id,
                 base,
+                outputs,
                 components,
             } => {
-                let (key, parts) = self.hasher.key(&id, &base, &components)?;
+                let (key, parts) = self
+                    .hasher
+                    .key_excluding(&id, &base, &components, &outputs)?;
                 if let Some(m) = self.store.get_manifest(&key)
                     && self.store.restore(&m, &base)?
                 {
-                    return Ok(json!({ "hit": true, "key": key, "files": m.files.len() }));
+                    self.hasher.invalidate_under(&base);
+                    return Ok(json!({
+                        "hit": true,
+                        "key": key,
+                        "files": m.files.len(),
+                        "state": m.state,
+                    }));
                 }
-                let changed: Vec<String> = match self.store.latest(&id) {
+                let prev = self.store.latest(&id);
+                let first = prev.is_none();
+                let changed: Vec<String> = match prev {
                     Some(prev) => parts
                         .iter()
                         .filter(|(k, v)| prev.components.get(*k) != Some(*v))
@@ -99,15 +137,22 @@ impl Server {
                         .collect(),
                     None => vec![],
                 };
-                self.keys.insert(key.clone(), parts);
-                Ok(
-                    json!({ "hit": false, "key": key, "changed": changed, "first": self.store.latest(&id).is_none() }),
-                )
+                self.keys.insert(
+                    key.clone(),
+                    PendingLookup {
+                        id,
+                        base,
+                        outputs,
+                        components,
+                        parts,
+                    },
+                );
+                Ok(json!({ "hit": false, "key": key, "changed": changed, "first": first }))
             }
             Request::Snapshot { dirs } => {
                 let id = self.next;
                 self.next += 1;
-                let snap = snapshot(&dirs);
+                let snap = snapshot(&dirs)?;
                 self.snapshots.insert(id, (dirs, snap));
                 Ok(json!({ "snapshot": id }))
             }
@@ -116,49 +161,88 @@ impl Server {
                 key,
                 base,
                 snapshot,
+                state,
             } => {
                 let (dirs, before) = self
                     .snapshots
                     .remove(&snapshot)
                     .ok_or_else(|| anyhow!("unknown snapshot {snapshot}"))?;
-                let components = self
+                let pending = self
                     .keys
                     .remove(&key)
                     .ok_or_else(|| anyhow!("save without lookup for {key}"))?;
-                let changed: Vec<_> = changed_files(&dirs, &before, &base)
-                    .into_iter()
-                    .filter(|(abs, _)| abs.starts_with(&base))
-                    .collect();
-                let store = &self.store;
-                let files = par_map(&changed, |(abs, rel)| {
-                    let meta = std::fs::metadata(abs)?;
-                    let encoding = encoding_for(abs, meta.len());
-                    let mut h = blake3::Hasher::new();
-                    h.update_mmap(abs)?;
-                    let hash = h.finalize().to_hex().to_string();
-                    store.put_blob_with(&hash, abs, encoding)?;
-                    #[cfg(unix)]
-                    let executable = {
-                        use std::os::unix::fs::PermissionsExt;
-                        meta.permissions().mode() & 0o111 != 0
+                if pending.id != id || pending.base != base {
+                    bail!("save metadata mismatch for {key}");
+                }
+                for entry in &state {
+                    let Some((_, rel)) = entry.split_once(':') else {
+                        bail!("invalid state entry: {entry}");
                     };
-                    #[cfg(not(unix))]
-                    let executable = false;
-                    Ok(FileEntry {
-                        path: rel.clone(),
-                        hash,
-                        size: meta.len(),
-                        executable,
-                        encoding,
-                    })
-                })?;
+                    validate_rel_path(rel)?;
+                }
+                let pending_id = pending.id.clone();
+                let pending_base = pending.base.clone();
+                let pending_outputs = pending.outputs.clone();
+                let pending_components = pending.components.clone();
+                let components = pending.parts.clone();
+                // Re-verify that inputs did not mutate while the mojo was executing.
+                let (recomputed, _) = self.hasher.key_excluding(
+                    &pending_id,
+                    &pending_base,
+                    &pending_components,
+                    &pending_outputs,
+                )?;
+                if recomputed != key {
+                    bail!("inputs changed during execution of {id}; refusing to cache");
+                }
+                let changed = changed_files(&dirs, &before, &base)?;
+                let store = &self.store;
+                let files = par_map_init(
+                    &changed,
+                    || Ok(zstd::bulk::Compressor::new(3)?),
+                    |comp, (abs, rel)| {
+                        let meta = std::fs::metadata(abs)?;
+                        let encoding = encoding_for(abs, meta.len());
+                        let hash = match encoding {
+                            Encoding::Zstd => {
+                                let data = std::fs::read(abs)?;
+                                let h = blake3::hash(&data).to_hex().to_string();
+                                store.put_blob_bytes(&h, &data, comp)?;
+                                h
+                            }
+                            Encoding::Raw => {
+                                let mut h = blake3::Hasher::new();
+                                h.update_mmap(abs)?;
+                                let hex = h.finalize().to_hex().to_string();
+                                store.put_raw_blob(&hex, abs)?;
+                                hex
+                            }
+                        };
+                        #[cfg(unix)]
+                        let executable = {
+                            use std::os::unix::fs::PermissionsExt;
+                            meta.permissions().mode() & 0o111 != 0
+                        };
+                        #[cfg(not(unix))]
+                        let executable = false;
+                        Ok(FileEntry {
+                            path: rel.clone(),
+                            hash,
+                            size: meta.len(),
+                            executable,
+                            encoding,
+                        })
+                    },
+                )?;
                 let n = files.len();
                 self.store.put_manifest(&Manifest {
                     id,
                     key,
                     components,
                     files,
+                    state,
                 })?;
+                self.hasher.invalidate_under(&base);
                 Ok(json!({ "stored": n }))
             }
             Request::RepoOpen { worktree } => {

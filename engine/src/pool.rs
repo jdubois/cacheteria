@@ -74,15 +74,32 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+fn canonical_path(p: &Path) -> PathBuf {
+    let canon = fs::canonicalize(p)
+        .or_else(|_| std::path::absolute(p))
+        .unwrap_or_else(|_| p.to_path_buf());
+    #[cfg(windows)]
+    if let Some(s) = canon.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\")
+            && rest.as_bytes().get(1) == Some(&b':')
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    canon
+}
+
 /// Walks up from `start` to the nearest enclosing Git checkout/worktree root, if any.
 pub fn resolve_worktree(start: &Path) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
-    let abs = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
-    let canon = fs::canonicalize(&abs).unwrap_or(abs);
+    let canon = canonical_path(start);
     let mut cur = canon.as_path();
     loop {
         let dot_git = cur.join(".git");
         if dot_git.is_dir() {
-            let gd = fs::canonicalize(&dot_git).unwrap_or(dot_git);
+            let gd = canonical_path(&dot_git);
             return (cur.to_path_buf(), Some(gd.clone()), Some(gd));
         }
         if dot_git.is_file()
@@ -91,12 +108,10 @@ pub fn resolve_worktree(start: &Path) -> (PathBuf, Option<PathBuf>, Option<PathB
                 .lines()
                 .find_map(|l| l.strip_prefix("gitdir:").map(str::trim))
         {
-            let gd_raw = cur.join(raw);
-            let gd = fs::canonicalize(&gd_raw).unwrap_or(gd_raw);
+            let gd = canonical_path(&cur.join(raw));
             let common = fs::read_to_string(gd.join("commondir"))
                 .ok()
-                .map(|c| gd.join(c.trim()))
-                .map(|p| fs::canonicalize(&p).unwrap_or(p))
+                .map(|c| canonical_path(&gd.join(c.trim())))
                 .unwrap_or_else(|| gd.clone());
             return (cur.to_path_buf(), Some(gd), Some(common));
         }
@@ -199,7 +214,7 @@ fn file_blake3(path: &Path) -> Result<blake3::Hash> {
 /// overlay so `gc_worktrees` can never delete a newly opened overlay mid-initialization.
 pub fn open_repo(store_root: &Path, start: &Path) -> Result<OpenRepo> {
     fs::create_dir_all(store_root).with_context(|| format!("creating {}", store_root.display()))?;
-    let store_abs = fs::canonicalize(store_root).or_else(|_| std::path::absolute(store_root))?;
+    let store_abs = canonical_path(store_root);
     let (wt_root, git_dir, git_common_dir) = resolve_worktree(start);
     let id = worktree_id(&wt_root, git_dir.as_deref());
     let locks_dir = worktree_locks_dir(&store_abs);
@@ -256,7 +271,7 @@ pub fn promote_overlay(
     lease: Option<File>,
 ) -> Result<PromoteStats> {
     drop(lease);
-    let store_abs = fs::canonicalize(store_root).or_else(|_| std::path::absolute(store_root))?;
+    let store_abs = canonical_path(store_root);
     let wt_base = worktrees_dir(&store_abs).join(wt_id);
     let overlay = wt_base.join("m2");
     if !overlay.is_dir() {
@@ -308,7 +323,7 @@ pub fn promote_overlay(
 /// Imports verified third-party release artifacts from an existing local repository (e.g. `~/.m2/repository`).
 pub fn seed_pool(store_root: &Path, source_repo: &Path) -> Result<PromoteStats> {
     fs::create_dir_all(store_root).with_context(|| format!("creating {}", store_root.display()))?;
-    let store_abs = fs::canonicalize(store_root).or_else(|_| std::path::absolute(store_root))?;
+    let store_abs = canonical_path(store_root);
     let pool = pool_dir(&store_abs);
     fs::create_dir_all(&pool)?;
     if !source_repo.is_dir() {
@@ -739,7 +754,7 @@ fn clean_empty_gav_dir(overlay: &Path, dir: &Path) {
 /// Sweeps worktree overlays whose Git worktree was deleted/pruned and has no active lease.
 /// Holds the exclusive lock in `worktrees/.locks/<id>.lock` through the entire directory removal.
 pub fn gc_worktrees(store_root: &Path, grace: Duration) -> Result<(usize, u64)> {
-    let store_abs = fs::canonicalize(store_root).unwrap_or_else(|_| store_root.to_path_buf());
+    let store_abs = canonical_path(store_root);
     let wts_root = worktrees_dir(&store_abs);
     if !wts_root.is_dir() {
         return Ok((0, 0));
@@ -790,7 +805,7 @@ pub fn gc_worktrees(store_root: &Path, grace: Duration) -> Result<(usize, u64)> 
                 .entry(common.clone())
                 .or_insert_with(|| git_live_worktrees(common));
             if let Some(set) = live_set {
-                let canon = fs::canonicalize(&meta.worktree).unwrap_or(meta.worktree.clone());
+                let canon = canonical_path(&meta.worktree);
                 if !set.contains(&canon) {
                     dead = true;
                 }
@@ -827,7 +842,7 @@ fn git_live_worktrees(common_dir: &Path) -> Option<BTreeSet<PathBuf>> {
             if let Some(p) = cur_path.take()
                 && !prunable
             {
-                live.insert(fs::canonicalize(&p).unwrap_or(p));
+                live.insert(canonical_path(&p));
             }
             prunable = false;
         } else if let Some(p) = line.strip_prefix("worktree ") {

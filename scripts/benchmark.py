@@ -1,0 +1,1270 @@
+#!/usr/bin/env python3
+"""
+Deterministic performance & correctness benchmark harness for Cacheteria.
+
+Supports:
+  - Offline synthetic 8-module reactor (`--suite synthetic`) for fast A/B checks (~45s).
+  - Pinned real-world OSS GitHub corpus (`--suite oss` or `--suite all`):
+      * jhy/jsoup          (single-module, Java 11 multi-release overlay, 2,648 tests)
+      * alibaba/druid      (monolithic SQL AST module, ~6,000 output files)
+      * OpenFeign/feign    (multi-module reactor, human edits, N=1..6 AI worktrees, CI sim)
+      * chinabugotech/hutool (-T 4 parallel reactor with volatile Build-Timestamp manifest)
+  - SHA-256 output parity verification against uncached builds on every audited project.
+  - Structured JSON baseline capture (`--save-baseline`) and delta reporting (`--compare`).
+  - Back-to-back git-ref A/B benchmarking (`--ab <base-ref> [candidate-ref]`).
+  - Self-contained HTML & vector-SVG PDF report generation (`--html`, `--pdf`).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+try:
+    import resource
+except ImportError:  # pragma: no cover (Windows)
+    resource = None  # type: ignore[assignment]
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+PINNED_OSS = {
+    "jsoup": {
+        "repo": "https://github.com/jhy/jsoup.git",
+        "sha": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
+        "category": "single-module",
+        "args": [
+            "clean",
+            "package",
+            "-Dgpg.skip=true",
+            "-Djapicmp.skip=true",
+            "-Dmaven.javadoc.skip=true",
+        ],
+    },
+    "druid-core": {
+        "repo": "https://github.com/alibaba/druid.git",
+        "sha": "fa8dc9912637a2f729eef9f55356621fec18d40e",
+        "category": "monolith",
+        "args": [
+            "-pl",
+            "core",
+            "clean",
+            "package",
+            "-Dtest=WallSelectWhereTest,WallSelectLimitTest",
+            "-Dmaven.javadoc.skip=true",
+            "-Drat.skip=true",
+            "-Dcheckstyle.skip=true",
+            "-Dgpg.skip=true",
+        ],
+    },
+    "hutool-t4": {
+        "repo": "https://github.com/chinabugotech/hutool.git",
+        "sha": "87ec11862baae72914df703e25939eb44a8a843c",
+        "category": "multi-module",
+        "args": [
+            "-T",
+            "4",
+            "-pl",
+            "hutool-core,hutool-crypto,hutool-json,hutool-http",
+            "-am",
+            "clean",
+            "package",
+            "-Dtest=CollUtilTest,StrUtilTest,SymmetricTest,JSONUtilTest",
+            "-Dsurefire.failIfNoSpecifiedTests=false",
+            "-Dmaven.javadoc.skip=true",
+            "-Dgpg.skip=true",
+        ],
+    },
+    "feign": {
+        "repo": "https://github.com/OpenFeign/feign.git",
+        "sha": "923489bcc1c9f2565b3816c2c92bdc72514e8fba",
+        "category": "multi-module",
+        "args": [
+            "-Dtoolchain.skip=true",
+            "-pl",
+            "core,gson,jackson,java11,mock,slf4j,fastjson2",
+            "-am",
+            "clean",
+            "test",
+            "-Dlicense.skip=true",
+            "-Dformatter.skip=true",
+            "-Dimpsort.skip=true",
+            "-Dsort.skip=true",
+        ],
+    },
+}
+
+SUMMARY_RE = re.compile(
+    r"\[cacheteria\] (\d+) hits, (\d+) misses(?:, (\d+) bypassed)? \((\d+)% hit rate\)(?:, (\d+) files restored)?"
+)
+LOOKUP_RE = re.compile(r"\[cacheteria-trace\] lookup: \d+ calls, ([0-9.]+)(ms|s|us|µs)")
+RESTORE_RE = re.compile(r"\[cacheteria-trace\] restore: \d+ calls, ([0-9.]+)(ms|s|us|µs)")
+SAVE_RE = re.compile(r"\[cacheteria-trace\] save: \d+ calls, ([0-9.]+)(ms|s|us|µs)")
+
+
+def short_tmp_root() -> Path:
+    # Keep Unix domain socket paths well below macOS 104-byte SUN_LEN limit.
+    p = Path("/tmp")
+    if os.name == "posix" and p.is_dir() and os.access(p, os.W_OK):
+        return p
+    return Path(tempfile.gettempdir())
+
+
+def parse_dur_ms(val: str, unit: str) -> float:
+    f = float(val)
+    if unit == "s":
+        return round(f * 1000.0, 2)
+    if unit == "ms":
+        return round(f, 2)
+    return round(f / 1000.0, 2)
+
+
+def find_mvn() -> str:
+    env_mvn = os.environ.get("MVN")
+    if env_mvn:
+        return env_mvn
+    found = shutil.which("mvn")
+    if found:
+        return found
+    raise RuntimeError("Could not find `mvn` on PATH; set MVN=/path/to/mvn")
+
+
+def detect_jdk(prefer_version: int = 21) -> tuple[str | None, int]:
+    candidates: list[Path] = []
+    env_jh = os.environ.get(f"JAVA_HOME_{prefer_version}") or (
+        os.environ.get("JAVA_HOME") if prefer_version == 21 else None
+    )
+    if env_jh and Path(env_jh).is_dir():
+        candidates.append(Path(env_jh))
+
+    for brew_prefix in (Path("/opt/homebrew/opt"), Path("/usr/local/opt")):
+        cand = brew_prefix / f"openjdk@{prefer_version}" / "libexec/openjdk.jdk/Contents/Home"
+        if cand.is_dir():
+            candidates.append(cand)
+
+    if sys.platform == "darwin" and Path("/usr/libexec/java_home").exists():
+        proc = subprocess.run(
+            ["/usr/libexec/java_home", "-v", f"{prefer_version}.*"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            p = Path(proc.stdout.strip())
+            if p.is_dir():
+                candidates.append(p)
+
+    if os.environ.get("JAVA_HOME") and Path(os.environ["JAVA_HOME"]).is_dir():
+        candidates.append(Path(os.environ["JAVA_HOME"]))
+
+    java_bin = shutil.which("java")
+    home_str: str | None = str(candidates[0]) if candidates else None
+    if home_str:
+        java_bin = str(Path(home_str) / "bin" / "java")
+
+    major = 21
+    if java_bin:
+        p = subprocess.run([java_bin, "-version"], capture_output=True, text=True)
+        txt = p.stderr + "\n" + p.stdout
+        m = re.search(r'version "(\d+)', txt)
+        if m:
+            major = int(m.group(1))
+    return home_str, major
+
+
+def host_metadata(mvn_bin: str, jdk_home: str | None, checkout: Path) -> dict[str, Any]:
+    git_sha = "unknown"
+    p = subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=checkout, capture_output=True, text=True)
+    if p.returncode == 0:
+        git_sha = p.stdout.strip()
+    mvn_ver = "unknown"
+    env = os.environ.copy()
+    if jdk_home:
+        env["JAVA_HOME"] = jdk_home
+    mp = subprocess.run([mvn_bin, "--version"], env=env, capture_output=True, text=True)
+    if mp.returncode == 0 and mp.stdout.strip():
+        mvn_ver = mp.stdout.splitlines()[0].strip()
+    return {
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "git_commit": git_sha,
+        "os": platform.system(),
+        "arch": platform.machine(),
+        "cpu_count": os.cpu_count() or 1,
+        "python": platform.python_version(),
+        "maven": mvn_ver,
+    }
+
+
+def build_cacheteria(checkout: Path, mvn_bin: str, jdk_home: str | None) -> tuple[Path, Path]:
+    print(f"[build] Building Cacheteria release engine + extension in {checkout.name} ...", flush=True)
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "--manifest-path", str(checkout / "engine/Cargo.toml")],
+        cwd=checkout,
+        check=True,
+    )
+    env = os.environ.copy()
+    if jdk_home:
+        env["JAVA_HOME"] = jdk_home
+    subprocess.run(
+        [
+            mvn_bin,
+            "-B",
+            "-ntp",
+            "-q",
+            "-f",
+            str(checkout / "maven-extension/pom.xml"),
+            "package",
+            "-Dspotless.check.skip=true",
+        ],
+        cwd=checkout,
+        env=env,
+        check=True,
+    )
+    exe = "cacheteria.exe" if os.name == "nt" else "cacheteria"
+    engine_bin = checkout / "engine/target/release" / exe
+    jars = sorted((checkout / "maven-extension/target").glob("cacheteria-maven-extension-*.jar"))
+    jars = [j for j in jars if not j.name.endswith(("-sources.jar", "-javadoc.jar"))]
+    if not engine_bin.exists() or not jars:
+        raise RuntimeError("Failed to locate built engine binary or extension JAR")
+    return engine_bin, jars[0]
+
+
+def dir_size_bytes(root: Path) -> int:
+    total = 0
+    if not root.exists():
+        return 0
+    for dirpath, _, filenames in os.walk(root):
+        for f in filenames:
+            fp = os.path.join(dirpath, f)
+            if not os.path.islink(fp):
+                try:
+                    total += os.path.getsize(fp)
+                except OSError:
+                    pass
+    return total
+
+
+def target_dirs_bytes(repo_dir: Path) -> int:
+    total = 0
+    for dirpath, dirnames, _ in os.walk(repo_dir):
+        if os.path.basename(dirpath) == "target":
+            total += dir_size_bytes(Path(dirpath))
+            dirnames[:] = []
+    return total
+
+
+def normalize_jar_entry(name: str, data: bytes) -> bytes:
+    if name == "META-INF/MANIFEST.MF":
+        try:
+            txt = data.decode("utf-8")
+            txt = re.sub(r"(?m)^Bnd-LastModified: \d+\r?$", "Bnd-LastModified: 0", txt)
+            txt = re.sub(r"(?m)^Build-Timestamp: .+\r?$", "Build-Timestamp: 0", txt)
+            return txt.encode("utf-8")
+        except UnicodeDecodeError:
+            return data
+    if name.startswith("META-INF/maven/") and name.endswith("/pom.properties"):
+        try:
+            lines = [ln for ln in data.decode("utf-8").splitlines(True) if not ln.startswith("#")]
+            return "".join(lines).encode("utf-8")
+        except UnicodeDecodeError:
+            return data
+    return data
+
+
+def fingerprint_outputs(repo_dir: Path) -> dict[str, str]:
+    """Compute deterministic SHA-256 digests of classes, JAR contents, and Surefire outcomes."""
+    fp: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(repo_dir):
+        dirnames.sort()
+        rel_dir = Path(dirpath).relative_to(repo_dir)
+        parts = rel_dir.parts
+        if ".git" in parts:
+            dirnames[:] = []
+            continue
+        if "target" not in parts:
+            continue
+
+        # 1. Compiled .class files
+        if "classes" in parts or "test-classes" in parts:
+            for fn in sorted(filenames):
+                if fn.endswith(".class"):
+                    p = Path(dirpath) / fn
+                    fp["class:" + p.relative_to(repo_dir).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+
+        # 2. Packaged .jar archives (normalized for volatile build timestamps)
+        if parts[-1] == "target":
+            for fn in sorted(filenames):
+                if fn.endswith(".jar") and not fn.startswith("original-"):
+                    p = Path(dirpath) / fn
+                    h = hashlib.sha256()
+                    with zipfile.ZipFile(p, "r") as zf:
+                        for zi in sorted(zf.infolist(), key=lambda x: x.filename):
+                            h.update(zi.filename.encode("utf-8") + b"\0")
+                            if not zi.is_dir():
+                                h.update(hashlib.sha256(normalize_jar_entry(zi.filename, zf.read(zi))).digest())
+                    fp["jar:" + p.relative_to(repo_dir).as_posix()] = h.hexdigest()
+
+        # 3. Surefire XML outcomes (ignoring elapsed wall-clock attributes)
+        if parts[-1] == "surefire-reports":
+            for fn in sorted(filenames):
+                if fn.startswith("TEST-") and fn.endswith(".xml"):
+                    p = Path(dirpath) / fn
+                    root = ET.fromstring(p.read_bytes())
+                    cases = []
+                    for tc in root.findall("testcase"):
+                        status = "pass"
+                        if tc.find("failure") is not None:
+                            status = "failure"
+                        elif tc.find("error") is not None:
+                            status = "error"
+                        elif tc.find("skipped") is not None:
+                            status = "skipped"
+                        cases.append(f"{tc.attrib.get('classname','')}#{tc.attrib.get('name','')}:{status}")
+                    cases.sort()
+                    fp["surefire:" + p.relative_to(repo_dir).as_posix()] = hashlib.sha256(
+                        "\n".join(cases).encode("utf-8")
+                    ).hexdigest()
+    return fp
+
+
+def assert_parity(context: str, expected: dict[str, str], actual: dict[str, str]) -> None:
+    if expected != actual:
+        only_exp = sorted(set(expected) - set(actual))[:5]
+        only_act = sorted(set(actual) - set(expected))[:5]
+        changed = sorted(k for k in set(expected) & set(actual) if expected[k] != actual[k])[:5]
+        raise RuntimeError(
+            f"Output parity mismatch in {context}! missing={only_exp} extra={only_act} differing={changed}"
+        )
+
+
+class Runner:
+    def __init__(self, mvn_bin: str, engine_bin: Path, ext_jar: Path, default_jdk: str | None):
+        self.mvn_bin = mvn_bin
+        self.engine_bin = engine_bin
+        self.ext_jar = ext_jar
+        self.default_jdk = default_jdk
+
+    def start_daemon(self, store_dir: Path) -> None:
+        if os.name == "nt":
+            return
+        subprocess.run(
+            [str(self.engine_bin), "start", "--daemon", "--dir", str(store_dir)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+    def stop_daemon(self, store_dir: Path) -> None:
+        if os.name == "nt":
+            return
+        subprocess.run(
+            [str(self.engine_bin), "stop", "--dir", str(store_dir)],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def run_mvn(
+        self,
+        repo_dir: Path,
+        args: list[str],
+        store_dir: Path,
+        jdk: str | None = None,
+        enabled: bool = True,
+        use_daemon: bool = True,
+    ) -> dict[str, Any]:
+        env = os.environ.copy()
+        eff_jdk = jdk or self.default_jdk
+        if eff_jdk:
+            env["JAVA_HOME"] = eff_jdk
+        env["CACHETERIA_BIN"] = str(self.engine_bin)
+        env["CACHETERIA_DIR"] = str(store_dir)
+        env["CACHETERIA_TRACE"] = "1"
+
+        cmd = [self.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={self.ext_jar}"]
+        if not enabled:
+            cmd.append("-Dcacheteria.enabled=false")
+        elif not use_daemon or os.name == "nt":
+            cmd.append("-Dcacheteria.daemon=false")
+        cmd.extend(args)
+
+        r0 = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+        t0 = time.perf_counter()
+        proc = subprocess.run(cmd, cwd=repo_dir, env=env, capture_output=True, text=True)
+        wall = time.perf_counter() - t0
+        r1 = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+        cpu_s = round((r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime), 3) if (r0 and r1) else 0.0
+
+        out = proc.stdout + "\n" + proc.stderr
+        if proc.returncode != 0:
+            tail = "\n".join(out.splitlines()[-30:])
+            raise RuntimeError(f"Maven failed ({proc.returncode}) in {repo_dir}:\n{tail}")
+
+        hits = misses = bypassed = hit_pct = restored_files = 0
+        m = SUMMARY_RE.search(out)
+        if m:
+            hits = int(m.group(1))
+            misses = int(m.group(2))
+            bypassed = int(m.group(3) or 0)
+            hit_pct = int(m.group(4))
+            restored_files = int(m.group(5) or 0)
+
+        lookup_ms = restore_ms = save_ms = 0.0
+        if ml := LOOKUP_RE.search(out):
+            lookup_ms = parse_dur_ms(ml.group(1), ml.group(2))
+        if mr := RESTORE_RE.search(out):
+            restore_ms = parse_dur_ms(mr.group(1), mr.group(2))
+        if ms := SAVE_RE.search(out):
+            save_ms = parse_dur_ms(ms.group(1), ms.group(2))
+
+        return {
+            "wall_s": round(wall, 3),
+            "cpu_s": cpu_s,
+            "hits": hits,
+            "misses": misses,
+            "bypassed": bypassed,
+            "hit_pct": hit_pct,
+            "restored_files": restored_files,
+            "lookup_ms": lookup_ms,
+            "restore_ms": restore_ms,
+            "save_ms": save_ms,
+        }
+
+    def run_median(self, trials: int, fn) -> dict[str, Any]:
+        runs = [fn() for _ in range(max(1, trials))]
+        if len(runs) == 1:
+            return runs[0]
+        med = dict(runs[-1])
+        for k in ("wall_s", "mean_agent_s", "cpu_s", "lookup_ms", "restore_ms", "save_ms"):
+            if k in med:
+                med[k] = round(statistics.median(r[k] for r in runs), 3)
+        med["trial_walls_s"] = [r["wall_s"] for r in runs]
+        return med
+
+
+# ---------------------------------------------------------------------------
+# Synthetic 8-Module Reactor Generator & Benchmark
+# ---------------------------------------------------------------------------
+SYNTH_LEAVES = ["util", "codec", "http", "json", "metrics", "logging"]
+
+
+def generate_synthetic_reactor(root: Path) -> None:
+    modules = ["core"] + SYNTH_LEAVES + ["app"]
+    mod_xml = "".join(f"<module>{m}</module>" for m in modules)
+    (root / "pom.xml").write_text(
+        f"""<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>bench</groupId><artifactId>synth-parent</artifactId><version>1.0-SNAPSHOT</version><packaging>pom</packaging>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <modules>{mod_xml}</modules>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
+  </dependencies></dependencyManagement>
+  <build><pluginManagement><plugins>
+    <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+    <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
+    <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+    <plugin><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
+  </plugins></pluginManagement></build>
+</project>
+"""
+    )
+
+    for m in modules:
+        mdir = root / m
+        (mdir / f"src/main/java/bench/{m}").mkdir(parents=True)
+        (mdir / f"src/test/java/bench/{m}").mkdir(parents=True)
+        (mdir / "src/main/resources").mkdir(parents=True)
+
+        deps = []
+        if m in SYNTH_LEAVES:
+            deps.append("<dependency><groupId>bench</groupId><artifactId>core</artifactId><version>1.0-SNAPSHOT</version></dependency>")
+        elif m == "app":
+            for lf in SYNTH_LEAVES:
+                deps.append(f"<dependency><groupId>bench</groupId><artifactId>{lf}</artifactId><version>1.0-SNAPSHOT</version></dependency>")
+        deps.append("<dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>")
+
+        (mdir / "pom.xml").write_text(
+            f"""<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>bench</groupId><artifactId>synth-parent</artifactId><version>1.0-SNAPSHOT</version></parent>
+  <artifactId>{m}</artifactId>
+  <dependencies>{"".join(deps)}</dependencies>
+</project>
+"""
+        )
+        (mdir / f"src/main/resources/{m}.properties").write_text(f"module={m}\nversion=1.0\n")
+        for idx in range(12):
+            call = "bench.core.Svc0.compute(x)" if m in SYNTH_LEAVES else "x * 31 + 7"
+            (mdir / f"src/main/java/bench/{m}/Svc{idx}.java").write_text(
+                f"""package bench.{m};
+public class Svc{idx} {{
+    public static int compute(int x) {{
+        int acc = {call};
+        for (int i = 0; i < 50; i++) acc = (acc * 33 + i + {idx}) ^ (acc >>> 3);
+        return acc;
+    }}
+}}
+"""
+            )
+        (mdir / f"src/test/java/bench/{m}/SvcTest.java").write_text(
+            f"""package bench.{m};
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+class SvcTest {{
+    @Test void computesDeterministically() throws Exception {{
+        Thread.sleep(60);
+        int sum = 0;
+        for (int i = 0; i < 200; i++) sum += Svc0.compute(i);
+        assertNotEquals(0, sum);
+    }}
+}}
+"""
+        )
+
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "bench@example.com"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Bench"], cwd=root, check=True)
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init synthetic reactor"], cwd=root, check=True)
+
+
+def run_parallel_worktrees(
+    runner: Runner,
+    base_repo: Path,
+    args: list[str],
+    leaf_files: list[Path],
+    store_dir: Path,
+    jdk: str | None,
+    trials: int,
+) -> dict[str, Any]:
+    tmp_parent = Path(tempfile.mkdtemp(prefix="cb-wt-", dir=short_tmp_root()))
+    worktrees: list[Path] = []
+    try:
+        for idx, rel_file in enumerate(leaf_files):
+            wt = tmp_parent / f"w{idx+1}"
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(wt), "HEAD"],
+                cwd=base_repo,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            ext = wt / ".mvn/extensions.xml"
+            if ext.exists():
+                ext.unlink()
+            worktrees.append(wt)
+
+        def exec_n(n: int, enabled: bool, salt: int) -> dict[str, Any]:
+            for i in range(n):
+                tf = worktrees[i] / leaf_files[i]
+                txt = tf.read_text()
+                txt = re.sub(r"\n\s*static final int BENCH_WT_TAG = \d+;\n", "\n", txt)
+                rb = txt.rfind("}")
+                tf.write_text(txt[:rb] + f"\n  static final int BENCH_WT_TAG = {salt * 100 + i};\n" + txt[rb:])
+
+            env = os.environ.copy()
+            if jdk or runner.default_jdk:
+                env["JAVA_HOME"] = (jdk or runner.default_jdk)  # type: ignore[assignment]
+            env["CACHETERIA_BIN"] = str(runner.engine_bin)
+            env["CACHETERIA_DIR"] = str(store_dir)
+            cmd = [runner.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={runner.ext_jar}"]
+            if not enabled:
+                cmd.append("-Dcacheteria.enabled=false")
+            cmd.extend(args)
+
+            r0 = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+            t0 = time.perf_counter()
+            procs = [
+                (i, time.perf_counter(), subprocess.Popen(cmd, cwd=worktrees[i], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+                for i in range(n)
+            ]
+            walls = []
+            hits = misses = 0
+            for i, st, p in procs:
+                out, _ = p.communicate()
+                walls.append(round(time.perf_counter() - st, 3))
+                if p.returncode != 0:
+                    raise RuntimeError(f"Worktree agent {i+1} failed:\n" + "\n".join(out.splitlines()[-25:]))
+                if m := SUMMARY_RE.search(out):
+                    hits += int(m.group(1))
+                    misses += int(m.group(2))
+            makespan = round(time.perf_counter() - t0, 3)
+            r1 = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+            cpu_s = round((r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime), 2) if (r0 and r1) else 0.0
+            tot = hits + misses
+            return {
+                "n": n,
+                "wall_s": makespan,
+                "mean_agent_s": round(sum(walls) / len(walls), 3),
+                "cpu_s": cpu_s,
+                "hits": hits,
+                "misses": misses,
+                "hit_pct": round(100.0 * hits / tot, 1) if tot else 0.0,
+            }
+
+        out_res: dict[str, Any] = {"warm_cached": {}, "uncached": {}}
+        salt_counter = 1
+        for n in (1, 2, 4, 6):
+            def run_c(n_val=n):
+                nonlocal salt_counter
+                salt_counter += 1
+                return exec_n(n_val, True, salt_counter)
+
+            out_res["warm_cached"][str(n)] = runner.run_median(trials, run_c)
+        for n in (1, 2, 4, 6):
+            out_res["uncached"][str(n)] = runner.run_median(trials, lambda n_val=n: exec_n(n_val, False, 999))
+        return out_res
+    finally:
+        for wt in worktrees:
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=base_repo, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(tmp_parent, ignore_errors=True)
+
+
+def run_ci_simulation(
+    runner: Runner,
+    base_repo: Path,
+    populated_store: Path,
+    args: list[str],
+    leaf_rel: Path,
+    root_java_rel: Path,
+    raw_target_mb: float,
+    jdk: str | None,
+) -> dict[str, Any]:
+    ci_tmp = Path(tempfile.mkdtemp(prefix="cb-ci-", dir=short_tmp_root()))
+    try:
+        ci_store = ci_tmp / "store"
+        shutil.copytree(populated_store, ci_store, ignore=shutil.ignore_patterns("run", "stat", "tmp"))
+        ci_tar = ci_tmp / "store.tar.gz"
+        subprocess.run(["tar", "-czf", str(ci_tar), "-C", str(ci_store), "."], check=True)
+        tar_mb = round(ci_tar.stat().st_size / (1024 * 1024), 2)
+        store_mb = round(dir_size_bytes(ci_store) / (1024 * 1024), 2)
+
+        checkout = ci_tmp / "checkout"
+        subprocess.run(["git", "clone", "-q", str(base_repo), str(checkout)], check=True)
+        ext = checkout / ".mvn/extensions.xml"
+        if ext.exists():
+            ext.unlink()
+
+        docs_pr = runner.run_mvn(checkout, args, ci_store, jdk=jdk, enabled=True, use_daemon=False)
+
+        lf = checkout / leaf_rel
+        orig_l = lf.read_text()
+        rb = orig_l.rfind("}")
+        lf.write_text(orig_l[:rb] + "\n  static final int CI_LEAF_PR = 1;\n" + orig_l[rb:])
+        leaf_pr = runner.run_mvn(checkout, args, ci_store, jdk=jdk, enabled=True, use_daemon=False)
+        lf.write_text(orig_l)
+
+        rf = checkout / root_java_rel
+        orig_r = rf.read_text()
+        rf.write_text(orig_r + "\n// CI formatting comment\n")
+        root_comment_pr = runner.run_mvn(checkout, args, ci_store, jdk=jdk, enabled=True, use_daemon=False)
+
+        return {
+            "raw_target_mb": raw_target_mb,
+            "portable_store_mb": store_mb,
+            "tar_gz_mb": tar_mb,
+            "docs_pr": docs_pr,
+            "leaf_pr": leaf_pr,
+            "root_comment_pr": root_comment_pr,
+        }
+    finally:
+        shutil.rmtree(ci_tmp, ignore_errors=True)
+
+
+def run_synthetic_suite(runner: Runner, trials: int) -> dict[str, Any]:
+    print("[suite:synthetic] Generating 8-module synthetic Maven reactor ...", flush=True)
+    ws = Path(tempfile.mkdtemp(prefix="cb-syn-", dir=short_tmp_root()))
+    store = ws / "store"
+    repo = ws / "repo"
+    repo.mkdir()
+    store.mkdir()
+    args = ["clean", "verify"]
+    try:
+        generate_synthetic_reactor(repo)
+        # Unmeasured warmup so JUnit/Surefire plugins are present in ~/.m2
+        _ = runner.run_mvn(repo, args, store, enabled=False)
+        shutil.rmtree(store)
+        store.mkdir()
+
+        uncached = runner.run_median(trials, lambda: runner.run_mvn(repo, args, store, enabled=False))
+        fp_uncached = fingerprint_outputs(repo)
+        raw_target_mb = round(target_dirs_bytes(repo) / (1024 * 1024), 2)
+
+        def cold_once():
+            shutil.rmtree(store, ignore_errors=True)
+            store.mkdir(parents=True, exist_ok=True)
+            return runner.run_mvn(repo, args, store, enabled=True, use_daemon=False)
+
+        cold = runner.run_median(trials, cold_once)
+        assert_parity("synthetic:cold", fp_uncached, fingerprint_outputs(repo))
+
+        time.sleep(2.2)
+        warm_serve = runner.run_median(trials, lambda: runner.run_mvn(repo, args, store, enabled=True, use_daemon=False))
+        assert_parity("synthetic:warm_serve", fp_uncached, fingerprint_outputs(repo))
+
+        runner.start_daemon(store)
+        try:
+            _ = runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+            warm_daemon = runner.run_median(trials, lambda: runner.run_mvn(repo, args, store, enabled=True, use_daemon=True))
+            assert_parity("synthetic:warm_daemon", fp_uncached, fingerprint_outputs(repo))
+
+            _ = runner.run_mvn(repo, ["-T", "4"] + args, store, enabled=True, use_daemon=True)
+            warm_t4 = runner.run_median(trials, lambda: runner.run_mvn(repo, ["-T", "4"] + args, store, enabled=True, use_daemon=True))
+
+            # Human developer edits
+            core_java = repo / "core/src/main/java/bench/core/Svc0.java"
+            orig_cj = core_java.read_text()
+            c_idx = 0
+
+            def do_comment():
+                nonlocal c_idx
+                c_idx += 1
+                core_java.write_text(orig_cj + f"\n// doc comment {c_idx}\n")
+                try:
+                    return runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+                finally:
+                    core_java.write_text(orig_cj)
+
+            comment_root = runner.run_median(trials, do_comment)
+
+            core_test = repo / "core/src/test/java/bench/core/SvcTest.java"
+            orig_ct = core_test.read_text()
+
+            def do_test():
+                nonlocal c_idx
+                c_idx += 1
+                rb = orig_ct.rfind("}")
+                core_test.write_text(orig_ct[:rb] + f"\n  static final int T_{c_idx} = {c_idx};\n" + orig_ct[rb:])
+                try:
+                    return runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+                finally:
+                    core_test.write_text(orig_ct)
+
+            test_root = runner.run_median(trials, do_test)
+
+            core_res = repo / "core/src/main/resources/core.properties"
+            orig_cr = core_res.read_text()
+
+            def do_res():
+                nonlocal c_idx
+                c_idx += 1
+                core_res.write_text(orig_cr + f"ts={c_idx}\n")
+                try:
+                    return runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+                finally:
+                    core_res.write_text(orig_cr)
+
+            resource_root = runner.run_median(trials, do_res)
+
+            leaf_java = repo / "json/src/main/java/bench/json/Svc0.java"
+            orig_lj = leaf_java.read_text()
+
+            def do_leaf():
+                nonlocal c_idx
+                c_idx += 1
+                rb = orig_lj.rfind("}")
+                leaf_java.write_text(orig_lj[:rb] + f"\n  static final int L_{c_idx} = {c_idx};\n" + orig_lj[rb:])
+                try:
+                    return runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+                finally:
+                    leaf_java.write_text(orig_lj)
+
+            leaf_edit = runner.run_median(trials, do_leaf)
+
+            # Re-warm clean HEAD before worktree scaling
+            _ = runner.run_mvn(repo, args, store, enabled=True, use_daemon=True)
+            leaf_files = [Path(f"{m}/src/main/java/bench/{m}/Svc0.java") for m in SYNTH_LEAVES]
+            ai_worktrees = run_parallel_worktrees(runner, repo, args, leaf_files, store, None, trials)
+        finally:
+            runner.stop_daemon(store)
+
+        ci_sim = run_ci_simulation(
+            runner,
+            repo,
+            store,
+            args,
+            Path("util/src/main/java/bench/util/Svc0.java"),
+            Path("core/src/main/java/bench/core/Svc0.java"),
+            raw_target_mb,
+            None,
+        )
+        store_mb = round(dir_size_bytes(store) / (1024 * 1024), 2)
+        print(
+            f"[suite:synthetic] PASS parity verified | uncached={uncached['wall_s']}s -> warm={warm_daemon['wall_s']}s "
+            f"({uncached['wall_s']/max(0.01, warm_daemon['wall_s']):.2f}x) | N=6 AI={ai_worktrees['warm_cached']['6']['wall_s']}s vs {ai_worktrees['uncached']['6']['wall_s']}s",
+            flush=True,
+        )
+        return {
+            "uncached": uncached,
+            "cold": cold,
+            "warm_serve": warm_serve,
+            "warm_daemon": warm_daemon,
+            "warm_t4_daemon": warm_t4,
+            "comment_root": comment_root,
+            "test_root": test_root,
+            "resource_root": resource_root,
+            "leaf_edit": leaf_edit,
+            "raw_target_mb": raw_target_mb,
+            "store_mb": store_mb,
+            "ai_worktrees": ai_worktrees,
+            "ci_simulation": ci_sim,
+        }
+    finally:
+        runner.stop_daemon(store)
+        shutil.rmtree(ws, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Pinned Real-World OSS Corpus Suite
+# ---------------------------------------------------------------------------
+def ensure_pinned_clone(name: str, spec: dict[str, Any], cache_dir: Path, host_jdk_major: int) -> tuple[Path, str | None]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    dest = cache_dir / f"{name}-{spec['sha'][:10]}"
+    if not (dest / ".git").exists():
+        print(f"[oss:{name}] Fetching {spec['repo']} @ {spec['sha'][:12]} ...", flush=True)
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
+        subprocess.run(["git", "remote", "add", "origin", spec["repo"]], cwd=dest, check=True)
+        subprocess.run(["git", "fetch", "--depth", "1", "origin", spec["sha"]], cwd=dest, check=True)
+        subprocess.run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=dest, check=True)
+
+    subprocess.run(["git", "checkout", "--", "."], cwd=dest, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["git", "clean", "-fd", "-e", "target", "-e", "*/target"],
+        cwd=dest,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    jdk_override: str | None = None
+    if name == "feign":
+        jdk25, maj25 = detect_jdk(25)
+        if jdk25 and maj25 >= 24:
+            jdk_override = jdk25
+        elif host_jdk_major < 24:
+            jvm_cfg = dest / ".mvn/jvm.config"
+            if jvm_cfg.exists():
+                jvm_cfg.write_text(jvm_cfg.read_text().replace("--sun-misc-unsafe-memory-access=allow", ""))
+    return dest, jdk_override
+
+
+def run_oss_suite(runner: Runner, selected: list[str], cache_dir: Path, trials: int, host_jdk_major: int) -> dict[str, Any]:
+    oss_out: dict[str, Any] = {}
+    for name in selected:
+        spec = PINNED_OSS[name]
+        repo_dir, jdk = ensure_pinned_clone(name, spec, cache_dir, host_jdk_major)
+        args = list(spec["args"])
+        store = Path(tempfile.mkdtemp(prefix=f"cb-{name[:6]}-", dir=short_tmp_root()))
+        try:
+            print(f"[oss:{name}] Warming ~/.m2 and running {trials} trial(s) ...", flush=True)
+            _ = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=False)
+            shutil.rmtree(store)
+            store.mkdir()
+
+            uncached = runner.run_median(trials, lambda: runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=False))
+            fp_unc = fingerprint_outputs(repo_dir)
+            raw_mb = round(target_dirs_bytes(repo_dir) / (1024 * 1024), 2)
+
+            def cold_run():
+                shutil.rmtree(store, ignore_errors=True)
+                store.mkdir(parents=True, exist_ok=True)
+                return runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=False)
+
+            cold = runner.run_median(trials, cold_run)
+            assert_parity(f"{name}:cold", fp_unc, fingerprint_outputs(repo_dir))
+
+            time.sleep(2.2)
+            warm_serve = runner.run_median(trials, lambda: runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=False))
+            assert_parity(f"{name}:warm_serve", fp_unc, fingerprint_outputs(repo_dir))
+
+            runner.start_daemon(store)
+            extra: dict[str, Any] = {}
+            try:
+                _ = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                warm_daemon = runner.run_median(trials, lambda: runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True))
+                assert_parity(f"{name}:warm_daemon", fp_unc, fingerprint_outputs(repo_dir))
+
+                if name == "jsoup":
+                    jf = repo_dir / "src/main/java/org/jsoup/Jsoup.java"
+                    orig_j = jf.read_text()
+                    jf.write_text(orig_j + "\n// audit comment\n")
+                    extra["comment_edit"] = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                    jf.write_text(orig_j)
+
+                    tf = repo_dir / "src/test/java/org/jsoup/JsoupTest.java"
+                    orig_t = tf.read_text()
+                    rb = orig_t.rfind("}")
+                    tf.write_text(orig_t[:rb] + "\n  static final int AUDIT_T = 1;\n" + orig_t[rb:])
+                    extra["test_edit"] = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                    tf.write_text(orig_t)
+
+                if name == "feign":
+                    cj = repo_dir / "core/src/main/java/feign/Feign.java"
+                    orig_c = cj.read_text()
+                    cj.write_text(orig_c + "\n// audit root comment\n")
+                    extra["comment_root"] = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                    cj.write_text(orig_c)
+
+                    lj = repo_dir / "jackson/src/main/java/feign/jackson/JacksonIteratorDecoder.java"
+                    orig_l = lj.read_text()
+                    rb = orig_l.rfind("}")
+                    lj.write_text(orig_l[:rb] + "\n  static final int AUDIT_LEAF = 7;\n" + orig_l[rb:])
+                    extra["leaf_edit"] = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                    lj.write_text(orig_l)
+
+                    _ = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=True, use_daemon=True)
+                    feign_leaves = [
+                        Path("gson/src/main/java/feign/gson/GsonDecoder.java"),
+                        Path("jackson/src/main/java/feign/jackson/JacksonIteratorDecoder.java"),
+                        Path("java11/src/main/java/feign/http2client/Http2Client.java"),
+                        Path("mock/src/main/java/feign/mock/VerificationAssertionError.java"),
+                        Path("slf4j/src/main/java/feign/slf4j/Slf4jLogger.java"),
+                        Path("fastjson2/src/main/java/feign/fastjson2/Fastjson2Encoder.java"),
+                    ]
+                    extra["ai_worktrees"] = run_parallel_worktrees(runner, repo_dir, args, feign_leaves, store, jdk, trials)
+            finally:
+                runner.stop_daemon(store)
+
+            if name == "feign":
+                extra["ci_simulation"] = run_ci_simulation(
+                    runner,
+                    repo_dir,
+                    store,
+                    args,
+                    Path("gson/src/main/java/feign/gson/GsonDecoder.java"),
+                    Path("core/src/main/java/feign/Feign.java"),
+                    raw_mb,
+                    jdk,
+                )
+
+            store_mb = round(dir_size_bytes(store) / (1024 * 1024), 2)
+            sp = uncached["wall_s"] / max(0.01, warm_daemon["wall_s"])
+            print(
+                f"[oss:{name}] PASS parity verified | uncached={uncached['wall_s']}s -> warm={warm_daemon['wall_s']}s "
+                f"({sp:.2f}x, {warm_daemon['hit_pct']}% hits) | store={store_mb}MB",
+                flush=True,
+            )
+            oss_out[name] = {
+                "sha": spec["sha"],
+                "category": spec["category"],
+                "uncached": uncached,
+                "cold": cold,
+                "warm_serve": warm_serve,
+                "warm_daemon": warm_daemon,
+                "raw_target_mb": raw_mb,
+                "store_mb": store_mb,
+                **extra,
+            }
+        finally:
+            runner.stop_daemon(store)
+            subprocess.run(["git", "checkout", "--", "."], cwd=repo_dir, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            shutil.rmtree(store, ignore_errors=True)
+    return oss_out
+
+
+# ---------------------------------------------------------------------------
+# Baseline Comparison & HTML / PDF Report Rendering
+# ---------------------------------------------------------------------------
+def flatten_metrics(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    flat: dict[str, dict[str, Any]] = {}
+    if syn := doc.get("synthetic"):
+        for k in ("uncached", "cold", "warm_serve", "warm_daemon", "warm_t4_daemon", "comment_root", "test_root", "resource_root", "leaf_edit"):
+            if k in syn:
+                flat[f"synthetic.{k}"] = syn[k]
+        for n in ("1", "2", "4", "6"):
+            if n in syn.get("ai_worktrees", {}).get("warm_cached", {}):
+                flat[f"synthetic.ai_warm_n{n}"] = syn["ai_worktrees"]["warm_cached"][n]
+    for proj, pdata in doc.get("oss", {}).items():
+        for k in ("uncached", "cold", "warm_serve", "warm_daemon", "comment_edit", "test_edit", "comment_root", "leaf_edit"):
+            if k in pdata:
+                flat[f"oss.{proj}.{k}"] = pdata[k]
+        for n in ("1", "2", "4", "6"):
+            if n in pdata.get("ai_worktrees", {}).get("warm_cached", {}):
+                flat[f"oss.{proj}.ai_warm_n{n}"] = pdata["ai_worktrees"]["warm_cached"][n]
+    return flat
+
+
+def format_comparison_markdown(baseline: dict[str, Any], current: dict[str, Any]) -> str:
+    b_flat = flatten_metrics(baseline)
+    c_flat = flatten_metrics(current)
+    common = [k for k in c_flat if k in b_flat]
+    b_sha = baseline.get("host", {}).get("git_commit", "baseline")
+    c_sha = current.get("host", {}).get("git_commit", "current")
+
+    lines = [
+        f"## Cacheteria Performance Audit Delta (`{b_sha}` → `{c_sha}`)",
+        "",
+        "| Scenario | Base Wall (s) | New Wall (s) | Δ Wall | Base CPU (s) | New CPU (s) | Hits (%) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for k in common:
+        bw = b_flat[k]["wall_s"]
+        cw = c_flat[k]["wall_s"]
+        pct = ((cw - bw) / bw * 100.0) if bw > 0 else 0.0
+        sign = "+" if pct > 0 else ""
+        bc = b_flat[k].get("cpu_s", 0.0)
+        cc = c_flat[k].get("cpu_s", 0.0)
+        hp = c_flat[k].get("hit_pct", 0)
+        lines.append(f"| `{k}` | {bw:.3f}s | {cw:.3f}s | **{sign}{pct:.1f}%** | {bc:.2f}s | {cc:.2f}s | {hp}% |")
+    return "\n".join(lines)
+
+
+def find_chrome() -> str | None:
+    candidates = [
+        os.environ.get("CHROME_BIN"),
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
+    ]
+    for c in candidates:
+        if c and Path(c).exists():
+            return c
+    return None
+
+
+def render_html_report(current: dict[str, Any], baseline: dict[str, Any] | None = None) -> str:
+    esc = lambda s: html.escape(str(s))
+    c_flat = flatten_metrics(current)
+    b_flat = flatten_metrics(baseline) if baseline else {}
+
+    # Build vector SVG bar chart for all measured scenarios
+    keys = list(c_flat.keys())
+    row_h = 24
+    H = max(140, 52 + len(keys) * row_h)
+    W = 760
+    lx, pw = 225, 420
+    max_v = max([1.0] + [c_flat[k]["wall_s"] for k in keys] + [b_flat[k]["wall_s"] for k in keys if k in b_flat]) * 1.12
+
+    svg = [
+        f'<svg viewBox="0 0 {W} {H}" width="100%" xmlns="http://www.w3.org/2000/svg" '
+        'font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">',
+        f'<rect width="{W}" height="{H}" rx="8" fill="#fafbfc" stroke="#d0d7de"/>',
+        '<text x="16" y="22" font-size="11" font-weight="700" fill="#1f2328">Scenario Wall-Clock Latency (s)</text>',
+    ]
+    if baseline:
+        svg.append('<rect x="500" y="12" width="10" height="10" rx="2" fill="#94a3b8"/>')
+        svg.append('<text x="514" y="21" font-size="8.8" fill="#57606a">Baseline</text>')
+        svg.append('<rect x="575" y="12" width="10" height="10" rx="2" fill="#0969da"/>')
+        svg.append('<text x="589" y="21" font-size="8.8" fill="#57606a">Current</text>')
+
+    for i in range(5):
+        tv = (max_v * i) / 4.0
+        tx = lx + (tv / max_v) * pw
+        svg.append(f'<line x1="{tx:.1f}" y1="34" x2="{tx:.1f}" y2="{H-18}" stroke="#eaeef2"/>')
+        svg.append(f'<text x="{tx:.1f}" y="{H-6}" font-size="8.3" fill="#57606a" text-anchor="middle">{tv:.1f}s</text>')
+
+    for idx, k in enumerate(keys):
+        y = 38 + idx * row_h
+        cw = c_flat[k]["wall_s"]
+        svg.append(f'<text x="{lx-8}" y="{y+13}" font-size="8.8" font-weight="600" fill="#24292f" text-anchor="end">{esc(k)}</text>')
+        if k in b_flat:
+            bw = b_flat[k]["wall_s"]
+            w_b = (bw / max_v) * pw
+            w_c = (cw / max_v) * pw
+            col = "#1a7f37" if cw <= bw else "#cf222e"
+            svg.append(f'<rect x="{lx}" y="{y+2}" width="{w_b:.1f}" height="7.5" rx="2" fill="#94a3b8"/>')
+            svg.append(f'<rect x="{lx}" y="{y+10.5}" width="{w_c:.1f}" height="8.5" rx="2" fill="{col}"/>')
+            delta = ((cw - bw) / bw * 100.0) if bw > 0 else 0.0
+            svg.append(
+                f'<text x="{lx + max(w_b, w_c) + 6:.1f}" y="{y+15}" font-size="8.3" font-weight="700" fill="{col}">'
+                f'{bw:.2f}s → {cw:.2f}s ({delta:+.1f}%)</text>'
+            )
+        else:
+            w_c = (cw / max_v) * pw
+            col = "#6e7781" if "uncached" in k else "#0969da"
+            svg.append(f'<rect x="{lx}" y="{y+4}" width="{w_c:.1f}" height="12" rx="3" fill="{col}"/>')
+            svg.append(
+                f'<text x="{lx + w_c + 6:.1f}" y="{y+13.5}" font-size="8.4" font-weight="700" fill="#24292f">'
+                f'{cw:.2f}s ({c_flat[k].get("hit_pct", 0)}% hits)</text>'
+            )
+    svg.append("</svg>")
+
+    trs = []
+    for k in keys:
+        cur = c_flat[k]
+        base_cell = delta_cell = "—"
+        if k in b_flat:
+            bw = b_flat[k]["wall_s"]
+            base_cell = f"{bw:.3f}s"
+            d = ((cur["wall_s"] - bw) / bw * 100.0) if bw > 0 else 0.0
+            delta_cell = f"{d:+.1f}%"
+        trs.append(
+            f"<tr><td class='mono'>{esc(k)}</td><td class='num'>{base_cell}</td>"
+            f"<td class='num'><strong>{cur['wall_s']:.3f}s</strong></td><td class='num'>{delta_cell}</td>"
+            f"<td class='num'>{cur.get('cpu_s', 0.0):.2f}s</td><td class='num'>{cur.get('lookup_ms', 0.0):.1f}ms</td>"
+            f"<td class='num'>{cur.get('hit_pct', 0)}%</td></tr>"
+        )
+
+    host = current.get("host", {})
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><title>Cacheteria Performance Audit</title>
+<style>
+  @page {{ size: A4 portrait; margin: 13mm 14mm; }}
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 9.2pt; color: #1f2328; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+  .hero {{ background: linear-gradient(135deg, #0d1117, #0969da); color: #fff; padding: 15px 20px; border-radius: 8px; margin-bottom: 12px; }}
+  .hero h1 {{ margin: 0 0 4px 0; font-size: 15.5pt; }}
+  .hero p {{ margin: 0; font-size: 8.6pt; opacity: 0.9; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 8pt; margin-top: 10px; }}
+  th {{ background: #0d1117; color: #fff; padding: 5px 6px; text-align: left; }}
+  td {{ padding: 4px 6px; border-bottom: 1px solid #e5e7eb; }}
+  td.num, th.num {{ text-align: right; }}
+  .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
+</style></head><body>
+<div class="hero">
+  <h1>Cacheteria Performance &amp; Parity Audit</h1>
+  <p>Commit: <strong>{esc(host.get('git_commit', ''))}</strong> · Host: {esc(host.get('os', ''))} {esc(host.get('arch', ''))} ({esc(host.get('cpu_count', ''))} cores) · {esc(host.get('maven', ''))} · {esc(host.get('timestamp_utc', ''))}</p>
+</div>
+{"\n".join(svg)}
+<table>
+  <thead><tr><th>Scenario</th><th class="num">Baseline</th><th class="num">Current</th><th class="num">Δ Wall</th><th class="num">CPU-s</th><th class="num">Lookup</th><th class="num">Hits</th></tr></thead>
+  <tbody>{"".join(trs)}</tbody>
+</table>
+</body></html>
+"""
+
+
+def run_single_checkout(checkout: Path, args: argparse.Namespace, mvn_bin: str, jdk_home: str | None, jdk_major: int) -> dict[str, Any]:
+    if args.no_build:
+        exe = "cacheteria.exe" if os.name == "nt" else "cacheteria"
+        engine_bin = checkout / "engine/target/release" / exe
+        jars = [j for j in sorted((checkout / "maven-extension/target").glob("cacheteria-maven-extension-*.jar")) if not j.name.endswith(("-sources.jar", "-javadoc.jar"))]
+        if not engine_bin.exists() or not jars:
+            engine_bin, ext_jar = build_cacheteria(checkout, mvn_bin, jdk_home)
+        else:
+            ext_jar = jars[0]
+    else:
+        engine_bin, ext_jar = build_cacheteria(checkout, mvn_bin, jdk_home)
+
+    runner = Runner(mvn_bin, engine_bin, ext_jar, jdk_home)
+    doc: dict[str, Any] = {
+        "schema_version": 1,
+        "suite": args.suite,
+        "trials": args.trials,
+        "host": host_metadata(mvn_bin, jdk_home, checkout),
+    }
+    if args.suite in ("synthetic", "all"):
+        doc["synthetic"] = run_synthetic_suite(runner, args.trials)
+    if args.suite in ("oss", "all"):
+        selected = [p.strip() for p in args.projects.split(",") if p.strip()]
+        unknown = [p for p in selected if p not in PINNED_OSS]
+        if unknown:
+            raise ValueError(f"Unknown --projects {unknown}; choose from {list(PINNED_OSS)}")
+        doc["oss"] = run_oss_suite(runner, selected, Path(args.cache_repos_dir), args.trials, jdk_major)
+    return doc
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Run reproducible Cacheteria performance & parity benchmarks.")
+    ap.add_argument("--suite", choices=["synthetic", "oss", "all"], default="synthetic", help="Benchmark suite to run (default: synthetic; use 'all' for full OSS audit)")
+    ap.add_argument("--projects", default=",".join(PINNED_OSS.keys()), help="Comma-separated OSS projects when --suite is oss/all")
+    ap.add_argument("--trials", type=int, default=1, help="Timed trials per scenario; records median when >1")
+    ap.add_argument("--cache-repos-dir", default=str(Path(tempfile.gettempdir()) / "cacheteria-bench-repos"), help="Directory for cached pinned OSS clones")
+    ap.add_argument("--no-build", action="store_true", help="Reuse existing release binary & packaged extension JAR if present")
+    ap.add_argument("--save-baseline", metavar="JSON_PATH", help="Write portable benchmark results JSON to this path")
+    ap.add_argument("--compare", metavar="BASELINE_JSON", help="Compare current results against a saved baseline JSON")
+    ap.add_argument("--ab", nargs="+", metavar="GIT_REF", help="Back-to-back A/B run: `<base-ref>` (vs working tree) or `<base-ref> <candidate-ref>`")
+    ap.add_argument("--markdown", metavar="MD_PATH", help="Write Markdown comparison summary to this path")
+    ap.add_argument("--html", metavar="HTML_PATH", help="Write self-contained HTML + SVG report")
+    ap.add_argument("--pdf", metavar="PDF_PATH", help="Render PDF report via headless Chrome/Chromium")
+    args = ap.parse_args()
+
+    mvn_bin = find_mvn()
+    jdk_home, jdk_major = detect_jdk(21)
+
+    baseline_doc: dict[str, Any] | None = None
+    if args.ab:
+        if len(args.ab) > 2:
+            ap.error("--ab accepts 1 or 2 git refs: <base-ref> [candidate-ref]")
+        base_ref = args.ab[0]
+        cand_ref = args.ab[1] if len(args.ab) == 2 else None
+        ab_tmp = Path(tempfile.mkdtemp(prefix="cb-ab-", dir=short_tmp_root()))
+        try:
+            base_wt = ab_tmp / "base"
+            subprocess.run(["git", "worktree", "add", "--detach", str(base_wt), base_ref], cwd=REPO_ROOT, check=True)
+            args_forced_build = argparse.Namespace(**{**vars(args), "no_build": False})
+            print(f"=== Running A/B Baseline Ref: {base_ref} ===", flush=True)
+            baseline_doc = run_single_checkout(base_wt, args_forced_build, mvn_bin, jdk_home, jdk_major)
+
+            if cand_ref:
+                cand_wt = ab_tmp / "cand"
+                subprocess.run(["git", "worktree", "add", "--detach", str(cand_wt), cand_ref], cwd=REPO_ROOT, check=True)
+                print(f"=== Running A/B Candidate Ref: {cand_ref} ===", flush=True)
+                current_doc = run_single_checkout(cand_wt, args_forced_build, mvn_bin, jdk_home, jdk_major)
+            else:
+                print("=== Running A/B Candidate: Current Working Tree ===", flush=True)
+                current_doc = run_single_checkout(REPO_ROOT, args_forced_build, mvn_bin, jdk_home, jdk_major)
+        finally:
+            for sub in ("base", "cand"):
+                wt_p = ab_tmp / sub
+                if wt_p.exists():
+                    subprocess.run(["git", "worktree", "remove", "--force", str(wt_p)], cwd=REPO_ROOT, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            shutil.rmtree(ab_tmp, ignore_errors=True)
+    else:
+        if args.compare:
+            baseline_doc = json.loads(Path(args.compare).read_text())
+        current_doc = run_single_checkout(REPO_ROOT, args, mvn_bin, jdk_home, jdk_major)
+
+    if args.save_baseline:
+        out_p = Path(args.save_baseline)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(current_doc, indent=2) + "\n")
+        print(f"[saved] Wrote benchmark results to {out_p}", flush=True)
+
+    if baseline_doc:
+        md = format_comparison_markdown(baseline_doc, current_doc)
+        print("\n" + md + "\n", flush=True)
+        if args.markdown:
+            Path(args.markdown).write_text(md + "\n")
+
+    if args.html or args.pdf:
+        html_str = render_html_report(current_doc, baseline_doc)
+        if args.html:
+            hp = Path(args.html)
+            hp.parent.mkdir(parents=True, exist_ok=True)
+            hp.write_text(html_str)
+            print(f"[report] Wrote HTML report to {hp}", flush=True)
+        if args.pdf:
+            chrome = find_chrome()
+            if not chrome:
+                raise RuntimeError("Could not find Chrome/Chromium for --pdf; set CHROME_BIN or use --html")
+            pp = Path(args.pdf)
+            pp.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", suffix=".html", dir=short_tmp_root(), delete=False, encoding="utf-8") as tf:
+                tf.write(html_str)
+                tmp_html = Path(tf.name)
+            tmp_html.chmod(0o644)
+            try:
+                subprocess.run(
+                    [chrome, "--headless=new", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={pp}", f"file://{tmp_html}"],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            finally:
+                tmp_html.unlink(missing_ok=True)
+            print(f"[report] Wrote PDF report to {pp} ({pp.stat().st_size} bytes)", flush=True)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
