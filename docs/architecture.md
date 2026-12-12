@@ -26,25 +26,50 @@ the current classpath and files. Running any mojo discards this context.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
 per eligible lookup, separately from the Rust engine timings.
 
-Only compiler compile/testCompile and Surefire test are eligible. Other goals
-always run. Maven execution errors propagate; failed executions are never saved.
+Only Maven 3.x compiler `compile`/`testCompile` and Surefire `test` are eligible.
+Other goals always run. Compilation evaluates the mojo's effective source roots,
+output directory (including `multiReleaseOutput` `META-INF/versions/<release>`
+overlays) and generated-sources directory, and bypasses the cache if the output
+directory already contains class files or uses unsupported flags (`failOnError=false`,
+non-`javac` compilers, custom executables or path-altering `compilerArgs`).
+Compiler hits replay completed lifecycle phases, module-local artifact directory
+bindings and generated-source-root registrations so downstream reactor modules
+and packaging plugins observe the same `MavenProject` state as an uncached run.
+Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
+JaCoCo agent or parameterized `-javaagent` is active, when `testFailureIgnore=true`
+or `forkCount=0`, or when `additionalClasspathDependencies`, `dependenciesToScan`
+or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
+failed executions are never saved, and `save` re-verifies that inputs did not
+mutate while the mojo ran.
 
 ## Keys and portability
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
-execution ID. BLAKE3 hashes that identity and named components:
+execution ID. BLAKE3 (`cacheteria-v2`) hashes that identity and named components:
 
-- Plugin coordinates, version and goal.
-- Dependency preparation mode (`maven-plan-v1`), invalidating keys computed
-  under the older all-scopes artifact filter.
-- JVM vendor/version and OS/architecture.
-- Evaluated effective mojo configuration. Known checkout, reactor root,
-  Maven repository and home paths become placeholders.
-- Source-root content, with relative paths.
-- Ordered classpath content. JAR entries are sorted and hashed by name/content;
-  archive timestamps and compression do not affect the key.
+- Plugin coordinates, version, goal and resolved plugin classpath.
+- Dependency preparation mode (`maven-plan-v2`).
+- JVM vendor/version and OS/architecture, or the resolved Maven JDK toolchain's
+  `release` metadata when a toolchain is active.
+- Project version for JPMS compilations containing `module-info.java`.
+- Evaluated effective mojo configuration (including `default-value` fallbacks,
+  sorted maps, XML attributes and Surefire `@{...}` interpolation), plus
+  promoted Maven user properties for Surefire. Known module, reactor root,
+  Maven repository and home paths become boundary-checked placeholders.
+- Source-root content (including `lombok.config` and Surefire filter/property
+  files), plus pre-existing output resources when annotation processors are
+  configured.
+- Resolved `annotationProcessorPaths` artifacts when configured.
+- Ordered classpath content (including Surefire `additionalClasspathElements`
+  and option-free `-javaagent` JARs). JAR entries (including directory entries
+  and duplicates) are sorted and hashed by name/content; archive timestamps,
+  compression, unsigned `Bnd-LastModified` headers in `META-INF/MANIFEST.MF` and
+  leading `#` comments in `META-INF/maven/<g>/<a>/pom.properties` do not affect
+  the key.
 
-Rust memoizes file hashes by path, size and mtime within the build process.
+Rust memoizes file and archive hashes in-process by path and metadata stamp
+(parallelizing cold file and archive hashing) and caches content-addressed
+raw-JAR-to-normalized-JAR digests under `jar/` across Maven invocations.
 Checkout path and git branch names are not inputs; source changes still are.
 This is whole-output hashing, not public-signature/ABI hashing.
 
@@ -59,21 +84,26 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 | Directory | Contents |
 |---|---|
 | `cas/` | Sharded BLAKE3-addressed, zstd-compressed output blobs |
-| `ac/` | Action manifests: identity, key, components and file metadata |
+| `ac/` | Action manifests: identity, key, components, file metadata and replayed Maven state |
 | `idx/` | Last key/components per identity, for miss explanations |
+| `jar/` | Content-addressed raw-archive to normalized-entry digest index |
 | `tmp/` | Unique per-process staging files for atomic rename |
 
 Writes use temporary files and rename so readers do not observe partial files.
-Restores check blob content hashes. Entries contain module-relative output paths.
+Restores validate relative paths and verify all blob content hashes before
+modifying destination files, removing corrupt blobs automatically. Entries
+contain module-relative output paths.
 For actions with at most 8 MiB of uncompressed output, the engine reads and
-verifies all blobs before writing any files. This avoids a separate existence
-check per blob. Larger actions retain the existence preflight and decode files
-as they are written, bounding temporary memory use.
-Only files produced/changed since the pre-execution snapshot are saved.
-Files outside the module are not captured.
+verifies all blobs in memory before writing any files. Larger actions run a
+parallel verification preflight first and decode files as they are written,
+bounding peak memory while avoiding partial restores.
+Only files produced/changed since the pre-execution snapshot are saved;
+outputs outside the module or symlinks fail the save rather than being silently
+omitted.
 
 GC evicts manifests by recency to meet the blob budget and sweeps unreferenced
-blobs older than a grace period. This is not a transactional storage engine:
+blobs and stale temporary files older than a grace period. This is not a
+transactional storage engine:
 GC grace is best-effort protection, not a lease for arbitrary-duration builds.
 Do not run `clear` while builds use the store. The shared store is a performance
 optimization for trusted writers, not an isolation boundary.
@@ -86,9 +116,9 @@ Requests and snapshots are scoped to that process and are not persistent handles
 
 | Operation | Request fields | Successful response |
 |---|---|---|
-| `lookup` | `id`, absolute module `base`, `components` | `hit`, `key`; `files` on hit, `changed` and `first` on miss |
+| `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
-| `save` | `id`, `key`, `base`, `snapshot` | `stored` file count |
+| `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `name`/`paths`, and `classpath` uses `name`/`entries`.

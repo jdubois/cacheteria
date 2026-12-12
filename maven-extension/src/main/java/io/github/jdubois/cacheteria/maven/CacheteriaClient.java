@@ -9,6 +9,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -27,6 +28,7 @@ public class CacheteriaClient {
 
     final AtomicInteger hits = new AtomicInteger();
     final AtomicInteger misses = new AtomicInteger();
+    final AtomicInteger bypassed = new AtomicInteger();
     final AtomicInteger restoredFiles = new AtomicInteger();
 
     private Process process;
@@ -76,27 +78,45 @@ public class CacheteriaClient {
     }
 
     public synchronized Response call(String json) throws IOException {
-        in.write(json);
-        in.write('\n');
-        in.flush();
-        String line = out.readLine();
-        if (line == null) {
-            throw new IOException("cacheteria engine exited");
+        if (process == null || !Boolean.TRUE.equals(enabled)) {
+            throw new IOException("cacheteria engine is not running");
         }
-        Response r = new Response(line);
-        if (r.error != null) {
-            throw new IOException("cacheteria: " + r.error);
+        try {
+            in.write(json);
+            in.write('\n');
+            in.flush();
+            String line = out.readLine();
+            if (line == null) {
+                enabled = false;
+                close();
+                throw new IOException("cacheteria engine exited");
+            }
+            Response r = new Response(line);
+            if (r.error != null) {
+                throw new IOException("cacheteria: " + r.error);
+            }
+            return r;
+        } catch (IOException e) {
+            if (process != null && !process.isAlive()) {
+                enabled = false;
+                close();
+            }
+            throw e;
         }
-        return r;
     }
 
     public synchronized void close() {
         if (process != null) {
             try {
                 in.close();
-                process.waitFor();
-            } catch (IOException | InterruptedException e) {
-                process.destroy();
+                if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                }
+            } catch (IOException e) {
+                process.destroyForcibly();
+            } catch (InterruptedException e) {
+                process.destroyForcibly();
+                Thread.currentThread().interrupt();
             }
             process = null;
         }
@@ -110,35 +130,91 @@ public class CacheteriaClient {
         final String error;
         final int files;
         final int stored;
-        final List<String> changed = new ArrayList<>();
+        final List<String> changed;
+        final List<String> state;
         final long snapshot;
 
         Response(String json) {
-            hit = json.contains("\"hit\":true");
-            first = json.contains("\"first\":true");
-            key = str(json, "key");
             error = str(json, "error");
+            hit = error == null && json.contains("\"hit\":true");
+            first = error == null && json.contains("\"first\":true");
+            key = str(json, "key");
             files = (int) num(json, "files");
             stored = (int) num(json, "stored");
             snapshot = num(json, "snapshot");
-            Matcher m = Pattern.compile("\"changed\":\\[([^]]*)]").matcher(json);
-            if (m.find()) {
-                Matcher s = Pattern.compile("\"([^\"]*)\"").matcher(m.group(1));
-                while (s.find()) {
-                    changed.add(s.group(1));
-                }
-            }
+            changed = strArray(json, "changed");
+            state = strArray(json, "state");
         }
 
         private static String str(String json, String field) {
             Matcher m = Pattern.compile("\"" + field + "\":\"((?:[^\"\\\\]|\\\\.)*)\"")
                     .matcher(json);
-            return m.find() ? m.group(1) : null;
+            return m.find() ? unescape(m.group(1)) : null;
         }
 
         private static long num(String json, String field) {
             Matcher m = Pattern.compile("\"" + field + "\":(\\d+)").matcher(json);
             return m.find() ? Long.parseLong(m.group(1)) : 0;
+        }
+
+        private static List<String> strArray(String json, String field) {
+            List<String> out = new ArrayList<>();
+            String marker = "\"" + field + "\":[";
+            int start = json.indexOf(marker);
+            if (start < 0) {
+                return out;
+            }
+            int i = start + marker.length();
+            while (i < json.length()) {
+                char c = json.charAt(i);
+                if (c == ']') {
+                    break;
+                }
+                if (c == '"') {
+                    StringBuilder raw = new StringBuilder();
+                    i++;
+                    while (i < json.length()) {
+                        char ch = json.charAt(i++);
+                        if (ch == '\\' && i < json.length()) {
+                            raw.append(ch).append(json.charAt(i++));
+                        } else if (ch == '"') {
+                            break;
+                        } else {
+                            raw.append(ch);
+                        }
+                    }
+                    out.add(unescape(raw.toString()));
+                } else {
+                    i++;
+                }
+            }
+            return out;
+        }
+
+        private static String unescape(String s) {
+            StringBuilder out = new StringBuilder(s.length());
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '\\' && i + 1 < s.length()) {
+                    char next = s.charAt(++i);
+                    switch (next) {
+                        case '"', '\\', '/' -> out.append(next);
+                        case 'n' -> out.append('\n');
+                        case 'r' -> out.append('\r');
+                        case 't' -> out.append('\t');
+                        case 'u' -> {
+                            if (i + 4 < s.length()) {
+                                out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            }
+                        }
+                        default -> out.append(next);
+                    }
+                } else {
+                    out.append(c);
+                }
+            }
+            return out.toString();
         }
     }
 
@@ -171,6 +247,17 @@ public class CacheteriaClient {
                 sb.append(',');
             }
             sb.append(q(f.getAbsolutePath()));
+        }
+        return sb.append(']').toString();
+    }
+
+    static String strings(List<String> values) {
+        StringBuilder sb = new StringBuilder("[");
+        for (String v : values) {
+            if (sb.length() > 1) {
+                sb.append(',');
+            }
+            sb.append(q(v));
         }
         return sb.append(']').toString();
     }

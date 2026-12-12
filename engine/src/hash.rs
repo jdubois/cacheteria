@@ -1,10 +1,16 @@
+use crate::store::{FileStamp, Store, par_map};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::{Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 use walkdir::WalkDir;
+
+/// Key namespace; bump whenever key inputs, normalization, or manifest semantics change.
+const KEY_NAMESPACE: &[u8] = b"cacheteria-v2\0";
+/// Archive-digest namespace for the persistent `jar/` store index.
+const ARCHIVE_NAMESPACE: &[u8] = b"cacheteria-archive-v2\0";
 
 /// A named part of a cache key, sent by the Maven extension.
 #[derive(Debug, Clone, Deserialize)]
@@ -14,7 +20,7 @@ pub enum Component {
     Text { name: String, value: String },
     /// Unordered set of files/directories, hashed by path relative to each root.
     Files { name: String, paths: Vec<PathBuf> },
-    /// Ordered classpath: directories are hashed by content, jars by bytes.
+    /// Ordered classpath: directories and archives hashed by normalized content.
     Classpath { name: String, entries: Vec<PathBuf> },
 }
 
@@ -28,41 +34,111 @@ impl Component {
     }
 }
 
-/// Memoizes file hashes by (path, size, mtime) so jars are hashed once per session.
+/// Memoizes file and archive hashes by metadata stamp within a build session, backed by an
+/// optional persistent content-addressed index for archive entries across invocations.
 #[derive(Default)]
 pub struct Hasher {
-    memo: HashMap<PathBuf, (u64, SystemTime, String)>,
+    file_memo: HashMap<PathBuf, (FileStamp, String)>,
+    classpath_file_memo: HashMap<PathBuf, (FileStamp, String)>,
+    archive_memo: HashMap<PathBuf, (FileStamp, String)>,
+    store: Option<Store>,
 }
 
 impl Hasher {
+    pub fn with_store(store: Store) -> Self {
+        Hasher {
+            store: Some(store),
+            ..Self::default()
+        }
+    }
+
+    /// Drop memoized entries under `prefix` after files are restored or saved there.
+    pub fn invalidate_under(&mut self, prefix: &Path) {
+        self.file_memo.retain(|p, _| !p.starts_with(prefix));
+        self.classpath_file_memo
+            .retain(|p, _| !p.starts_with(prefix));
+        self.archive_memo.retain(|p, _| !p.starts_with(prefix));
+    }
+
     pub fn file(&mut self, path: &Path) -> Result<String> {
         let meta = fs::metadata(path)?;
-        let (len, mtime) = (meta.len(), meta.modified()?);
-        if let Some((l, m, h)) = self.memo.get(path)
-            && *l == len
-            && *m == mtime
+        let stamp = FileStamp::from_meta(&meta);
+        if let Some((s, h)) = self.file_memo.get(path)
+            && *s == stamp
         {
             return Ok(h.clone());
         }
-        let mut h = blake3::Hasher::new();
-        h.update_mmap(path)?;
-        let hex = h.finalize().to_hex().to_string();
-        self.memo
-            .insert(path.to_path_buf(), (len, mtime, hex.clone()));
+        let hex = hash_raw_file(path)?;
+        self.file_memo
+            .insert(path.to_path_buf(), (stamp, hex.clone()));
         Ok(hex)
     }
 
     /// Hash a directory tree by relative path + content, so the result is location independent.
     pub fn tree(&mut self, root: &Path) -> Result<String> {
+        self.tree_inner(root, false, &[])
+    }
+
+    fn tree_inner(
+        &mut self,
+        root: &Path,
+        classpath_mode: bool,
+        exclude_dirs: &[PathBuf],
+    ) -> Result<String> {
+        let meta = match fs::metadata(root) {
+            Ok(m) => m,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok("missing".into()),
+            Err(e) => return Err(e.into()),
+        };
         let mut entries = BTreeMap::new();
-        if root.is_file() {
+        if meta.is_file() {
             entries.insert(String::new(), self.file(root)?);
-        } else if root.is_dir() {
-            for e in WalkDir::new(root).follow_links(true) {
+        } else if meta.is_dir() {
+            let mut to_hash = Vec::new();
+            let memo = if classpath_mode {
+                &self.classpath_file_memo
+            } else {
+                &self.file_memo
+            };
+            for e in WalkDir::new(root)
+                .follow_links(true)
+                .into_iter()
+                .filter_entry(|e| {
+                    e.path() == root || !exclude_dirs.iter().any(|ex| e.path().starts_with(ex))
+                })
+            {
                 let e = e?;
                 if e.file_type().is_file() {
                     let rel = rel_path(root, e.path());
-                    entries.insert(rel, self.file(e.path())?);
+                    let m = fs::metadata(e.path())?;
+                    let stamp = FileStamp::from_meta(&m);
+                    if let Some((s, h)) = memo.get(e.path())
+                        && *s == stamp
+                    {
+                        entries.insert(rel, h.clone());
+                    } else {
+                        to_hash.push((e.path().to_path_buf(), rel, stamp));
+                    }
+                }
+            }
+            if !to_hash.is_empty() {
+                let computed = par_map(&to_hash, |(path, rel, _)| {
+                    if classpath_mode && needs_classpath_meta_normalization(rel) {
+                        let data = fs::read(path)?;
+                        let norm = normalize_classpath_metadata(rel, &data);
+                        Ok(blake3::hash(&norm).to_hex().to_string())
+                    } else {
+                        hash_raw_file(path)
+                    }
+                })?;
+                let memo_mut = if classpath_mode {
+                    &mut self.classpath_file_memo
+                } else {
+                    &mut self.file_memo
+                };
+                for ((path, rel, stamp), hex) in to_hash.into_iter().zip(computed) {
+                    memo_mut.insert(path, (stamp, hex.clone()));
+                    entries.insert(rel, hex);
                 }
             }
         } else {
@@ -83,35 +159,18 @@ impl Hasher {
     pub fn archive(&mut self, path: &Path) -> Result<String> {
         let meta = match fs::metadata(path) {
             Ok(m) => m,
-            Err(_) => return Ok("missing".into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok("missing".into()),
+            Err(e) => return Err(e.into()),
         };
-        let memo_key = path.with_extension("jar#entries");
-        let (len, mtime) = (meta.len(), meta.modified()?);
-        if let Some((l, m, h)) = self.memo.get(&memo_key)
-            && *l == len
-            && *m == mtime
+        let stamp = FileStamp::from_meta(&meta);
+        if let Some((s, h)) = self.archive_memo.get(path)
+            && *s == stamp
         {
             return Ok(h.clone());
         }
-        let mut zip = zip::ZipArchive::new(fs::File::open(path)?)?;
-        let mut entries = BTreeMap::new();
-        for i in 0..zip.len() {
-            let mut f = zip.by_index(i)?;
-            if f.is_dir() {
-                continue;
-            }
-            let mut h = blake3::Hasher::new();
-            std::io::copy(&mut f, &mut h)?;
-            entries.insert(f.name()?.to_string(), h.finalize());
-        }
-        let mut h = blake3::Hasher::new();
-        for (k, v) in entries {
-            h.update(k.as_bytes());
-            h.update(&[0]);
-            h.update(v.as_bytes());
-        }
-        let hex = h.finalize().to_hex().to_string();
-        self.memo.insert(memo_key, (len, mtime, hex.clone()));
+        let hex = compute_archive_hash(path, self.store.as_ref())?;
+        self.archive_memo
+            .insert(path.to_path_buf(), (stamp, hex.clone()));
         Ok(hex)
     }
 
@@ -120,6 +179,7 @@ impl Hasher {
         &mut self,
         base: &Path,
         c: &Component,
+        exclude_dirs: &[PathBuf],
     ) -> Result<(String, Vec<(String, String)>)> {
         let mut h = blake3::Hasher::new();
         let mut details = vec![];
@@ -143,11 +203,33 @@ impl Hasher {
                 }
             }
             Component::Classpath { entries, .. } => {
+                // Pre-compute uncached archives in parallel; directories use parallel file hashing.
+                let mut uncached_archives = Vec::new();
                 for p in entries {
-                    let entry = if is_archive(p) {
-                        self.archive(p)?
-                    } else {
-                        self.tree(p)?
+                    if let Ok(meta) = fs::metadata(p)
+                        && is_archive_meta(p, &meta)
+                    {
+                        let stamp = FileStamp::from_meta(&meta);
+                        let cached = self.archive_memo.get(p).is_some_and(|(s, _)| *s == stamp);
+                        if !cached {
+                            uncached_archives.push((p.clone(), stamp));
+                        }
+                    }
+                }
+                if !uncached_archives.is_empty() {
+                    let store = self.store.as_ref();
+                    let computed =
+                        par_map(&uncached_archives, |(p, _)| compute_archive_hash(p, store))?;
+                    for ((p, stamp), hex) in uncached_archives.into_iter().zip(computed) {
+                        self.archive_memo.insert(p, (stamp, hex));
+                    }
+                }
+                for p in entries {
+                    let entry = match fs::metadata(p) {
+                        Ok(meta) if is_archive_meta(p, &meta) => self.archive(p)?,
+                        Ok(_) => self.tree_inner(p, true, exclude_dirs)?,
+                        Err(e) if e.kind() == ErrorKind::NotFound => "missing".into(),
+                        Err(e) => return Err(e.into()),
                     };
                     h.update(entry.as_bytes());
                     h.update(&[0]);
@@ -166,13 +248,23 @@ impl Hasher {
         base: &Path,
         components: &[Component],
     ) -> Result<(String, BTreeMap<String, String>)> {
+        self.key_excluding(id, base, components, &[])
+    }
+
+    pub fn key_excluding(
+        &mut self,
+        id: &str,
+        base: &Path,
+        components: &[Component],
+        exclude_dirs: &[PathBuf],
+    ) -> Result<(String, BTreeMap<String, String>)> {
         let mut parts = BTreeMap::new();
         let mut h = blake3::Hasher::new();
-        h.update(b"cacheteria-v1\0");
+        h.update(KEY_NAMESPACE);
         h.update(id.as_bytes());
         let mut tops = BTreeMap::new();
         for c in components {
-            let (hash, details) = self.component(base, c)?;
+            let (hash, details) = self.component(base, c, exclude_dirs)?;
             for (l, d) in details {
                 parts.insert(format!("{} > {}", c.name(), l), d);
             }
@@ -187,6 +279,163 @@ impl Hasher {
         parts.extend(tops);
         Ok((h.finalize().to_hex().to_string(), parts))
     }
+}
+
+fn hash_raw_file(path: &Path) -> Result<String> {
+    let data = fs::read(path)?;
+    Ok(blake3::hash(&data).to_hex().to_string())
+}
+
+fn compute_archive_hash(path: &Path, store: Option<&Store>) -> Result<String> {
+    let bytes = fs::read(path)?;
+    let mut key_hasher = blake3::Hasher::new();
+    key_hasher.update(ARCHIVE_NAMESPACE);
+    key_hasher.update(&bytes);
+    let raw_key = key_hasher.finalize().to_hex().to_string();
+    if let Some(s) = store
+        && let Some(cached) = s.get_jar_hash(&raw_key)
+    {
+        return Ok(cached);
+    }
+    let hex = hash_archive_bytes(&bytes)?;
+    if let Some(s) = store {
+        s.put_jar_hash(&raw_key, &hex).ok();
+    }
+    Ok(hex)
+}
+
+fn hash_archive_bytes(bytes: &[u8]) -> Result<String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut signed = false;
+    for i in 0..zip.len() {
+        let f = zip.by_index_raw(i)?;
+        if is_signature_entry(&f.name()?) {
+            signed = true;
+            break;
+        }
+    }
+    let mut entries: BTreeMap<String, Vec<(bool, [u8; 32])>> = BTreeMap::new();
+    let mut buf = Vec::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i)?;
+        let name = f.name()?.into_owned();
+        if f.is_dir() {
+            entries.entry(name).or_default().push((true, [0u8; 32]));
+            continue;
+        }
+        buf.clear();
+        f.read_to_end(&mut buf)?;
+        let digest = if !signed && needs_classpath_meta_normalization(&name) {
+            let norm = normalize_classpath_metadata(&name, &buf);
+            *blake3::hash(&norm).as_bytes()
+        } else {
+            *blake3::hash(&buf).as_bytes()
+        };
+        entries.entry(name).or_default().push((false, digest));
+    }
+    let mut h = blake3::Hasher::new();
+    for (k, occurrences) in entries {
+        h.update(k.as_bytes());
+        h.update(&[0]);
+        h.update(&(occurrences.len() as u64).to_le_bytes());
+        for (is_dir, digest) in occurrences {
+            h.update(&[u8::from(is_dir)]);
+            h.update(&digest);
+        }
+    }
+    Ok(h.finalize().to_hex().to_string())
+}
+
+fn is_signature_entry(name: &str) -> bool {
+    if let Some(rest) = name.strip_prefix("META-INF/")
+        && !rest.contains('/')
+    {
+        let upper = rest.to_ascii_uppercase();
+        return upper.ends_with(".SF")
+            || upper.ends_with(".RSA")
+            || upper.ends_with(".DSA")
+            || upper.ends_with(".EC");
+    }
+    false
+}
+
+fn is_pom_properties_path(rel_path: &str) -> bool {
+    let parts: Vec<&str> = rel_path.split('/').collect();
+    parts.len() == 5
+        && parts[0] == "META-INF"
+        && parts[1] == "maven"
+        && !parts[2].is_empty()
+        && !parts[3].is_empty()
+        && parts[4] == "pom.properties"
+}
+
+fn needs_classpath_meta_normalization(rel_path: &str) -> bool {
+    rel_path == "META-INF/MANIFEST.MF" || is_pom_properties_path(rel_path)
+}
+
+/// Normalize only non-semantic build timestamps injected by `maven-bundle-plugin`
+/// (`Bnd-LastModified: <epoch-ms>`) and `maven-archiver` (leading `#` header comments in
+/// `META-INF/maven/<g>/<a>/pom.properties`), preserving header presence and all semantic fields.
+fn normalize_classpath_metadata<'a>(rel_path: &str, data: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return std::borrow::Cow::Borrowed(data);
+    };
+    if rel_path == "META-INF/MANIFEST.MF" {
+        if !text.contains("Bnd-LastModified: ") {
+            return std::borrow::Cow::Borrowed(data);
+        }
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut out = String::with_capacity(text.len());
+        let mut in_main_section = true;
+        let mut replaced = 0usize;
+        for (idx, &line) in lines.iter().enumerate() {
+            if line == "\n" || line == "\r\n" {
+                in_main_section = false;
+            }
+            if in_main_section && let Some(rest) = line.strip_prefix("Bnd-LastModified: ") {
+                let next_is_continuation = lines.get(idx + 1).is_some_and(|n| n.starts_with(' '));
+                let (digits, eol) = if let Some(d) = rest.strip_suffix("\r\n") {
+                    (d, "\r\n")
+                } else if let Some(d) = rest.strip_suffix('\n') {
+                    (d, "\n")
+                } else {
+                    (rest, "")
+                };
+                if !next_is_continuation
+                    && (1..=19).contains(&digits.len())
+                    && digits.bytes().all(|b| b.is_ascii_digit())
+                {
+                    replaced += 1;
+                    out.push_str("Bnd-LastModified: 0");
+                    out.push_str(eol);
+                    continue;
+                }
+                return std::borrow::Cow::Borrowed(data);
+            }
+            out.push_str(line);
+        }
+        if replaced == 1 {
+            return std::borrow::Cow::Owned(out.into_bytes());
+        }
+        return std::borrow::Cow::Borrowed(data);
+    }
+    if is_pom_properties_path(rel_path) {
+        let mut out = String::with_capacity(text.len());
+        let mut in_leading_comments = true;
+        let mut stripped_any = false;
+        for line in text.split_inclusive('\n') {
+            if in_leading_comments && line.starts_with('#') {
+                stripped_any = true;
+                continue;
+            }
+            in_leading_comments = false;
+            out.push_str(line);
+        }
+        if stripped_any {
+            return std::borrow::Cow::Owned(out.into_bytes());
+        }
+    }
+    std::borrow::Cow::Borrowed(data)
 }
 
 /// Human-readable, location-independent name for a classpath entry or source root.
@@ -204,12 +453,16 @@ fn label(base: &Path, p: &Path) -> String {
     parts[parts.len().saturating_sub(3)..].join("/")
 }
 
-fn is_archive(p: &Path) -> bool {
-    p.is_file()
+fn is_archive_meta(p: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_file()
         && matches!(
             p.extension().and_then(|e| e.to_str()),
             Some("jar" | "zip" | "war")
         )
+}
+
+fn is_archive(p: &Path) -> bool {
+    fs::metadata(p).is_ok_and(|m| is_archive_meta(p, &m))
 }
 
 pub fn rel_path(root: &Path, p: &Path) -> String {
@@ -252,5 +505,114 @@ mod tests {
         let mut h = Hasher::default();
         assert_eq!(h.archive(&a).unwrap(), h.archive(&b).unwrap());
         assert_ne!(h.archive(&a).unwrap(), h.archive(&c).unwrap());
+    }
+
+    #[test]
+    fn distinct_archive_extensions_do_not_collide_in_memo() {
+        let d = tempfile::tempdir().unwrap();
+        let jar_path = d.path().join("dep.jar");
+        let zip_path = d.path().join("dep.zip");
+        jar(&jar_path, 2024, b"jar-bytes");
+        jar(&zip_path, 2024, b"zip-bytes");
+        let mtime = fs::metadata(&jar_path).unwrap().modified().unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&zip_path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let mut h = Hasher::default();
+        assert_ne!(h.archive(&jar_path).unwrap(), h.archive(&zip_path).unwrap());
+    }
+
+    #[test]
+    fn bnd_last_modified_and_pom_properties_comments_normalize_preserving_semantics() {
+        let m1 =
+            b"Manifest-Version: 1.0\r\nBnd-LastModified: 1700000000001\r\nBundle-Version: 1.2.0\r\n";
+        let m2 =
+            b"Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Version: 1.2.0\r\n";
+        let m3 =
+            b"Manifest-Version: 1.0\r\nBnd-LastModified: 1799999999999\r\nBundle-Version: 1.2.1\r\n";
+        let m_no_header = b"Manifest-Version: 1.0\r\nBundle-Version: 1.2.0\r\n";
+        assert_eq!(
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m1),
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m2)
+        );
+        assert_ne!(
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m1),
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m3)
+        );
+        // Replacing value rather than deleting line preserves header-presence distinction.
+        assert_ne!(
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m1),
+            normalize_classpath_metadata("META-INF/MANIFEST.MF", m_no_header)
+        );
+
+        let p1 = b"#Sat Dec 12 10:00:00 CET 2026\nversion=1.0\ngroupId=demo\n";
+        let p2 = b"#Sun Dec 13 11:22:33 CET 2026\nversion=1.0\ngroupId=demo\n";
+        let p3 = b"#Sun Dec 13 11:22:33 CET 2026\nversion=1.1\ngroupId=demo\n";
+        assert_eq!(
+            normalize_classpath_metadata("META-INF/maven/demo/a/pom.properties", p1),
+            normalize_classpath_metadata("META-INF/maven/demo/a/pom.properties", p2)
+        );
+        assert_ne!(
+            normalize_classpath_metadata("META-INF/maven/demo/a/pom.properties", p1),
+            normalize_classpath_metadata("META-INF/maven/demo/a/pom.properties", p3)
+        );
+    }
+
+    #[test]
+    fn archives_preserve_directories_signed_manifests_and_persist_store_index() {
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+        // Directory entries are observable to classpath scanners and must affect the hash.
+        let with_dir = {
+            let mut buf = Cursor::new(Vec::new());
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.add_directory("demo/", opts).unwrap();
+            w.start_file("demo/A.class", opts).unwrap();
+            w.write_all(b"code").unwrap();
+            w.finish().unwrap();
+            buf.into_inner()
+        };
+        let without_dir = {
+            let mut buf = Cursor::new(Vec::new());
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("demo/A.class", opts).unwrap();
+            w.write_all(b"code").unwrap();
+            w.finish().unwrap();
+            buf.into_inner()
+        };
+        assert_ne!(
+            hash_archive_bytes(&with_dir).unwrap(),
+            hash_archive_bytes(&without_dir).unwrap()
+        );
+
+        // Signed JARs must not normalize META-INF/MANIFEST.MF.
+        let make_signed = |ts: &str| {
+            let mut buf = Cursor::new(Vec::new());
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+            write!(w, "Manifest-Version: 1.0\r\nBnd-LastModified: {ts}\r\n").unwrap();
+            w.start_file("META-INF/CERT.SF", opts).unwrap();
+            w.write_all(b"Signature-Version: 1.0\r\n").unwrap();
+            w.finish().unwrap();
+            buf.into_inner()
+        };
+        assert_ne!(
+            hash_archive_bytes(&make_signed("100")).unwrap(),
+            hash_archive_bytes(&make_signed("200")).unwrap()
+        );
+
+        // Persistent `jar/` index serves identical archive digest to a fresh Hasher instance.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("store")).unwrap();
+        let jar_file = dir.path().join("lib.jar");
+        jar(&jar_file, 2024, b"payload");
+        let h1 = Hasher::with_store(store.clone())
+            .archive(&jar_file)
+            .unwrap();
+        let h2 = Hasher::with_store(store).archive(&jar_file).unwrap();
+        assert_eq!(h1, h2);
     }
 }
