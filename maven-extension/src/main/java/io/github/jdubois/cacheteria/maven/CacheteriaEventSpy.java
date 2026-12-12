@@ -37,6 +37,7 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
     @Override
     public void onEvent(Object event) {
         if (event instanceof MavenExecutionRequest request) {
+            client.beginSession();
             configureRepository(request);
         } else if (event instanceof RepositoryEvent transfer
                 && transfer.getType() == RepositoryEvent.EventType.ARTIFACT_DOWNLOADED

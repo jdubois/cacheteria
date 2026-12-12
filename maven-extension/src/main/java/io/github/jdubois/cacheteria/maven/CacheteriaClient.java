@@ -105,6 +105,16 @@ public class CacheteriaClient {
         }
     }
 
+    /** mvnd can reuse this singleton after a cancelled build or a build with no eligible goals. */
+    synchronized void beginSession() {
+        close();
+        hits.set(0);
+        misses.set(0);
+        bypassed.set(0);
+        restoredFiles.set(0);
+        finished.set(false);
+    }
+
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
     public boolean enabled(MavenSession session) {
         return enabled(session.getUserProperties(), session.getSystemProperties());
@@ -356,6 +366,8 @@ public class CacheteriaClient {
                 Thread.currentThread().interrupt();
             }
             process = null;
+            in = null;
+            out = null;
         }
         overlayDir = null;
         poolDir = null;

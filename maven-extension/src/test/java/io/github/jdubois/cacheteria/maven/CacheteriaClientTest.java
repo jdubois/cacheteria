@@ -2,6 +2,7 @@ package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -10,6 +11,27 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+
+    @Test
+    void newDaemonRequestDropsAbandonedStateAndFinishesEvenWithoutGoals() {
+        CacheteriaClient client = new CacheteriaClient();
+        client.overlayDir = "old";
+        client.poolDir = "pool";
+        client.downloaded = true;
+        client.reactorGAs.add("previous:module");
+        client.hits.incrementAndGet();
+        client.beginSession();
+        assertFalse(client.downloaded);
+        assertNull(client.overlayDir);
+        assertNull(client.poolDir);
+        assertTrue(client.reactorGAs.isEmpty());
+        assertEquals(0, client.hits.get());
+        client.finishSession();
+        client.beginSession();
+        client.remoteRepos.add("another");
+        client.finishSession();
+        assertTrue(client.remoteRepos.isEmpty());
+    }
 
     @Test
     void warnsOncePerMatchingReactorVersionResolvedFromPool(@TempDir Path store) {

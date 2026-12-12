@@ -73,6 +73,15 @@ using their shell's environment syntax. The commands above use a POSIX shell.
 
 ### Shared instance (foreground or daemon)
 
+`mvnd` can also reuse Maven's JVM independently of the Rust instance. Use the
+same extension configuration and replace `mvn` with `mvnd`. Each new Maven
+request resets connections, worktree state and counters. With `mvnd` on PATH,
+`scripts/mvnd-scenarios.sh` checks repeated builds, failure recovery and store
+switching in a private Maven daemon registry.
+Run `MVN=mvnd python3 scripts/benchmark.py --suite synthetic` to benchmark
+with a warm Maven JVM. The audit passes store paths explicitly and disables
+repository redirection so cold trials don't measure dependency downloads.
+
 By default each Maven invocation starts a private `cacheteria serve` process.
 To share one engine across builds, run a single instance per store:
 
