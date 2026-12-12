@@ -10,6 +10,7 @@ import org.apache.maven.eventspy.AbstractEventSpy;
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenExecutionResult;
 import org.apache.maven.repository.RepositorySystem;
+import org.eclipse.aether.RepositoryEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,7 +38,12 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
     public void onEvent(Object event) {
         if (event instanceof MavenExecutionRequest request) {
             configureRepository(request);
-        } else if (event instanceof MavenExecutionResult result) {
+        } else if (event instanceof RepositoryEvent transfer
+                && transfer.getType() == RepositoryEvent.EventType.ARTIFACT_DOWNLOADED
+                && transfer.getException() == null
+                && client.overlayDir != null) {
+            client.downloaded = true;
+        } else if (event instanceof MavenExecutionResult) {
             client.finishSession();
         }
     }

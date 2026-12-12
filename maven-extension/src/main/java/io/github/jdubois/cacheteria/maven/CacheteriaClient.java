@@ -53,6 +53,7 @@ public class CacheteriaClient {
 
     volatile String overlayDir;
     volatile String poolDir;
+    volatile boolean downloaded;
 
     private Process process;
     private Writer in;
@@ -243,7 +244,7 @@ public class CacheteriaClient {
         } else if (b > 0) {
             SUMMARY_LOG.info("[cacheteria] 0 hits, 0 misses, {} bypassed", b);
         }
-        if (overlayDir != null && Boolean.TRUE.equals(enabled)) {
+        if (downloaded && overlayDir != null && Boolean.TRUE.equals(enabled)) {
             String reqJson = "{\"op\":\"repo_promote\",\"reactor_groups\":"
                     + strings(reactorGroups)
                     + ",\"remote_repos\":"
@@ -346,6 +347,7 @@ public class CacheteriaClient {
         }
         overlayDir = null;
         poolDir = null;
+        downloaded = false;
         reactorGroups.clear();
         reactorGAs.clear();
         reactorBasedirs.clear();

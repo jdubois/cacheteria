@@ -120,6 +120,15 @@ git -C "$WORK/main" worktree add -q "$WORK/wt2" -b wt2
 M=$WORK/main W=$WORK/wt1
 
 build "$M" 0      "cold build"
+test -d "$CACHETERIA_DIR/m2/org/junit"
+# A warm session must not sweep unrelated files left by a previous build.
+probe=$(find "$CACHETERIA_DIR/worktrees" -name m2 -type d | head -1)/probe/group/lib/1
+mkdir -p "$probe"
+printf abc > "$probe/lib-1.jar"
+printf 'a9993e364706816aba3e25717850c26c9cd0d89d\n' > "$probe/lib-1.jar.sha1"
+printf 'lib-1.jar>central=\n' > "$probe/_remote.repositories"
+(cd "$M" && "${MVN:-mvn}" -B -ntp -o validate > "$WORK/offline.log" 2>&1)
+test -f "$probe/lib-1.jar"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 

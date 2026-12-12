@@ -133,7 +133,10 @@ Only files produced/changed since the pre-execution snapshot are saved;
 outputs outside the module or symlinks fail the save rather than being silently
 omitted.
 
-At session end (`repo_promote`), when no other build holds a lease on the
+Only sessions that observe a successful Resolver `ARTIFACT_DOWNLOADED` event
+request `repo_promote`. Other sessions just close the connection to release
+the lease; deferred downloads remain usable locally until the next promotion.
+At session end, when no other build holds a lease on the
 worktree overlay, remote release artifacts in the overlay are staged, verified
 against all present `.sha256`/`.sha1` sidecars and `_remote.repositories`
 provenance (excluding `SNAPSHOT`s, reactor groupIds and locally installed
