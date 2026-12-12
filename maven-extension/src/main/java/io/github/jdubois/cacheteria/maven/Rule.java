@@ -8,7 +8,6 @@ import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -871,7 +870,7 @@ enum Rule {
                 repoSystem.resolveDependencies(session.getRepositorySession(), new DependencyRequest(collect, null));
         List<File> files = new ArrayList<>();
         for (ArtifactResult ar : res.getArtifactResults()) {
-            File f = ar.getArtifact().getFile();
+            File f = ResolverFiles.artifactFile(ar.getArtifact());
             if (f == null || !f.exists()) {
                 throw new IllegalStateException("unresolved processor artifact: " + ar.getArtifact());
             }
@@ -1062,26 +1061,6 @@ enum Rule {
                 org != null ? Objects.toString(org.getName(), "") + "|" + Objects.toString(org.getUrl(), "") : "";
         String mavenVer = session.getSystemProperties().getProperty("maven.version", "");
         boolean attach = isJarAttached(mojo, session);
-        Collection<Artifact> arts = usesRuntimeManifest(mojo.getConfiguration()) ? p.getRuntimeArtifacts() : List.of();
-        List<String> coords = new ArrayList<>();
-        if (arts != null) {
-            for (Artifact a : arts) {
-                String fn = a.getFile() != null ? a.getFile().getName() : "";
-                coords.add(a.getGroupId()
-                        + ":"
-                        + a.getArtifactId()
-                        + ":"
-                        + Objects.toString(a.getBaseVersion(), "")
-                        + ":"
-                        + Objects.toString(a.getVersion(), "")
-                        + ":"
-                        + Objects.toString(a.getType(), "")
-                        + ":"
-                        + Objects.toString(a.getClassifier(), "")
-                        + ":"
-                        + fn);
-            }
-        }
         return "jar-v2\nproject="
                 + p.getGroupId()
                 + ":"
@@ -1103,6 +1082,35 @@ enum Rule {
                 + "\noutputTimestamp="
                 + Objects.toString(ts, "")
                 + "\nartifactCoords="
-                + String.join(",", coords);
+                + jarArtifactCoordinates(mojo.getConfiguration(), p);
+    }
+
+    static String jarArtifactCoordinates(Xpp3Dom configuration, MavenProject project) {
+        if (!usesRuntimeManifest(configuration)) {
+            return "";
+        }
+        List<String> coords = new ArrayList<>();
+        for (Artifact a : project.getArtifacts()) {
+            boolean runtime =
+                    Artifact.SCOPE_COMPILE.equals(a.getScope()) || Artifact.SCOPE_RUNTIME.equals(a.getScope());
+            if (!runtime || !a.getArtifactHandler().isAddedToClasspath()) {
+                continue;
+            }
+            String fn = a.getFile() != null ? a.getFile().getName() : "";
+            coords.add(a.getGroupId()
+                    + ":"
+                    + a.getArtifactId()
+                    + ":"
+                    + Objects.toString(a.getBaseVersion(), "")
+                    + ":"
+                    + Objects.toString(a.getVersion(), "")
+                    + ":"
+                    + Objects.toString(a.getType(), "")
+                    + ":"
+                    + Objects.toString(a.getClassifier(), "")
+                    + ":"
+                    + fn);
+        }
+        return String.join(",", coords);
     }
 }

@@ -34,6 +34,7 @@ import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenSession;
+import org.eclipse.aether.repository.RemoteRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -304,6 +305,17 @@ public class CacheteriaClient {
 
     static String prop(MavenSession s, String key, String def) {
         return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
+    }
+
+    void recordRemoteRepos(List<RemoteRepository> repos) {
+        if (repos == null) {
+            return;
+        }
+        for (RemoteRepository repo : repos) {
+            if (repo != null && repo.getId() != null && repo.getUrl() != null) {
+                remoteRepos.add(repo.getId() + "=" + repo.getUrl());
+            }
+        }
     }
 
     boolean firstPoolCollision(String gav, File file) {

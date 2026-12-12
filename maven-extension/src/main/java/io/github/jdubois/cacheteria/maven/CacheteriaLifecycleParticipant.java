@@ -6,7 +6,6 @@ import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.AbstractMavenLifecycleParticipant;
-import org.apache.maven.artifact.repository.ArtifactRepository;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.project.MavenProject;
 
@@ -36,24 +35,13 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
             if (p.getBasedir() != null) {
                 client.reactorBasedirs.add(Path.of(ConfigNormalizer.canonical(p.getBasedir())));
             }
-            recordRepos(p.getRemoteArtifactRepositories());
-            recordRepos(p.getPluginArtifactRepositories());
+            client.recordRemoteRepos(p.getRemoteProjectRepositories());
+            client.recordRemoteRepos(p.getRemotePluginRepositories());
         }
     }
 
     @Override
     public void afterSessionEnd(MavenSession session) {
         client.finishSession();
-    }
-
-    private void recordRepos(List<ArtifactRepository> repos) {
-        if (repos == null) {
-            return;
-        }
-        for (ArtifactRepository repo : repos) {
-            if (repo != null && repo.getId() != null && repo.getUrl() != null) {
-                client.remoteRepos.add(repo.getId() + "=" + repo.getUrl());
-            }
-        }
     }
 }

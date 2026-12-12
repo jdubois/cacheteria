@@ -25,6 +25,9 @@ overlay (`worktrees/<id>/m2`) and prepends the shared release pool (`m2/`) to
 `maven.repo.local.tail` with `ignoreAvailability=false`, `file-lock`/`file-gav`
 and `aether.installer.hardLink=false`. Setting user properties forwards absolute
 paths into forked Surefire/Failsafe JVMs (such as `@QuarkusTest`).
+The extension replaces the request's local repository while retaining its layout
+and policies. `ResolverFiles` uses Resolver 2's path accessors on Maven 3.10
+and 4, retaining the file accessors only for Maven 3.9's Resolver 1.
 
 `CacheteriaMojosExecutionStrategy` replaces Maven's execution strategy through
 Sisu registration. Dependencies must be resolved before lookup: Maven ordinarily
