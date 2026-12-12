@@ -365,7 +365,7 @@ final class ConfigNormalizer {
     }
 
     static String relativize(String s, MavenSession session, MavenProject p, CacheteriaClient client) {
-        File localRepo = session.getRepositorySession().getLocalRepository().getBasedir();
+        File localRepo = ResolverFiles.baseDir(session.getRepositorySession().getLocalRepository());
         List<String[]> repl = new ArrayList<>();
         addRoot(repl, canonical(p.getBasedir()), "$BASEDIR");
         addRoot(repl, p.getBasedir().getAbsolutePath(), "$BASEDIR");

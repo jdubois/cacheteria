@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
@@ -15,9 +16,19 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
+import org.apache.maven.artifact.DefaultArtifact;
+import org.apache.maven.artifact.handler.DefaultArtifactHandler;
+import org.apache.maven.artifact.repository.MavenArtifactRepository;
+import org.apache.maven.artifact.repository.layout.DefaultRepositoryLayout;
+import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.MavenExecutionRequest;
+import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -25,6 +36,54 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+    @Test
+    void redirectsBothRepositoryViewsWithoutChangingTheOriginal(@TempDir Path temp) throws IOException {
+        Path overlay = Files.createDirectory(temp.resolve("worktree #1"));
+        var client = new CacheteriaClient() {
+            @Override
+            public Response openRepo(MavenExecutionRequest request, File root) throws IOException {
+                return new Response(
+                        "repo_open",
+                        "{\"worktree_id\":\"abc\",\"pool\":" + q(temp.toString()) + ",\"overlay\":"
+                                + q(overlay.toString()) + "}");
+            }
+        };
+        var request = new DefaultMavenExecutionRequest();
+        var layout = new DefaultRepositoryLayout();
+        var original = new MavenArtifactRepository("local", temp.toUri().toString(), layout, null, null);
+        request.setLocalRepository(original);
+        request.addRemoteRepository(
+                new MavenArtifactRepository("libs", "https://example.org/libs", layout, null, null));
+        request.addPluginArtifactRepository(
+                new MavenArtifactRepository("plugins", "https://example.org/plugins", layout, null, null));
+        new CacheteriaEventSpy(client).onEvent(request);
+
+        assertEquals(temp, Path.of(original.getBasedir()));
+        assertEquals(overlay, request.getLocalRepositoryPath().toPath());
+        assertEquals(overlay, Path.of(request.getLocalRepository().getBasedir()));
+        assertEquals(
+                Set.of("libs=https://example.org/libs", "plugins=https://example.org/plugins"), client.remoteRepos);
+    }
+
+    @Test
+    void manifestCoordinatesFollowRuntimeClasspathOrderAndEligibility() {
+        var project = new MavenProject();
+        var jar = new DefaultArtifactHandler("jar");
+        jar.setAddedToClasspath(true);
+        project.setArtifacts(new LinkedHashSet<>(List.of(
+                new DefaultArtifact("demo", "z", "1", "runtime", "jar", null, jar),
+                new DefaultArtifact("demo", "provided", "1", "provided", "jar", null, jar),
+                new DefaultArtifact("demo", "metadata", "1", "compile", "pom", null, new DefaultArtifactHandler("pom")),
+                new DefaultArtifact("demo", "a", "1", "compile", "jar", "extra", jar))));
+        assertEquals("", Rule.jarArtifactCoordinates(null, project));
+
+        var config = new Xpp3Dom("configuration");
+        var archive = new Xpp3Dom("archive");
+        archive.addChild(new Xpp3Dom("index"));
+        config.addChild(archive);
+        assertEquals("demo:z:1:1:jar::,demo:a:1:1:jar:extra:", Rule.jarArtifactCoordinates(config, project));
+    }
+
     @Test
     @Timeout(10)
     @EnabledOnOs({OS.LINUX, OS.MAC})

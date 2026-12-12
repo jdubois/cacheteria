@@ -5,11 +5,11 @@ import java.util.Properties;
 import javax.inject.Inject;
 import javax.inject.Named;
 import javax.inject.Singleton;
-import org.apache.maven.artifact.repository.ArtifactRepository;
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.artifact.repository.MavenArtifactRepository;
 import org.apache.maven.eventspy.AbstractEventSpy;
 import org.apache.maven.execution.MavenExecutionRequest;
 import org.apache.maven.execution.MavenExecutionResult;
-import org.apache.maven.repository.RepositorySystem;
 import org.eclipse.aether.RepositoryEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,12 +26,10 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
     private static final Logger LOG = LoggerFactory.getLogger("cacheteria");
 
     private final CacheteriaClient client;
-    private final RepositorySystem repositorySystem;
 
     @Inject
-    public CacheteriaEventSpy(CacheteriaClient client, RepositorySystem repositorySystem) {
+    public CacheteriaEventSpy(CacheteriaClient client) {
         this.client = client;
-        this.repositorySystem = repositorySystem;
     }
 
     @Override
@@ -50,7 +48,7 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
                 && resolution.getArtifact() != null) {
             var artifact = resolution.getArtifact();
             String gav = artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + artifact.getVersion();
-            if (client.firstPoolCollision(gav, artifact.getFile())) {
+            if (client.firstPoolCollision(gav, ResolverFiles.artifactFile(artifact))) {
                 LOG.warn(
                         "[cacheteria] reactor version {} resolved from the shared release pool, not this checkout. "
                                 + "Use -am or install the reactor in this worktree before a partial build.",
@@ -68,19 +66,29 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
 
     private void configureRepository(MavenExecutionRequest request) {
         try {
-            recordRemoteRepos(request.getRemoteRepositories());
-            recordRemoteRepos(request.getPluginArtifactRepositories());
+            client.recordRemoteRepos(RepositoryUtils.toRepos(request.getRemoteRepositories()));
+            client.recordRemoteRepos(RepositoryUtils.toRepos(request.getPluginArtifactRepositories()));
             File root = request.getMultiModuleProjectDirectory();
             if (root == null) {
                 root = request.getBaseDirectory() != null ? new File(request.getBaseDirectory()) : new File(".");
+            }
+            // Maven populates the local repository before dispatching the request.
+            var local = request.getLocalRepository();
+            if (local == null) {
+                throw new IllegalStateException("Maven has not initialized the local repository");
             }
             CacheteriaClient.Response r = client.openRepo(request, root);
             if (r == null || r.overlay == null || r.pool == null) {
                 return;
             }
             File overlay = new File(r.overlay);
+            request.setLocalRepository(new MavenArtifactRepository(
+                    local.getId(),
+                    "file://" + overlay.toURI().getRawPath(),
+                    local.getLayout(),
+                    local.getSnapshots(),
+                    local.getReleases()));
             request.setLocalRepositoryPath(overlay);
-            request.setLocalRepository(repositorySystem.createLocalRepository(overlay));
 
             Properties user = request.getUserProperties();
             Properties sys = request.getSystemProperties();
@@ -105,17 +113,6 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
             LOG.warn(
                     "[cacheteria] worktree repository isolation disabled ({}); falling back to Maven default local repository",
                     e.getMessage());
-        }
-    }
-
-    private void recordRemoteRepos(java.util.List<ArtifactRepository> repos) {
-        if (repos == null) {
-            return;
-        }
-        for (ArtifactRepository repo : repos) {
-            if (repo != null && repo.getId() != null && repo.getUrl() != null) {
-                client.remoteRepos.add(repo.getId() + "=" + repo.getUrl());
-            }
         }
     }
 }
