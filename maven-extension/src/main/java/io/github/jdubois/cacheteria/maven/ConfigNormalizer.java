@@ -68,6 +68,10 @@ final class ConfigNormalizer {
             String value = user.getProperty(name, "");
             if (name.equals("maven.repo.local") || name.equals("maven.repo.local.tail")) {
                 value = relativize(value, session, p, client);
+            } else if (name.equals("session.rootDirectory") || name.equals("session.topDirectory")) {
+                // Maven 4 injects these paths. Keep literal overrides distinct from the root marker.
+                String root = rootDir(session);
+                value = value.equals(root) || value.equals(canonical(new File(root))) ? "root" : "literal:" + value;
             }
             pairs.add(name);
             pairs.add(value);

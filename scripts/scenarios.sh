@@ -285,6 +285,13 @@ build "$W" 3 "one multiline property passes" -pl core $'-Ddemo.a=ok\ndemo.mode=b
 build "$W" fail "two distinct properties must not reuse a multiline value" -pl core -Ddemo.a=ok -Ddemo.mode=bad
 grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
 
+# Ordinary user properties remain literal even when they match Maven 4's injected paths.
+for checkout in "$M" "$W"; do
+  root=$(cd "$checkout" && pwd -P)
+  build "$checkout" 3 "literal checkout property re-keys Surefire" -pl core "-Ddemo.mode=$root"
+  grep -Fq "name=\"demo.mode\" value=\"$root\"" "$checkout/core/target/surefire-reports/TEST-demo.core.C1Test.xml"
+done
+
 # Simulate an incompatible engine that omits the key, file count and state.
 cat > "$WORK/incomplete-engine" <<'EOF'
 #!/bin/sh
