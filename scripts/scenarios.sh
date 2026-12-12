@@ -265,6 +265,20 @@ build "$W" 3 "one multiline property passes" -pl core $'-Ddemo.a=ok\ndemo.mode=b
 build "$W" fail "two distinct properties must not reuse a multiline value" -pl core -Ddemo.a=ok -Ddemo.mode=bad
 grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
 
+# Simulate an incompatible engine that omits the key, file count and state.
+cat > "$WORK/incomplete-engine" <<'EOF'
+#!/bin/sh
+while read -r request; do
+  printf '%s\n' '{"hit":true}'
+done
+EOF
+chmod +x "$WORK/incomplete-engine"
+build "$W" fail "incomplete hits cannot hide failing tests" -o -pl core -Ddemo.mode=bad \
+  -Dcacheteria.repo=false "-Dmaven.repo.local.tail=$CACHETERIA_DIR/m2" \
+  -Dcacheteria.daemon=false "-Dcacheteria.bin=$WORK/incomplete-engine"
+grep -Fq 'cache bypassed for core surefire:test: invalid or missing engine response field' "$W.build.log"
+grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
+
 # Ignored test failures must bypass rather than store failing reports as a cache entry.
 build "$W" 3 "testFailureIgnore bypasses Surefire" -pl core -Ddemo.mode=bad -Dmaven.test.failure.ignore=true
 grep -Fq 'Surefire testFailureIgnore=true is not cacheable' "$W.build.log"

@@ -22,8 +22,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import javax.inject.Named;
 import javax.inject.Singleton;
 import org.apache.maven.execution.MavenExecutionRequest;
@@ -78,7 +76,7 @@ public class CacheteriaClient {
                     new BufferedReader(new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
         }
 
-        Response send(String json) throws IOException {
+        Response send(String operation, String json) throws IOException {
             in.write(json);
             in.write('\n');
             in.flush();
@@ -86,11 +84,7 @@ public class CacheteriaClient {
             if (line == null) {
                 throw new IOException("cacheteria engine closed the connection");
             }
-            Response r = new Response(line);
-            if (r.error != null) {
-                throw new IOException("cacheteria: " + r.error);
-            }
-            return r;
+            return new Response(operation, line);
         }
 
         void close() {
@@ -183,9 +177,9 @@ public class CacheteriaClient {
         if (daemonSocket != null) {
             repoConn = new Conn(SocketChannel.open(UnixDomainSocketAddress.of(daemonSocket)));
             daemonConns.add(repoConn);
-            r = repoConn.send(reqJson);
+            r = repoConn.send("repo_open", reqJson);
         } else {
-            r = call(reqJson);
+            r = call("repo_open", reqJson);
         }
         overlayDir = r.overlay;
         poolDir = r.pool;
@@ -250,7 +244,7 @@ public class CacheteriaClient {
                     + strings(remoteRepos)
                     + "}";
             try {
-                Response r = repoConn != null ? repoConn.send(reqJson) : call(reqJson);
+                Response r = repoConn != null ? repoConn.send("repo_promote", reqJson) : call("repo_promote", reqJson);
                 if (r.promoted > 0) {
                     SUMMARY_LOG.info("[cacheteria] promoted {} release files to shared pool", r.promoted);
                 }
@@ -266,7 +260,7 @@ public class CacheteriaClient {
         close();
     }
 
-    public Response call(String json) throws IOException {
+    public Response call(String operation, String json) throws IOException {
         if (!Boolean.TRUE.equals(enabled)) {
             throw new IOException("cacheteria engine is not running");
         }
@@ -283,7 +277,7 @@ public class CacheteriaClient {
                 threadConn.set(conn);
             }
             try {
-                return conn.send(json);
+                return conn.send(operation, json);
             } catch (IOException e) {
                 if (!conn.channel.isOpen()) {
                     threadConn.remove();
@@ -305,11 +299,7 @@ public class CacheteriaClient {
                     close();
                     throw new IOException("cacheteria engine closed the connection");
                 }
-                Response r = new Response(line);
-                if (r.error != null) {
-                    throw new IOException("cacheteria: " + r.error);
-                }
-                return r;
+                return new Response(operation, line);
             } catch (IOException e) {
                 if (process != null && !process.isAlive()) {
                     enabled = false;
@@ -353,12 +343,11 @@ public class CacheteriaClient {
         enabled = null;
     }
 
-    /** Minimal parser for the flat JSON objects returned by the engine. */
+    /** Accept only the complete response schema for the outstanding request. */
     public static final class Response {
         final boolean hit;
         final boolean first;
         final String key;
-        final String error;
         final String overlay;
         final String pool;
         final int files;
@@ -369,93 +358,40 @@ public class CacheteriaClient {
         final List<String> state;
         final long snapshot;
 
-        Response(String json) {
-            error = str(json, "error");
-            hit = error == null && json.contains("\"hit\":true");
-            first = error == null && json.contains("\"first\":true");
-            key = str(json, "key");
-            overlay = str(json, "overlay");
-            pool = str(json, "pool");
-            files = (int) num(json, "files");
-            stored = (int) num(json, "stored");
-            promoted = (int) num(json, "promoted");
-            conflicts = (int) num(json, "conflicts");
-            snapshot = num(json, "snapshot");
-            changed = strArray(json, "changed");
-            state = strArray(json, "state");
-        }
-
-        private static String str(String json, String field) {
-            Matcher m = Pattern.compile("\"" + field + "\":\"((?:[^\"\\\\]|\\\\.)*)\"")
-                    .matcher(json);
-            return m.find() ? unescape(m.group(1)) : null;
-        }
-
-        private static long num(String json, String field) {
-            Matcher m = Pattern.compile("\"" + field + "\":(\\d+)").matcher(json);
-            return m.find() ? Long.parseLong(m.group(1)) : 0;
-        }
-
-        private static List<String> strArray(String json, String field) {
-            List<String> out = new ArrayList<>();
-            String marker = "\"" + field + "\":[";
-            int start = json.indexOf(marker);
-            if (start < 0) {
-                return out;
+        Response(String operation, String json) throws IOException {
+            ResponseReader reader = new ResponseReader(json);
+            boolean lookup = operation.equals("lookup");
+            boolean repo = operation.equals("repo_open");
+            boolean promotion = operation.equals("repo_promote");
+            hit = lookup && reader.take("hit", Boolean.class);
+            first = lookup && !hit && reader.take("first", Boolean.class);
+            key = lookup ? reader.take("key", String.class) : null;
+            if (lookup && !key.matches("[0-9a-f]{64}")) {
+                throw new IOException("invalid cache key");
             }
-            int i = start + marker.length();
-            while (i < json.length()) {
-                char c = json.charAt(i);
-                if (c == ']') {
-                    break;
-                }
-                if (c == '"') {
-                    StringBuilder raw = new StringBuilder();
-                    i++;
-                    while (i < json.length()) {
-                        char ch = json.charAt(i++);
-                        if (ch == '\\' && i < json.length()) {
-                            raw.append(ch).append(json.charAt(i++));
-                        } else if (ch == '"') {
-                            break;
-                        } else {
-                            raw.append(ch);
-                        }
-                    }
-                    out.add(unescape(raw.toString()));
-                } else {
-                    i++;
-                }
+            files = hit ? reader.count("files") : 0;
+            state = hit ? List.of(reader.take("state", String[].class)) : List.of();
+            changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();
+            overlay = repo ? reader.take("overlay", String.class) : null;
+            pool = repo ? reader.take("pool", String.class) : null;
+            if (repo
+                    && (reader.take("worktree_id", String.class).isBlank()
+                            || !Path.of(overlay).isAbsolute()
+                            || !Path.of(pool).isAbsolute())) {
+                throw new IOException("invalid repository paths");
             }
-            return out;
-        }
-
-        private static String unescape(String s) {
-            StringBuilder out = new StringBuilder(s.length());
-            for (int i = 0; i < s.length(); i++) {
-                char c = s.charAt(i);
-                if (c == '\\' && i + 1 < s.length()) {
-                    char next = s.charAt(++i);
-                    switch (next) {
-                        case '"', '\\', '/' -> out.append(next);
-                        case 'b' -> out.append('\b');
-                        case 'f' -> out.append('\f');
-                        case 'n' -> out.append('\n');
-                        case 'r' -> out.append('\r');
-                        case 't' -> out.append('\t');
-                        case 'u' -> {
-                            if (i + 4 < s.length()) {
-                                out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                                i += 4;
-                            }
-                        }
-                        default -> out.append(next);
-                    }
-                } else {
-                    out.append(c);
-                }
+            promoted = promotion ? reader.count("promoted") : 0;
+            conflicts = promotion ? reader.count("conflicts") : 0;
+            if (promotion) {
+                reader.take("promoted_bytes", Long.class);
+                reader.take("reclaimed", Long.class);
             }
-            return out.toString();
+            stored = operation.equals("save") ? reader.count("stored") : 0;
+            snapshot = operation.equals("snapshot") ? reader.take("snapshot", Long.class) : 0;
+            if (operation.equals("snapshot") && snapshot == 0) {
+                throw new IOException("invalid snapshot handle");
+            }
+            reader.finish();
         }
     }
 

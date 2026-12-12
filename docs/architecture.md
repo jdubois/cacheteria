@@ -206,9 +206,12 @@ Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The Java response parser is intentionally small and not a general JSON library.
-Protocol expansion must account for its limitations and include cross-language
-coverage. There is no independent stable protocol version yet.
+The Java reader accepts only a complete flat object matching the outstanding
+operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative
+`files` count and a `state` string array (even when empty). Missing, duplicate,
+mistyped or unexpected fields cause bypass, not a successful restore. Protocol
+expansion requires synchronized changes and cross-language coverage. There is
+no independent stable protocol version yet.
 
 ## Tests
 

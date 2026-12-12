@@ -210,8 +210,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         (resolved - start) / 1000,
                         (System.nanoTime() - resolved) / 1000);
             }
-            lookup = client.call(json);
+            lookup = client.call("lookup", json);
             if (lookup.hit) {
+                validateState(rule, lookup.state);
                 if (rule.isJar() && (lookup.files != 1 || !outs.get(0).isFile())) {
                     throw new IllegalStateException("restored archive output missing");
                 }
@@ -226,7 +227,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (rule.isJar()) {
                 Files.deleteIfExists(outs.get(0).toPath());
             }
-            snapshot = client.call("{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
+            snapshot = client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
         } catch (Exception e) {
             client.bypassed.incrementAndGet();
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
@@ -266,17 +267,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     }
                 }
             }
-            CacheteriaClient.Response saved = client.call("{\"op\":\"save\",\"id\":"
-                    + q(id)
-                    + ",\"key\":"
-                    + q(lookup.key)
-                    + ",\"base\":"
-                    + q(base)
-                    + ",\"snapshot\":"
-                    + snapshot
-                    + ",\"state\":"
-                    + strings(state)
-                    + "}");
+            CacheteriaClient.Response saved = client.call(
+                    "save",
+                    "{\"op\":\"save\",\"id\":"
+                            + q(id)
+                            + ",\"key\":"
+                            + q(lookup.key)
+                            + ",\"base\":"
+                            + q(base)
+                            + ",\"snapshot\":"
+                            + snapshot
+                            + ",\"state\":"
+                            + strings(state)
+                            + "}");
             String why = lookup.first ? "first build" : "changed: " + describe(lookup.changed);
             LOG.info("[cacheteria] MISS {} ({}) -> stored {} files", label, why, saved.stored);
         } catch (Exception e) {
@@ -337,15 +340,34 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         return basedir.relativize(norm).toString().replace('\\', '/');
     }
 
+    static void validateState(Rule rule, List<String> state) throws IOException {
+        for (String entry : state) {
+            int sep = entry.indexOf(':');
+            if (sep <= 0 || sep == entry.length() - 1) {
+                throw new IOException("invalid Maven state entry");
+            }
+            String kind = entry.substring(0, sep);
+            Path path = Path.of(entry.substring(sep + 1));
+            if (path.getRoot() != null
+                    || !path.equals(path.normalize())
+                    || path.startsWith("..")
+                    || !(kind.equals("artifact")
+                            || kind.equals("artifact_file")
+                            || kind.matches("attached\\|[^|]+\\|[^|]*")
+                            || kind.equals("compile_root")
+                            || kind.equals("test_root")
+                            || (rule.isCompiler() && kind.equals("compiler_input")))) {
+                throw new IOException("unsupported Maven state entry");
+            }
+        }
+    }
+
     private static void replayProjectState(
             MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) throws IOException {
         File basedir = p.getBasedir();
         List<String> inputs = new ArrayList<>();
         for (String entry : state) {
             int sep = entry.indexOf(':');
-            if (sep <= 0) {
-                continue;
-            }
             String kind = entry.substring(0, sep);
             File target = new File(basedir, entry.substring(sep + 1));
             if ("compiler_input".equals(kind)) {
