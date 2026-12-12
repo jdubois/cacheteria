@@ -221,7 +221,7 @@ public class CacheteriaClient {
         Properties sys = request.getSystemProperties();
         String explicit = prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
         boolean onCi = System.getenv("GITHUB_ACTIONS") != null || System.getenv("CI") != null;
-        boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi;
+        boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi && !request.isOffline();
         if (!wantRepo) {
             return null;
         }

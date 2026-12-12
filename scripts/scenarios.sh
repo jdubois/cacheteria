@@ -137,6 +137,26 @@ build "$M" 0      "cold build"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 
+# Offline builds must retain Maven's repository unless isolation was explicitly requested.
+(
+  trap 'echo "FAIL offline repository selection (see $WORK/offline*.log)" >&2' ERR
+  unset CACHETERIA_REPO CI GITHUB_ACTIONS
+  cd "$WORK/wt2"
+  CACHETERIA_DIR="$WORK/offline-store" "${MVN:-mvn}" -B -ntp -o -pl core clean compile \
+    "-Dmaven.repo.local.tail=$WORK/cache/m2" > "$WORK/offline.log" 2>&1
+  if grep -Fq '[cacheteria] worktree repo' "$WORK/offline.log"; then
+    echo 'FAIL offline build changed Maven local repository' >&2
+    exit 1
+  fi
+  grep -Fq '[cacheteria] MISS core compiler:compile' "$WORK/offline.log"
+  cmp core/target/classes/demo/core/C1.class "$M/core/target/classes/demo/core/C1.class"
+  cd "$M"
+  "${MVN:-mvn}" -B -ntp -o -pl core clean compile -Dcacheteria.repo=true > "$WORK/offline-opt-in.log" 2>&1
+  grep -Fq '[cacheteria] worktree repo' "$WORK/offline-opt-in.log"
+  cmp core/target/classes/demo/core/C1.class "$WORK/wt2/core/target/classes/demo/core/C1.class"
+)
+echo "PASS offline default and explicit repository isolation"
+
 # An incremental build after a relocated hit must remove classes for deleted sources.
 (
   trap 'echo "FAIL incremental deletion after relocated hit (see $WORK/incremental.log)" >&2' ERR

@@ -18,7 +18,7 @@ Maven core extension (Java 17)
 
 `CacheteriaEventSpy` runs on `MavenExecutionRequest` before Maven builds its
 `RepositorySystemSession` (across Maven 3.9, 3.10 and 4.0). Unless disabled
-(`-Dcacheteria.repo=false` or `CI`/`GITHUB_ACTIONS` without `CACHETERIA_REPO=true`)
+(`-Dcacheteria.repo=false`, or offline mode or `CI`/`GITHUB_ACTIONS` without explicit opt-in)
 or overridden by an explicit `-Dmaven.repo.local` or custom `settings.xml`
 `<localRepository>`, it points Maven's local repository at a per-worktree
 overlay (`worktrees/<id>/m2`) and prepends the shared release pool (`m2/`) to

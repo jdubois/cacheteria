@@ -145,17 +145,22 @@ The instance requires a Unix platform; the socket path is limited to about
 | Setting | Default | Purpose |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | enabled | Run Maven without caching or worktree repository isolation |
-| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | `true` locally, `false` when `CI`/`GITHUB_ACTIONS` is set | Disable per-worktree local repository isolation and release pooling |
+| `-Dcacheteria.repo=false` / `CACHETERIA_REPO=false` | `true` locally, `false` offline or when `CI`/`GITHUB_ACTIONS` is set | Disable per-worktree local repository isolation and release pooling |
 | `-Dcacheteria.bin=...` / `CACHETERIA_BIN` | `cacheteria` on PATH | Engine executable |
 | `-Dcacheteria.dir=...` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Shared local store |
 | `-Dcacheteria.daemon=false` | true | Never use a running shared instance; always start a private engine |
 | `-Dcacheteria.timeoutMillis=...` | `30000` | Deadline in milliseconds for each engine connection or request. A timeout disables caching for the rest of the build. |
 | `CACHETERIA_TRACE=1` | off | Maven dependency/input timings per lookup and engine operation timings |
 
+Offline builds (`mvn -o`) keep Maven's normal local repository by default.
+Output caching remains available. If dependencies are available only in a
+previously populated worktree overlay or shared pool, use `-Dcacheteria.repo=true`
+to select those repositories offline.
+
 System/user Maven properties take precedence over the corresponding environment
-variables; an explicit `-Dmaven.repo.local=...` or custom `settings.xml`
-`<localRepository>` overrides worktree repository redirection unless
-`cacheteria.repo=true` is set explicitly. Note that `mvn install` under worktree
+variables. An explicit `-Dmaven.repo.local=...` always overrides redirection;
+a custom `settings.xml` `<localRepository>` does so unless `cacheteria.repo=true`
+is set explicitly. Note that `mvn install` under worktree
 isolation writes to that worktree's private overlay rather than `~/.m2/repository`
 (pass `-Dcacheteria.repo=false` to publish across unrelated local repositories).
 External scripts that need to hold a worktree lease outside Maven's extension
