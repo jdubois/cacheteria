@@ -156,6 +156,15 @@ temporary workspace, with its own store. It checks cold/warm builds, relocation,
 source and dependency changes, failed tests and concurrent writers.
 Set `MVN=/absolute/path/to/mvn` to choose another Maven installation.
 
+To measure performance changes reproducibly (human inner-loop edits, `N = 1..6`
+parallel AI worktrees, ephemeral CI simulation and SHA-256 output parity), run
+`scripts/benchmark.py`:
+
+```sh
+python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
+python3 scripts/benchmark.py --suite all --compare benchmarks/baseline.json --pdf /tmp/audit.pdf
+```
+
 The original prototype passed all 15 scenarios on macOS arm64 with Maven 3.9.9,
 3.9.16, 3.10.2 and 4.0.0-rc-7. Those results are not a guarantee of other Maven
 versions or plugin configurations. CI checks Rust and Java on Linux, macOS and
