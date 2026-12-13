@@ -1,23 +1,26 @@
 # Cacheteria
 
-**Reuse Maven build outputs across clean builds and Git worktrees.** Change a
-CLI command, for example, and Maven can rerun the CLI tests without recompiling
-the unchanged engine or rerunning its test suite.
+**Get faster Maven builds, even after `clean` or in a fresh Git worktree.**
+Cacheteria reuses compiled classes, test reports and JARs one Maven goal at
+a time. Change a CLI command and Maven can run the CLI tests while reusing
+the unchanged engine's classes and test results.
 
-Cacheteria works one Maven goal at a time. A Java extension asks a local Rust
-engine for matching classes, test reports or JARs. The store lives outside
-`target/`, so it survives `clean`. You don't need a server or a POM change.
+In our [BootUI benchmark](docs/performance.md), a warm `clean test` of the CLI
+and its dependencies took **25 seconds instead of 114**. In a simulation of
+two AI agents making different CLI edits, both builds finished in **44 seconds
+instead of 141**. You save the most when expensive goals can be reused.
 
-On [BootUI's CLI and its dependencies](docs/performance.md), an unchanged
-`clean test` took **25.46 s instead of 113.60 s** with a warm cache. A change
-to the engine saved only 3 s, and filling the cache took longer than plain
-Maven. The biggest gains come from reusing expensive work.
+The Java extension starts a local Rust process for each build, or connects to
+an [optional shared instance](docs/reference.md#shared-instance) on Unix.
+The cache lives outside `target/`. You can also [share dependencies](docs/performance.md#disk-usage)
+while keeping each worktree's `mvn install` results private. There's no POM
+change or separate service to set up.
 
-> [!WARNING]
-> Cacheteria is experimental. Use only with trusted projects and cache writers.
-> A Surefire hit restores reports **without running tests**. If tests depend on
-> a database, environment variables or other hidden inputs, results can be stale.
-> Run `mvn -Dcacheteria.enabled=false clean verify` for fresh verification.
+> [!NOTE]
+> Cacheteria is experimental. Use it with trusted projects and cache writers.
+> A Surefire hit restores reports **without rerunning tests**. For a fresh
+> check, especially when tests rely on external services or environment
+> variables, run `mvn -Dcacheteria.enabled=false clean verify`.
 
 ## Quick start
 
@@ -67,16 +70,16 @@ files are needed.
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
-| Estimate the time and disk trade-offs | [BootUI measurements](docs/performance.md) · [Disk usage](docs/storage.md) |
+| Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |
 | Reuse work on fresh CI runners | [GitHub Actions](docs/github-actions.md) |
-| Understand a hit or miss | [How it works](docs/README.md#how-does-it-work) · [Technical architecture](docs/architecture.md) |
+| See which files Maven gets back | [Classes, reports and JARs](docs/README.md#what-files-does-cacheteria-restore) · [Technical architecture](docs/architecture.md) |
 
 ## Limitations
 
-By default, only **3.x** versions of Maven Compiler (`compile`, `testCompile`),
-Surefire (`test`) and JAR (`jar`, `test-jar`) are eligible. Unsupported goals
-and configurations run normally. Existing classes, coverage agents and custom
-toolchains can prevent reuse. See [supported goals and settings](docs/reference.md)
-and the [trust model](SECURITY.md) before relying on cached outputs.
+Cacheteria supports **3.x** versions of Maven Compiler (`compile`, `testCompile`),
+Surefire (`test`) and JAR (`jar`, `test-jar`) by default. Maven runs other
+goals normally. Existing classes, coverage agents and custom toolchains can
+prevent reuse. See [supported goals and settings](docs/reference.md) and
+the [trust model](SECURITY.md).
 
 [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

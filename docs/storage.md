@@ -1,9 +1,80 @@
 # Does Cacheteria save disk space?
 
-**Compared with keeping a separate uncompressed cache per worktree, it can.
-Compared with plain Maven and no build cache, it adds storage.** A hit still
-puts files in the current module's `target/`. You can remove a finished
-worktree and retain the reusable outputs without keeping that checkout alive.
+**Yes, if it replaces duplicate Maven repositories.** If you already share one
+Maven repository and have no build cache, expect some extra storage instead.
+There are two distinct effects: sharing **dependencies** across isolated
+worktrees and compressing **build outputs** for reuse after `clean`.
+
+## Two agents with isolated Maven repositories
+
+We ran `clean verify` on Cacheteria's own extension in two Git worktrees.
+Both builds used the same sources, Maven 3.10.3 and JDK 21 on macOS arm64.
+Each mode started with empty repositories. We ran the builds sequentially so
+the second could read releases promoted by the first. This measures storage
+after the builds, not peak use during simultaneous downloads.
+
+| Setup | Repositories and cache | Both `target/` trees | Total allocated |
+|---|---:|---:|---:|
+| Maven, separate repositories | 111.03 MiB | 0.73 MiB | 111.77 MiB |
+| Cacheteria, isolated worktrees | 56.86 MiB | 0.74 MiB | 57.60 MiB |
+| Maven, shared repository | 55.52 MiB | 0.73 MiB | 56.25 MiB |
+
+Totals use unrounded `du -sk` readings. They exclude the common source
+checkouts, Git data and tool installations. The Cacheteria row includes
+the whole store: the release pool, both private overlays, build outputs and
+indexes. The other rows include only the Maven repositories used in that mode
+plus the two build trees. The [fingerprint helper](../scripts/benchmark.py)
+found matching classes, normalized JAR contents and Surefire outcomes across
+all three setups. We also compared the 22 restored files with the first
+cached build's outputs. All were byte-for-byte identical, including the JAR.
+
+The first build promoted 432 verified files into the pool. Sharing them saved
+**54.17 MiB (48.5%)** versus separate repositories. Maven's default shared
+repository was still the smallest, but two agents installing the same
+coordinates there can overwrite each other's work. The advantage depends on
+how many releases the builds have in common. Snapshots and private installs
+don't qualify. See [worktree isolation](worktrees.md).
+
+### Reproduce the repository comparison
+
+From a Cacheteria checkout at `52e5f48407b95c73b7ec03c94db84b8b78f39529`,
+build the engine and package the extension as in the
+[quick start](../README.md#quick-start), stopping before the trial. Use a
+fresh temporary directory and no remote snapshot. Run each pair in sequence:
+
+```sh
+lab=$(mktemp -d)
+git clone --no-hardlinks . "$lab/one"
+git -C "$lab/one" worktree add --detach "$lab/two" HEAD
+cp maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar "$lab/extension.jar"
+export CACHETERIA_DIR="$lab/store"
+unset CACHETERIA_REMOTE CACHETERIA_REMOTE_SHA256 CACHETERIA_IMMUTABLE_M2
+build() {
+  (cd "$lab/$1" && shift && mvn -B -ntp -f maven-extension/pom.xml "$@" clean verify)
+}
+sizes() {
+  du -sk "$@" "$lab/one/maven-extension/target" "$lab/two/maven-extension/target"
+}
+
+# Two independent repositories.
+build one -Dmaven.repo.local="$lab/m2-one" &&
+  build two -Dmaven.repo.local="$lab/m2-two" &&
+  sizes "$lab/m2-one" "$lab/m2-two"
+
+# Reuse the first plain build; point the second at the first repository.
+build two -Dmaven.repo.local="$lab/m2-one" && sizes "$lab/m2-one"
+
+# Two private overlays, one shared pool and build cache.
+build one -Dmaven.ext.class.path="$lab/extension.jar" -Dcacheteria.repo=true &&
+  build two -Dmaven.ext.class.path="$lab/extension.jar" -Dcacheteria.repo=true &&
+  sizes "$CACHETERIA_DIR" && "$CACHETERIA_BIN" stats
+```
+
+Add the KiB readings for each setup and divide by 1,024 for MiB. Check for
+two different `[cacheteria] worktree repo` paths and the same pool. Don't
+add the pool and overlay sizes from `stats` to `du` again. Remove the
+temporary lab when finished. For everyday use, count any extra repositories
+you retain, including the original `~/.m2/repository` if you seed a pool.
 
 ## What we measured on BootUI
 
@@ -46,13 +117,9 @@ choosing a budget.
   digest and encoding. Unchanged content can serve many keys and worktrees.
   Already compressed archives such as JARs are stored raw so the filesystem
   can use copy-on-write where supported. Don't assume every copy is free.
-- **Sharing dependencies.** With [repository isolation](worktrees.md), eligible
-  third-party releases can live in one `m2/` pool rather than a full copy
-  per agent. Local installs and snapshots stay private. Four isolated agents
-  that would each download the same 1 GiB of eligible releases could avoid
-  up to 3 GiB of duplicate releases. That's an illustration, not a measured
-  BootUI result. Ordinary Maven already shares `~/.m2` by default; seeding
-  a pool from it can instead cost an extra copy.
+- **Retaining results after cleanup.** Remove a finished worktree and its
+  `target/` directories without losing reusable results. The next worktree
+  restores only the files for the goals that hit.
 
 Small projects or many unique revisions may use **more** space than a single
 build tree. In the [synthetic baseline](../benchmarks/baseline.json), one
@@ -60,7 +127,7 @@ build tree. In the [synthetic baseline](../benchmarks/baseline.json), one
 1.03 MiB. The portable subset was 0.83 MiB and its simulated gzip transfer
 0.43 MiB. That's not a measurement of GitHub Actions compression.
 
-## Reproduce the measurement
+## Reproduce the BootUI measurement
 
 Use the [pinned setup and shell functions](reproduce-bootui.md#1-pin-the-sources-and-build-the-tools)
 with JDK 21 for packaging. Start with a fresh `LAB` and stop before the
@@ -96,9 +163,7 @@ cached clean test && measure && fingerprint first &&
 
 `du -sk` reports KiB. The Python snippet reads the manifest format at the
 pinned revision. Different paths, generated reports and filesystem layouts
-can change the sizes. To assess dependency pooling separately, compare
-equivalent builds using a full repository per agent against one pool **plus
-all overlays**, keeping the original repository in the total if it still exists.
+can change the sizes.
 
 ## Reclaim space
 

@@ -6,6 +6,7 @@ and [enable the extension](#enable-the-extension).
 
 | Task | Read |
 |---|---|
+| See what gets copied into `target/` | [Classes, reports and JARs](#what-files-does-cacheteria-restore) |
 | Give each AI agent its own checkout and Maven installs | [Agents and Git worktrees](worktrees.md) |
 | Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) |
 | Inspect the store, estimate overhead or reclaim space | [Disk usage](storage.md) |
@@ -19,6 +20,11 @@ Maven's local repository holds dependencies. It doesn't tell Maven that a
 previous checkout already compiled your sources and ran your tests. Cacheteria
 stores those results separately, **per plugin goal execution**, not as a copy
 of the entire build directory.
+
+The Java extension normally starts `cacheteria serve`, a private Rust process
+that answers requests over standard input and output and exits with the build.
+On Unix, you can instead run a [shared engine](reference.md#shared-instance)
+that listens on a local Unix socket. Both modes use the same on-disk store.
 
 1. The Java core extension checks the goal and its configuration against
    [explicit rules](reference.md#supported-goals). If no rule applies, Maven
@@ -39,6 +45,44 @@ Maven recompiles `core`. If it produces identical bytes, downstream tests
 and packaging can still hit. Even a method-body change can leave enough of
 the Java interface unchanged to reuse downstream compilation. **Tests use
 runtime content**, not that abbreviated compiler view.
+
+## What files does Cacheteria restore?
+
+**Both compiled classes and packaged JARs**, but at different points in the
+build. Imagine running `mvn clean package` in a second worktree. Maven deletes
+that worktree's `target/` as usual. As each eligible goal comes up, a cache
+hit puts real files back where the plugin would have written them:
+
+| Goal | Typical files restored on a hit | Work skipped |
+|---|---|---|
+| `compiler:compile` | `target/classes/com/example/App.class`, generated sources and compiler tracking files | Compiling the main Java sources |
+| `compiler:testCompile` | `target/test-classes/com/example/AppTest.class` and test compiler tracking files | Compiling the Java tests |
+| `surefire:test` | XML and text reports in `target/surefire-reports/` | Executing that test suite |
+| `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
+
+The engine decompresses individual `.class` files and reports. It copies
+a cached JAR as a whole, byte for byte, without unpacking or rebuilding it.
+The extension checks the staged files, moves them into the current worktree
+and tells Maven which JAR is the main or attached artifact. The files are
+independent of the original worktree: editing or deleting one checkout's
+`target/` doesn't change another's.
+
+For example, the 22 restored files in the [quick start](../README.md#quick-start)
+were 17 `.class` files, two compiler tracking files, two Surefire reports
+and one JAR. The extension also rebuilds the compiler's input lists with
+paths for the current checkout.
+
+These are **separate hits**. `mvn clean test` normally stops before packaging,
+so it can restore classes and reports without creating a JAR. Conversely,
+if you change only a manifest entry, Maven can reuse the compiled classes
+and build a new JAR. `install` and `deploy` still run when requested.
+
+**Dependency JARs are different.** A library downloaded from Maven Central
+is an input, not a JAR your project built. With [worktree isolation](worktrees.md),
+Maven can read verified releases directly from a shared pool instead of
+keeping a copy per agent. See [how this affects disk usage](performance.md#disk-usage).
+
+## How does this compare with module-level caching?
 
 In an early six-module fixture, a comment-only edit to a core source or test
 left 23 of 24 steps reusable. The Apache Maven Build Cache Extension 1.3.0

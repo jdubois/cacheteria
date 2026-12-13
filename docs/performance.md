@@ -1,4 +1,4 @@
-# How much time can Cacheteria save?
+# Performance: build time, CPU and disk usage
 
 On [BootUI 2.7.0](https://github.com/jdubois/boot-ui/tree/e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422),
 an unchanged clean test run took **113.60 s with plain Maven and 25.46 s with
@@ -15,7 +15,7 @@ and CLI on one Mac. It did not measure packaging, Failsafe, Spring, Quarkus,
 frontend or end-to-end builds. The first fill was slower than plain Maven.
 
 [Reproduce the study and see all trials](reproduce-bootui.md) ·
-[Disk measurements](storage.md) · [Agent setup](worktrees.md)
+[Disk usage](#disk-usage) · [Agent setup](worktrees.md)
 
 ## What made the difference?
 
@@ -77,6 +77,35 @@ The single worker and the engine edit each logged **five hits, three misses
 and one bypass**. Those five hits saved 78.27 s for the CLI edit versus 3.23 s
 for the engine edit. Compare the cost of the goals you reuse, not just the
 hit rate.
+
+## Disk usage
+
+**Cacheteria saves the most space when each agent would otherwise keep a
+full Maven repository.** In a separate experiment, we built Cacheteria's
+Maven extension in two worktrees at the same revision. We counted the
+repositories, the entire Cacheteria store when enabled, and both `target/`
+directories. These are allocated sizes reported by `du`, not file lengths.
+
+| Two worktrees after `clean verify` | Disk used | Are local installs isolated? |
+|---|---:|---|
+| Plain Maven, one repository per agent | 111.77 MiB | Yes |
+| Cacheteria, shared release pool and private installs | **57.60 MiB** | Yes |
+| Plain Maven, one shared repository | 56.25 MiB | No |
+
+Cacheteria used **48.5% less space than two independent Maven repositories**.
+The first build put 432 verified release files into the shared pool. The
+second read them there instead of keeping another full copy. Compared with
+Maven's usual shared repository, Cacheteria used **1.35 MiB more** in exchange
+for isolated installs and reusable build outputs.
+
+**What about the build outputs themselves?** In the separate BootUI disk
+experiment, 32.54 MiB of cacheable outputs fit in a 10.97 MiB store, including
+indexes, mostly thanks to compression. A second worktree restored 5,027 files
+without adding another output blob. Those are logical sizes, not a reduction
+in total disk use: each checkout still needs real files in `target/`.
+
+See [disk measurements and reproduction steps](storage.md) for both experiments,
+including filesystem overhead and how to measure your own project.
 
 ## Estimate the gain for your project
 

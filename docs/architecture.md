@@ -156,11 +156,14 @@ See [disk usage](storage.md) for measured blob, index and checkout sizes and
 
 Writes and restores use temporary files and atomic rename so readers do not
 observe partial files and hardlinked targets are never truncated in place.
-Archive outputs (`.jar`, `.war`, `.zip`, `.tar.gz`) are stored raw so `fs::copy`
-leverages OS copy-on-write (`clonefile` on macOS APFS, reflinks on Linux where
-supported). Restores validate relative paths and verify all blob content hashes before
-modifying destination files, removing corrupt blobs automatically. Entries
-contain module-relative output paths.
+The engine compresses individual class files and reports with Zstandard and
+decodes them into new files on restore. For nonempty archives such as JARs,
+it uses `fs::copy` to store and restore the original archive bytes. This can
+share physical blocks via copy-on-write when the OS and filesystem support
+it; otherwise the copy needs its own blocks. Restores don't hardlink the
+checkout to cache blobs. The engine validates relative paths and verifies
+all blob content hashes before modifying destination files, removing corrupt
+blobs automatically. Entries contain module-relative output paths.
 For actions with at most 8 MiB of uncompressed output, the engine reads and
 verifies all blobs in memory before writing any files. Larger actions run a
 parallel verification preflight first and decode files as they are written,

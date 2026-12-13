@@ -73,7 +73,7 @@ plain clean test && fingerprint plain &&
 This reproduces rows 1–2 below. The first plain run also warmed dependencies
 and serves as the control for both rows. The apparent 4.50 s fill penalty
 is therefore approximate. Keep the populated store for the remaining broad
-runs. For the [separate disk experiment](storage.md#reproduce-the-measurement),
+runs. For the [separate disk experiment](storage.md#reproduce-the-bootui-measurement),
 measure immediately after the cold build, before the warm run.
 
 ## 3. Replay the edits
