@@ -1,20 +1,25 @@
 # Cacheteria
 
 **Get faster Maven builds, even after `clean` or in a fresh Git worktree.**
-Cacheteria reuses compiled classes, test reports and JARs one Maven goal at
-a time. Change a CLI command and Maven can run the CLI tests while reusing
-the unchanged engine's classes and test results.
 
-In our [BootUI benchmark](docs/performance.md), a warm `clean test` of the CLI
-and its dependencies took **25 seconds instead of 114**. In a simulation of
-two AI agents making different CLI edits, both builds finished in **44 seconds
-instead of 141**. You save the most when expensive goals can be reused.
+![BootUI: 77.6% less build time and 85.1% less CPU time on repeat clean tests. Two isolated worktrees used 30.7% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
+
+In our [BootUI benchmark](docs/performance.md), a repeat `clean test` saved
+**88 seconds** by reusing compiled classes and test reports. In a separate
+[disk comparison](docs/storage.md#bootui-disk-usage-across-two-worktrees),
+two worktrees saved **166 MiB** by sharing dependencies rather than keeping
+two full Maven repositories. If you already share one repository, the build
+cache takes extra space.
+
+Cacheteria reuses classes, test reports and JARs one Maven goal at a time.
+Edit your application and Maven can rerun its tests while reusing results
+for unchanged libraries. In our [two-agent simulation](docs/performance.md#working-in-parallel),
+both builds finished in **44 seconds instead of 141**.
 
 The Java extension starts a local Rust process for each build, or connects to
 an [optional shared instance](docs/reference.md#shared-instance) on Unix.
-The cache lives outside `target/`. You can also [share dependencies](docs/performance.md#disk-usage)
-while keeping each worktree's `mvn install` results private. There's no POM
-change or separate service to set up.
+The cache lives outside `target/`, and each worktree can keep its own
+`mvn install` results. There's no POM change or separate service to set up.
 
 > [!NOTE]
 > Cacheteria is experimental. Use it with trusted projects and cache writers.

@@ -3,16 +3,25 @@
 On [BootUI 2.7.0](https://github.com/jdubois/boot-ui/tree/e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422),
 an unchanged clean test run took **113.60 s with plain Maven and 25.46 s with
 a warm cache**. That's 88.14 s less waiting, or 77.6%, comparing medians of
-three runs per mode. The best predictor of the gain was whether Maven could
-skip the **engine test suite**, not the number of hits.
+three runs per mode. Reusing the test results of a large shared library
+accounted for most of the improvement.
 
-![BootUI wall time in seconds. Warm clean tests and CLI changes were much faster; engine edits and focused tests were close to plain Maven. Exact readings follow.](images/bootui-wall-time.svg)
+The same three clean reruns used **85.1% less CPU time**. The median fell
+from 400.05 to 59.67 CPU-seconds, saving 340.38 CPU-seconds per build.
+CPU time adds up work across cores, so it can exceed the time you spend
+waiting. Both percentages compare the medians of the plain and cached runs
+in [trials 2, 3 and 8](reproduce-bootui.md#original-measurements).
+
+![BootUI elapsed time in seconds. The first build took slightly longer. Repeat clean builds, application edits and two parallel builds finished faster.](images/bootui-wall-time.svg)
 
 This is the December 2026 **Cacheteria impact report** study, not a full
 BootUI build or a GitHub-hosted runner benchmark. It ran
-`./mvnw -pl bootui-cli -am test` with or without `clean`, covering the parent, agent bridge, engine
-and CLI on one Mac. It did not measure packaging, Failsafe, Spring, Quarkus,
-frontend or end-to-end builds. The first fill was slower than plain Maven.
+`./mvnw -pl bootui-cli -am test` with or without `clean` on one Mac. The
+**app** in the chart is BootUI's command-line application (`bootui-cli`).
+The build also included its shared library (`bootui-engine`), the parent
+and the agent bridge. It did not measure packaging,
+Failsafe, Spring, Quarkus, frontend or end-to-end builds. The first fill was
+slower than plain Maven.
 
 [Reproduce the study and see all trials](reproduce-bootui.md) ·
 [Disk usage](#disk-usage) · [Agent setup](worktrees.md)
@@ -80,11 +89,17 @@ hit rate.
 
 ## Disk usage
 
-**Cacheteria saves the most space when each agent would otherwise keep a
-full Maven repository.** In a separate experiment, we built Cacheteria's
-Maven extension in two worktrees at the same revision. We counted the
-repositories, the entire Cacheteria store when enabled, and both `target/`
-directories. These are allocated sizes reported by `du`, not file lengths.
+On **BootUI**, two isolated Git worktrees used **374.82 MiB instead of
+541.16 MiB**, saving **166.34 MiB (30.7%)**. This was a separate experiment
+from the timing runs. Instead of giving each worktree a complete Maven
+repository, Cacheteria shared verified dependencies and kept local installs
+private. We counted both build trees and either the two Maven repositories
+or the entire Cacheteria store. [See the measurements and reproduce them](storage.md#bootui-disk-usage-across-two-worktrees).
+
+**The baseline matters.** Plain Maven normally shares one writable repository.
+If that's what you use, a build cache can add space. To illustrate the
+difference, we also measured a smaller project, **Cacheteria's own Maven
+extension**, with three setups. These are allocated sizes reported by `du`.
 
 | Two worktrees after `clean verify` | Disk used | Are local installs isolated? |
 |---|---:|---|

@@ -5,6 +5,74 @@ Maven repository and have no build cache, expect some extra storage instead.
 There are two distinct effects: sharing **dependencies** across isolated
 worktrees and compressing **build outputs** for reuse after `clean`.
 
+## BootUI disk usage across two worktrees
+
+The [README chart](../README.md) compares **two isolated Maven repositories**
+with **one Cacheteria store serving two worktrees**. Each setup built the same
+BootUI application and dependencies twice, once per checkout, using
+`./mvnw -pl bootui-cli -am clean test`. The repositories started empty.
+Within each setup the second build started after the first finished.
+
+| Allocated space after both builds | Plain Maven | Cacheteria |
+|---|---:|---:|
+| Two Maven repositories or the whole Cacheteria store | 427,568 KiB | 251,588 KiB |
+| Both worktrees' `target/` directories | 126,584 KiB | 132,232 KiB |
+| **Total** | **541.16 MiB** | **374.82 MiB** |
+
+The first cached build promoted 1,175 verified release files to the shared
+pool. The second reused the pool and restored 5,027 output files. **The
+savings came from avoiding duplicate dependencies**, not from shrinking
+`target/`. Even including both private repositories, the pool, cached
+outputs and indexes, the total fell by **166.34 MiB (30.7%)**. The 5,424
+class files and 570 Surefire outcome fingerprints matched across all four
+builds.
+
+This is a separate measurement from the [timing study](reproduce-bootui.md),
+which disabled repository isolation. We measured allocated space with
+`du -sk` on macOS arm64 after the builds, excluding source checkouts, Git
+metadata and tool installations. We didn't measure peak usage or a saving
+over Maven's default shared `~/.m2/repository`.
+
+### Reproduce the BootUI disk comparison
+
+Follow the [pinned setup](reproduce-bootui.md#1-pin-the-sources-and-build-the-tools)
+in a fresh lab. Use JDK 21 to package Cacheteria and JDK 25 for BootUI.
+After defining the [fingerprint function](reproduce-bootui.md#2-compare-identical-inputs),
+run the following instead of the timed trials. Keep `STORE` empty at the start.
+
+```sh
+disk_build() {
+  local tree=$1
+  shift
+  git -C "$LAB/boot" worktree add --detach "$LAB/$tree" HEAD &&
+    (cd "$LAB/$tree" &&
+      ./mvnw -B -ntp "$@" -pl bootui-cli -am clean test &&
+      fingerprint "$tree" &&
+      du -sk bootui-agent-bridge/target bootui-engine/target bootui-cli/target)
+}
+
+(
+  set -e
+  disk_build one -Dmaven.repo.local="$LAB/m2-one"
+  disk_build two -Dmaven.repo.local="$LAB/m2-two"
+  du -sk "$LAB/m2-one" "$LAB/m2-two"
+
+  export CACHETERIA_BIN="$BIN" CACHETERIA_DIR="$STORE"
+  for tree in cached-one cached-two; do
+    disk_build "$tree" -Dmaven.ext.class.path="$EXT" \
+      -Dcacheteria.repo=true -Dcacheteria.daemon=false
+  done
+  du -sk "$STORE"
+  cmp "$LAB/one.json" "$LAB/two.json"
+  cmp "$LAB/one.json" "$LAB/cached-one.json"
+  cmp "$LAB/one.json" "$LAB/cached-two.json"
+)
+```
+
+For each setup, sum the repository or store reading(s) and all six `target/`
+readings in KiB, then divide by 1,024. Compare the resulting totals, not the
+store sizes alone.
+
 ## Two agents with isolated Maven repositories
 
 We ran `clean verify` on Cacheteria's own extension in two Git worktrees.
@@ -76,7 +144,7 @@ add the pool and overlay sizes from `stats` to `du` again. Remove the
 temporary lab when finished. For everyday use, count any extra repositories
 you retain, including the original `~/.m2/repository` if you seed a pool.
 
-## What we measured on BootUI
+## BootUI build outputs without repository isolation
 
 This was a **separate disk experiment**, not part of the [timing study](performance.md).
 It used the same pinned sources, JDK 25 for BootUI, and
