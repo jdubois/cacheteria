@@ -14,7 +14,8 @@ Cacheteria is experimental. Use it only with trusted projects and cache writers.
   The engine sends object identifiers to the configured endpoint, not source
   files. HTTP exposes those identifiers and downloaded outputs in transit.
   Disabling the remote does not remove imported entries from the local store.
-- Hidden inputs can produce false hits. See README limitations before enabling
+- Hidden inputs can produce false hits. See
+  [when reuse is unsafe](docs/reference.md#when-reuse-is-unsafe) before enabling
   caching in correctness-sensitive builds; use `-Dcacheteria.enabled=false` for
   an uncached reference build.
 

@@ -1,11 +1,14 @@
 # Architecture
 
+[User guide](README.md) · [Supported goals](reference.md#supported-goals) ·
+[Keys](#keys-and-portability) · [Store](#store) · [Protocol](#json-lines-protocol)
+
 ## Execution
 
 ```text
 Maven core extension (Java 17)
   -> CacheteriaEventSpy: per-worktree overlay + shared release-pool tail (`repo_open`)
-  -> explicit Rule allow-list (`compile`, `testCompile`, `test`, `jar`, `test-jar`)
+  -> explicit Rule allow-list (default goals plus opt-in profiles)
   -> dependency resolution + reactor-isolation guard + normalized mojo configuration
   -> JSON-lines client
        -> shared `cacheteria start` instance (one per store, Unix socket), or
@@ -13,7 +16,7 @@ Maven core extension (Java 17)
             -> fingerprints + store lookup
             -> hit: staged restore (zstd or raw CoW) + Maven publication and state replay, skip mojo
             -> miss: snapshot outputs, run mojo, save successful changes
-            -> session end: checksum-verified release promotion (`repo_promote`)
+  -> session end: checksum-verified release promotion (`repo_promote`)
 ```
 
 `CacheteriaEventSpy` runs on `MavenExecutionRequest` before Maven builds its
@@ -146,6 +149,10 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 | `m2/` | Shared read-only third-party release pool (flat Maven layout, dual 1.x/2.x tracking keys) |
 | `worktrees/` | Per-worktree local Maven overlays (`<id>/m2`), metadata and `.locks/<id>.lock` OS leases |
 | `tmp/` | Unique per-process staging files for atomic rename |
+| `run/` | Shared instance socket, lock and optional daemon log |
+
+See [disk usage](storage.md) for measured blob, index and checkout sizes and
+[worktrees](worktrees.md) for the distinction between shared and private files.
 
 Writes and restores use temporary files and atomic rename so readers do not
 observe partial files and hardlinked targets are never truncated in place.
@@ -282,6 +289,8 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | Operation | Request fields | Successful response |
 |---|---|---|
 | `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
+| `repo_open` | `worktree` | `worktree_id`, `overlay`, `pool`; holds an overlay lease on this connection |
+| `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
@@ -310,7 +319,8 @@ Shade and Spring Boot restore classified artifacts via the existing attachment
 replay. Quarkus snapshots fast-jar output and metadata, requiring an explicit
 directory of extra build inputs. Failsafe uses the Surefire guards plus packaged
 artifacts, and checks the summary for actual success before save. Its verify
-goal is never intercepted. See README for opt-in constraints and exclusions.
+goal is never intercepted. See [optional goals](reference.md#optional-goals)
+for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
@@ -337,5 +347,5 @@ six-module reactor, including multiple worktrees and concurrent writers.
 CI pins Maven 3.10.3 and 4.0.0-rc-7 for these scenarios. Use the same fixture for
 key/restore regressions, but do not infer general plugin compatibility from it.
 
-The prototype has known correctness gaps documented in README.md; new cache
+The prototype has [known limitations](reference.md#when-reuse-is-unsafe); new cache
 rules require explicit modeling and evidence, not just better hit counts.

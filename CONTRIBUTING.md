@@ -13,6 +13,15 @@ Keep one task per branch/worktree. Several builds may share `CACHETERIA_DIR`,
 but every worktree needs its own build outputs. Development tests should use a
 temporary cache rather than `~/.cache/cacheteria`.
 
+After building the release engine and installing the extension, run
+`scripts/scenarios.sh` for generated reactors, worktree isolation and concurrent
+writers, and `scripts/plugin-scenarios.sh` for optional plugin rules. Set
+`MVN=/absolute/path/to/mvn` to select a Maven release. With `mvnd` on `PATH`,
+`scripts/mvnd-scenarios.sh` checks repeated requests, failure recovery and
+store switching in a private daemon registry. See the
+[performance guide](docs/performance.md#other-reproducible-benchmarks) for
+the synthetic and pinned open-source audits.
+
 ## Formatting
 
 Use JDK 21 to run `mvn -B -ntp -f maven-extension/pom.xml spotless:apply`.

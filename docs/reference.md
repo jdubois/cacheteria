@@ -1,0 +1,182 @@
+# Configuration reference
+
+[User guide](README.md) · [Architecture](architecture.md) · [Disk usage](storage.md)
+
+## Supported goals
+
+The extension uses an [explicit allow-list](../maven-extension/src/main/java/io/github/jdubois/cacheteria/maven/Rule.java).
+An eligible goal can still be bypassed. Other goals, including resource
+copying, `clean`, `install` and `deploy`, run normally.
+
+| Plugin (3.x by default) | Goals | What a hit does |
+|---|---|---|
+| Maven Compiler | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
+| Maven Surefire | `test` | Restores reports instead of executing tests. |
+| Maven JAR | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
+
+### When reuse is unsafe
+
+- **Undeclared inputs:** environment variables, databases, networks, external
+  files and side effects aren't automatically tracked. This includes inputs
+  read by annotation processors and test fixtures. A checksum cannot establish
+  that the producer was trustworthy or tests would pass now.
+- **Compilation:** existing classes or execution status generally cause a
+  bypass. A clean versioned `META-INF/versions/<N>` output can still qualify.
+  Non-`javac` compilers, custom executables, `failOnError=false` and flags
+  that redirect paths are unsupported. Standard JDK toolchains and resolved
+  `annotationProcessorPaths` are fingerprinted.
+- **Tests:** bypasses include a JaCoCo agent in the resolved `argLine`,
+  offline JaCoCo instrumentation, parameterized Java agents, `forkCount=0`,
+  `testFailureIgnore=true`, custom JVMs, `additionalClasspathDependencies`,
+  `dependenciesToScan` and `classpathDependencyScopeExclude`.
+- **Packaging:** a manifest setting that would embed a normalized local path
+  can prevent reuse. An external `manifestFile` is fingerprinted by content.
+  Plugin side effects not covered by a rule cannot be inferred from files.
+
+For fresh evidence run `mvn -Dcacheteria.enabled=false clean verify`. See
+[how keys and restores work](architecture.md#keys-and-portability) and
+[security guidance](../SECURITY.md).
+
+### Optional goals
+
+Both options below are **off by default**. Enable only for deterministic,
+self-contained clean builds. The flags don't enable arbitrary configurations.
+
+`-Dcacheteria.checks=true` enables these restricted verification profiles:
+
+| Goal | Supported configuration |
+|---|---|
+| Enforcer `enforce` | Java and Maven version requirements |
+| Spotless `check` | Java, UNIX line endings, only `trimTrailingWhitespace` or `endWithNewline` |
+| Checkstyle `check` | Bundled Sun or Google policies |
+| PMD `check` | 3.28.0, `skipPmdError=false`, default rules and reports |
+
+Custom policies and Git-dependent formatting run normally. Reports and
+indexes containing local paths are only reused within the same checkout.
+
+`-Dcacheteria.extended=true` enables these experimental profiles:
+
+| Goal | Constraints |
+|---|---|
+| Kotlin 2.x `compile`, `test-compile` | Standard outputs, non-incremental, no custom compiler plugins, arguments or scripts. A following `javac` fingerprints the Kotlin classes. |
+| Shade 3.x `shade` | Attached classifier, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
+| Spring Boot 3.x/4.x `repackage` | Separate attached classifier, no custom layout or launch script. Neither this rule nor Shade replaces the main artifact. |
+| Quarkus 3.x `build` | Checkout-local fast JAR only. Pass `-Dquarkus.package.jar.type=fast-jar` and `-Dcacheteria.quarkusInputs=DIR`. |
+| Failsafe 3.x `integration-test` | Checkout-local, standard reports, packaged JAR and a successful nonempty summary. `failsafe:verify` always runs. |
+
+The Quarkus directory must cover **all** extra augmentation inputs, including
+locked deployment dependencies and external configuration. Don't opt in for
+native builds, mutable deployment inputs, live services or build-time side
+effects. The same hidden-input warning applies to integration tests.
+
+## Settings
+
+Maven user properties (`-D`) take precedence over system properties, then
+the listed environment variables. Use absolute paths. CLI examples assume
+`CACHETERIA_BIN` points to the engine; use `cacheteria` instead if on `PATH`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
+| `-Dcacheteria.bin` / `CACHETERIA_BIN` | `cacheteria` on `PATH` | Executable for a private engine. |
+| `-Dcacheteria.dir` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Store shared by trusted builds. The CLI also accepts `--dir PATH`. |
+| `-Dcacheteria.repo` / `CACHETERIA_REPO` | [Depends on the build](#repository-selection) | Select worktree repository isolation independently of goal caching. |
+| `-Dcacheteria.daemon=false` | `true` | Ignore a running shared instance and use a private process. |
+| `-Dcacheteria.timeoutMillis` | `30000` | Positive timeout per connection or request. Timeout disables caching for the rest of the session. |
+| `-Dcacheteria.checks=true` | `false` | Enable selected verification rules. |
+| `-Dcacheteria.extended=true` | `false` | Enable selected Kotlin, packaging and Failsafe rules. |
+| `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction and engine operation timings. |
+| `CACHETERIA_IMMUTABLE_M2` | Unset | Absolute root of a [sealed Maven repository](#immutable-maven-repositories). |
+| `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | Unset | Fetch missing objects from a [pinned snapshot](#read-only-remote-snapshots). |
+
+## Repository selection
+
+Online local builds normally use [worktree isolation](worktrees.md). The
+first build may download dependencies again. To import eligible releases
+from `~/.m2/repository`, run `"$CACHETERIA_BIN" seed-pool` first, optionally
+with `--from PATH` to select another source.
+
+- Use `-Dcacheteria.repo=false` to read or write installs in Maven's usual
+  repository while keeping build-output caching.
+- Isolation defaults to off offline (`mvn -o`), when `CI` or `GITHUB_ACTIONS`
+  is set, or with a non-default `<localRepository>` in `settings.xml`. Use
+  `-Dcacheteria.repo=true` to opt in, for example to reuse an already populated
+  worktree repository offline.
+- An explicit `-Dmaven.repo.local=...` **always wins**, even with
+  `-Dcacheteria.repo=true`.
+
+External scripts that need to hold an overlay lease outside the extension's
+lifecycle can use `"$CACHETERIA_BIN" exec -- <command>`.
+
+## Shared instance
+
+The disk store works without a daemon. Maven connects to a running instance
+on Unix or launches a private `cacheteria serve` process. A shared engine
+also reuses in-memory digests and shows concurrent build activity.
+
+```sh
+"$CACHETERIA_BIN" start --daemon
+"$CACHETERIA_BIN" status
+mvn clean verify
+"$CACHETERIA_BIN" stop
+```
+
+For live progress run `"$CACHETERIA_BIN" start` in another terminal instead.
+Use the same store in both terminals and keep its path short (Unix socket
+paths are limited to about 100 bytes). Stop the foreground instance with
+Ctrl-C. `status` exits 1 if no instance is running. `stop` waits up to
+10 seconds by default. The daemon logs to `run/daemon.log` and rotates at
+5 MiB with one backup.
+
+`start --verbose` shows individual connections, hits, misses, saves and
+pool events. `--status-interval N` prints changed totals every N seconds
+(default off, 10 seconds in verbose mode, `0` disables). Steps are lookups
+so far. Hit time sums lookup and restore time across workers, **not time
+saved**. Concurrent builds receive separate summaries, not Maven verdicts.
+
+`mvnd` reuses the Maven JVM independently. Use the same extension settings;
+each Maven request resets connections, worktree state and counters.
+
+## Immutable Maven repositories
+
+Set `CACHETERIA_IMMUTABLE_M2` only for a sealed repository snapshot or
+read-only release pool restored with tracking files, checksums and mtimes
+intact. The first read verifies checksums and indexes the JAR. Later runners
+can reuse the index without reading the entire archive. Never enable this on
+a writable developer repository: replacing a file with the same size and
+mtime but stale checksums breaks the contract. Normal hashing is the default.
+
+## Read-only remote snapshots
+
+A new runner can fetch missing actions, blobs and JAR summaries on demand.
+Local hits win. No remote is contacted by default. This transport is separate
+from Maven dependency downloads and **not disabled by `mvn -o`**.
+
+On a trusted producer, set `CACHETERIA_DIR` to a project-specific store.
+Stop builds and garbage collection. Outside the store, run:
+
+```sh
+"$CACHETERIA_BIN" remote-index > index.json
+shasum -a 256 index.json
+```
+
+Cacheteria never uploads anything. For HTTP(S) or S3, publish `index.json`
+and each listed object at its `org.opencontainers.image.title` path under
+the same prefix. For OCI, publish the exact manifest bytes and corresponding
+blobs, including the empty JSON config (`{}`). Don't expose the whole store.
+
+On the consumer, obtain the 64-character lowercase SHA-256 digest independently
+from a trusted writer. Set both variables **before starting the engine**:
+
+```sh
+export CACHETERIA_REMOTE=https://cache.example.org/project/snapshot
+export CACHETERIA_REMOTE_SHA256="$TRUSTED_SNAPSHOT_SHA256"
+```
+
+Alternatively use `s3://bucket/prefix` (`AWS_REGION` defaults to `us-east-1`;
+`CACHETERIA_S3_ENDPOINT` selects path-style S3-compatible storage) or
+`oci://registry.example.org/team/project` without a tag. Only direct anonymous
+GETs are supported: no credentials, redirects or registry token exchange.
+Prefer HTTPS and a private network or trusted gateway. Restart a shared engine
+to change snapshots. Imported entries persist offline, so separate stores by
+trust boundary. See [limits and failure behavior](architecture.md#remote-read-through).

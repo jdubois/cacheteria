@@ -1,0 +1,151 @@
+# Using Cacheteria
+
+Start with the [two-build trial](../README.md#quick-start) to see a cache hit
+without installing anything. For daily use, [install the tools](#install-the-tools)
+and [enable the extension](#enable-the-extension).
+
+| Task | Read |
+|---|---|
+| Give each AI agent its own checkout and Maven installs | [Agents and Git worktrees](worktrees.md) |
+| Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) |
+| Inspect the store, estimate overhead or reclaim space | [Disk usage](storage.md) |
+| Use a new runner for each build | [GitHub Actions](github-actions.md) |
+| Check supported plugins, settings, shared processes and remote snapshots | [Configuration reference](reference.md) |
+| Understand cache keys, file restoration or the Java/Rust protocol | [Architecture](architecture.md) |
+
+## How does it work?
+
+Maven's local repository holds dependencies. It doesn't tell Maven that a
+previous checkout already compiled your sources and ran your tests. Cacheteria
+stores those results separately, **per plugin goal execution**, not as a copy
+of the entire build directory.
+
+1. The Java core extension checks the goal and its configuration against
+   [explicit rules](reference.md#supported-goals). If no rule applies, Maven
+   runs the goal. For an eligible goal, the extension prepares dependencies
+   and identifies the relevant inputs and outputs.
+2. The Rust engine fingerprints inputs such as source contents, effective
+   plugin settings, the JDK and the ordered classpath. A branch name or a new
+   checkout path alone doesn't invalidate portable results.
+3. On a **hit**, the engine verifies and stages the files. The extension
+   publishes them and restores Maven state, such as generated source roots
+   or an attached JAR. Maven skips just that goal.
+4. On a **miss**, Maven runs the goal. Cacheteria saves new or changed outputs
+   only if execution succeeded and the inputs stayed stable. Maven failures
+   still fail the build.
+
+For example, editing a comment in `core` changes the source fingerprint, so
+Maven recompiles `core`. If it produces identical bytes, downstream tests
+and packaging can still hit. Even a method-body change can leave enough of
+the Java interface unchanged to reuse downstream compilation. **Tests use
+runtime content**, not that abbreviated compiler view.
+
+In an early six-module fixture, a comment-only edit to a core source or test
+left 23 of 24 steps reusable. The Apache Maven Build Cache Extension 1.3.0
+reused 0 of 6 modules for those edits. Both reused everything measured in an
+unchanged second worktree. These are different units of reuse, not a speed
+comparison. See the [real-project timings](performance.md) for elapsed time.
+
+## Install the tools
+
+Use the engine and extension from the **same revision**. There is no stable
+cross-version protocol or Maven Central release to rely on. The extension
+targets Java 17. CI uses JDK 21 with Maven 3.10.3 and also runs scenarios on
+Maven 4.0.0-rc-7. The extension uses Maven internals, so other releases may
+behave differently.
+
+### From source
+
+From the Cacheteria checkout, use JDK 21 for Maven (the formatter fails on
+JDK 27) and Rust 1.100+ with Cargo. If you completed the trial, you already
+have the engine and only need the `install` step.
+
+```sh
+cargo build --locked --release --manifest-path engine/Cargo.toml
+export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
+mvn -B -ntp -f maven-extension/pom.xml install
+```
+
+### Prebuilt tools
+
+If a matching [GitHub Release](https://github.com/jdubois/cacheteria/releases)
+is available, you can skip the source build. `edge` is a rolling prerelease
+from successful `main` builds; prefer a reviewed versioned tag when available.
+Use an empty directory **outside** the consumer project. The example uses the
+GitHub CLI with read access and a POSIX shell.
+
+```sh
+TAG=edge
+ASSET=cacheteria-macos-arm64
+gh release download "$TAG" --repo jdubois/cacheteria \
+  --pattern "$ASSET" --pattern 'cacheteria-maven-extension.*' \
+  --pattern COMMIT --pattern SHA256SUMS
+shasum -a 256 --check --ignore-missing SHA256SUMS
+chmod +x "$ASSET"
+mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
+  -Dfile=cacheteria-maven-extension.jar -DpomFile=cacheteria-maven-extension.pom
+export CACHETERIA_BIN="$PWD/$ASSET"
+```
+
+Choose `cacheteria-linux-x64` or `cacheteria-linux-arm64` (glibc 2.39+),
+`cacheteria-macos-x64` or `cacheteria-macos-arm64`, or
+`cacheteria-windows-x64.exe`. On Windows use your shell's environment syntax
+and the absolute `.exe` path. On Linux you can use `sha256sum --check --ignore-missing`.
+Check that the engine, JAR and POM each report `OK` before using them.
+
+The binaries are unsigned and not notarized. Checksums verify integrity
+against the release, not the identity of its publisher. Where build
+attestations are published, use
+`gh attestation verify "$ASSET" --repo jdubois/cacheteria`. `COMMIT` identifies
+the source revision.
+
+## Enable the extension
+
+Keep `CACHETERIA_BIN` set in new shells or place the executable on `PATH` as
+`cacheteria`. In the **consumer project's root**, create `.mvn/extensions.xml`
+or add just the `<extension>` element to the existing `<extensions>` list:
+
+```xml
+<extensions>
+  <extension>
+    <groupId>io.github.jdubois.cacheteria</groupId>
+    <artifactId>cacheteria-maven-extension</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </extension>
+</extensions>
+```
+
+Use the version from the installed POM. Keep this file local until every
+developer and CI job installs the extension first. **Maven resolves it at
+startup**, even when caching is disabled. A missing Java extension stops
+Maven. A missing Rust engine produces a warning and Maven proceeds without
+caching or repository isolation if no shared engine is available.
+
+```sh
+mvn clean verify
+mvn clean verify
+"$CACHETERIA_BIN" stats
+```
+
+`./mvnw` works with the same configuration. Unlike the trial, regular online
+local builds normally use a [worktree-specific repository](worktrees.md).
+Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
+goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
+XML entry to stop loading the extension entirely.
+
+## Why am I not seeing hits?
+
+| Symptom | What to check |
+|---|---|
+| No `[cacheteria]` lines | Remove `-q`. Check extension loading, the executable path, and whether your build invokes a supported goal. |
+| `MISS` | Read the changed inputs in parentheses. Repeat with the same source, JDK, profiles, Maven properties and store. A first lookup in an empty store should miss. |
+| `cache bypassed` | Read the reason. Existing `.class` files can prevent a compiler lookup; try `clean verify`. A coverage agent can force Surefire to run. |
+| 100% hit rate but Maven is still busy | The rate counts hits and misses, not bypasses, unsupported goals, dependency resolution or startup. Check the per-goal log and Maven's final verdict. |
+| An installed dependency disappeared | Check the worktree repository in the log. Build upstream modules with `-pl ... -am`, install in this worktree or explicitly select Maven's usual repository. |
+| Results look stale | Run an uncached clean build. Check for undeclared inputs and use a separate store for each trust boundary. See [security guidance](../SECURITY.md). |
+
+For more detail, run `CACHETERIA_TRACE=1 mvn clean verify`. Compare lookup,
+restore and save costs with time spent on the goals themselves. If you used
+the README trial, inspect its store with `"$CACHETERIA_BIN" --dir "$demo/cache" stats`,
+not the default store. When finished, the temporary directory printed by
+`echo "$demo"` can be removed.
