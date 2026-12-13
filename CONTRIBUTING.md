@@ -27,9 +27,8 @@ the synthetic and pinned open-source audits.
 Use JDK 21 to run `mvn -B -ntp -f maven-extension/pom.xml spotless:apply`.
 The pinned Palantir Java Format does not run on JDK 27. Spotless also normalizes
 trailing whitespace and final newlines in the extension's POM and structured text
-files. Maven checks formatting in `validate`, including when CI runs `verify`.
-Format Rust separately with
-`cargo fmt --manifest-path engine/Cargo.toml`.
+files. CI checks formatting explicitly before building the extension. Format
+Rust separately with `cargo fmt --manifest-path engine/Cargo.toml`.
 
 ## Changes and pull requests
 

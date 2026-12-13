@@ -100,9 +100,11 @@ behave differently.
 
 ### From source
 
-From the Cacheteria checkout, use JDK 21 for Maven (the formatter fails on
-JDK 27) and Rust 1.100+ with Cargo. If you completed the trial, you already
-have the engine and only need the `install` step.
+From the Cacheteria checkout, use JDK 21 for explicit Spotless checks and
+formatting (the pinned formatter fails on JDK 27), and Rust 1.100+ with Cargo.
+The formatter is not bound to Maven's build lifecycle, so `install` does not
+run it. If you completed the trial, you already have the engine and only need
+the `install` step.
 
 ```sh
 cargo build --locked --release --manifest-path engine/Cargo.toml

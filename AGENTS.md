@@ -23,6 +23,7 @@ and Maven 4.0.0-rc-7. Java bytecode targets Java 17.
 cargo fmt --manifest-path engine/Cargo.toml -- --check
 cargo clippy --locked --manifest-path engine/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path engine/Cargo.toml
+mvn -B -ntp -f maven-extension/pom.xml spotless:check
 mvn -B -ntp -f maven-extension/pom.xml verify
 ```
 

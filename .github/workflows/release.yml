@@ -116,6 +116,8 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: maven-extension/pom.xml
+      - name: Check Maven extension formatting
+        run: mvn -B -ntp -f maven-extension/pom.xml spotless:check
       - name: Build extension
         run: |
           set -euo pipefail

@@ -66,7 +66,9 @@ jobs:
           echo "$(cat "$archive.sha512")  $archive" | "${checksum[@]}" -c
           tar -xzf "$archive"
           echo "$RUNNER_TEMP/apache-maven-$MAVEN_VERSION/bin" >> "$GITHUB_PATH"
-      - name: Check and build Maven extension
+      - name: Check Maven extension formatting
+        run: mvn -B -ntp -f maven-extension/pom.xml spotless:check
+      - name: Build and test Maven extension
         run: mvn -B -ntp -f maven-extension/pom.xml verify
 
   scenarios:
