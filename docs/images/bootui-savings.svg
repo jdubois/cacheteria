@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="310" viewBox="0 0 960 310" role="img" aria-labelledby="title desc">
+  <title id="title">BootUI build savings compared with plain Maven</title>
+  <desc id="desc">Repeat clean tests saved 77.6% elapsed time, from 113.60 to 25.46 seconds, and 85.1% CPU time, from 400.05 to 59.67 CPU-seconds. A separate comparison of two isolated worktrees saved 30.7% disk space, from 541.16 to 374.82 MiB, versus two private Maven repositories.</desc>
+  <rect width="960" height="310" rx="16" fill="#f6f8fa"/>
+  <g font-family="system-ui, sans-serif" fill="#182b42">
+    <text x="32" y="42" font-size="25" font-weight="700">BootUI savings vs. plain Maven</text>
+    <text x="928" y="41" text-anchor="end" font-size="17" font-weight="500" fill="#465a70">Application and its dependencies</text>
+    <path d="M32 63H928 M320 88V235 M640 88V235" stroke="#d1dae4"/>
+    <g fill="none" stroke="#00786b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(45 101)">
+        <circle r="11"/>
+        <path d="M0 -6V0L5 3"/>
+      </g>
+      <g transform="translate(365 101)">
+        <rect x="-9" y="-9" width="18" height="18" rx="3"/>
+        <rect x="-4" y="-4" width="8" height="8" rx="1"/>
+        <path d="M-4 -12V-9M4 -12V-9M-4 9V12M4 9V12M-12 -4H-9M-12 4H-9M9 -4H12M9 4H12"/>
+      </g>
+      <g transform="translate(685 101)">
+        <ellipse cy="-7" rx="10" ry="4"/>
+        <path d="M-10 -7V7C-10 12.5 10 12.5 10 7V-7M-10 0C-10 5.5 10 5.5 10 0"/>
+      </g>
+    </g>
+    <g font-size="21" font-weight="600">
+      <text x="69" y="108">Build time saved</text>
+      <text x="389" y="108">CPU time saved</text>
+      <text x="709" y="108">Disk space saved</text>
+    </g>
+    <g font-size="54" font-weight="750" letter-spacing="-1.5" fill="#006b60">
+      <text x="30" y="170">77.6%</text>
+      <text x="350" y="170">85.1%</text>
+      <text x="670" y="170">30.7%</text>
+    </g>
+    <g fill="#dbe4ea">
+      <rect x="32" y="187" width="256" height="12" rx="6"/>
+      <rect x="352" y="187" width="256" height="12" rx="6"/>
+      <rect x="672" y="187" width="256" height="12" rx="6"/>
+    </g>
+    <g fill="#00786b">
+      <rect x="32" y="187" width="198.656" height="12" rx="6"/>
+      <rect x="352" y="187" width="217.856" height="12" rx="6"/>
+      <rect x="672" y="187" width="78.592" height="12" rx="6"/>
+    </g>
+    <g font-size="20" font-weight="500">
+      <text x="32" y="232">113.60 s → 25.46 s</text>
+      <text x="352" y="232">400.05 s → 59.67 s</text>
+      <text x="672" y="232">541.16 MiB → 374.82 MiB</text>
+    </g>
+    <path d="M32 256H608 M672 256H928" stroke="#d1dae4"/>
+    <g font-size="16" fill="#465a70">
+      <text x="32" y="287">Time and CPU: repeat clean tests, median of three runs</text>
+      <text x="672" y="287">Disk: two isolated worktrees</text>
+    </g>
+  </g>
+</svg>

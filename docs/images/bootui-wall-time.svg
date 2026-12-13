@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 490" width="900" height="490" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 370" width="900" height="370" role="img" aria-labelledby="title desc">
   <title id="title">BootUI: elapsed time through Maven's test phase</title>
-  <desc id="desc">Seconds for plain Maven versus Cacheteria. First fill 113.60 versus 118.10; warm clean 113.60 versus 25.46; CLI edit 115.74 versus 44.81; engine edit 119.41 versus 116.18; focused edit 34.22 versus 32.98; two concurrent worktrees 140.63 versus 44.30.</desc>
-  <rect width="900" height="490" rx="12" fill="#f6f8fa"/>
+  <desc id="desc">Seconds for plain Maven versus Cacheteria. First build 113.60 versus 118.10; repeat clean build 113.60 versus 25.46; application change 115.74 versus 44.81; two parallel builds 140.63 versus 44.30.</desc>
+  <rect width="900" height="370" rx="12" fill="#f6f8fa"/>
   <g font-family="system-ui, sans-serif" fill="#182b42">
     <text x="24" y="37" font-size="22" font-weight="700">Time to finish the selected tests</text>
     <g font-size="15">
@@ -16,39 +16,31 @@
         <text x="700" y="76">120</text><text x="820" y="76">150</text>
       </g>
     </g>
-    <path d="M220 88V440 M340 88V440 M460 88V440 M580 88V440 M700 88V440 M820 88V440" stroke="#d1dae4"/>
+    <path d="M220 88V320 M340 88V320 M460 88V320 M580 88V320 M700 88V320 M820 88V320" stroke="#d1dae4"/>
     <g font-size="16" font-weight="600">
-      <text x="24" y="118">First fill</text>
-      <text x="24" y="178">Warm clean run</text>
-      <text x="24" y="238">CLI edit, no clean</text>
-      <text x="24" y="298">Engine edit, clean</text>
-      <text x="24" y="358">Focused CLI edit</text>
-      <text x="24" y="418">Two worktrees</text>
+      <text x="24" y="118">First build</text>
+      <text x="24" y="178">Repeat clean build</text>
+      <text x="24" y="238">App edit, no clean</text>
+      <text x="24" y="298">Two parallel builds</text>
     </g>
     <g fill="#476382">
       <rect x="220" y="93" width="454.4" height="17"/>
       <rect x="220" y="153" width="454.4" height="17"/>
       <rect x="220" y="213" width="462.96" height="17"/>
-      <rect x="220" y="273" width="477.64" height="17"/>
-      <rect x="220" y="333" width="136.88" height="17"/>
-      <rect x="220" y="393" width="562.52" height="17"/>
+      <rect x="220" y="273" width="562.52" height="17"/>
     </g>
     <g fill="#00786b">
       <rect x="220" y="115" width="472.4" height="17"/>
       <rect x="220" y="175" width="101.84" height="17"/>
       <rect x="220" y="235" width="179.24" height="17"/>
-      <rect x="220" y="295" width="464.72" height="17"/>
-      <rect x="220" y="355" width="131.92" height="17"/>
-      <rect x="220" y="415" width="177.2" height="17"/>
+      <rect x="220" y="295" width="177.2" height="17"/>
     </g>
     <g font-size="15" font-weight="600">
       <text x="682" y="107">113.60</text><text x="700" y="129">118.10</text>
       <text x="682" y="167">113.60</text><text x="330" y="189">25.46</text>
       <text x="691" y="227">115.74</text><text x="407" y="249">44.81</text>
-      <text x="706" y="287">119.41</text><text x="693" y="309">116.18</text>
-      <text x="365" y="347">34.22</text><text x="360" y="369">32.98</text>
-      <text x="791" y="407">140.63</text><text x="405" y="429">44.30</text>
+      <text x="791" y="287">140.63</text><text x="405" y="309">44.30</text>
     </g>
-    <text x="24" y="471" font-size="14" fill="#465a70">Warm clean and focused edits: medians of three. Others: one pair. Two worktrees: time until both finish.</text>
+    <text x="24" y="351" font-size="14" fill="#465a70">Repeat clean build: median of three runs. Other rows: one pair. Parallel builds: time until both finish.</text>
   </g>
 </svg>
