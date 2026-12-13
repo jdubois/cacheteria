@@ -24,6 +24,7 @@ Failsafe, Spring, Quarkus, frontend or end-to-end builds. The first fill was
 slower than plain Maven.
 
 [Reproduce the study and see all trials](reproduce-bootui.md) ·
+[Spring Petclinic comparison](#spring-petclinic-a-neutral-second-benchmark) ·
 [Disk usage](#disk-usage) · [Agent setup](worktrees.md)
 
 ## What made the difference?
@@ -86,6 +87,51 @@ The single worker and the engine edit each logged **five hits, three misses
 and one bypass**. Those five hits saved 78.27 s for the CLI edit versus 3.23 s
 for the engine edit. Compare the cost of the goals you reuse, not just the
 hit rate.
+
+## Spring Petclinic: a neutral second benchmark
+
+Cacheteria's author also wrote BootUI, whose large shared library and
+thousands of tests suit a build cache. To check a project we didn't choose
+for that, the same scenarios ran on
+[Spring Petclinic](https://github.com/spring-projects/spring-petclinic/tree/1a87d2987d2cb7bd4247859db286b068cad1c40c):
+one module, 83 tests, MySQL and Postgres tests in Docker, and JaCoCo
+coverage enabled in its POM.
+
+As shipped, a repeat `clean test` took **42.43 s with plain Maven and
+41.49 s with a warm cache**, saving only 2.2% of elapsed time and 6.1% of
+CPU time. Adding `-Djacoco.skip=true` to both modes raised the savings to
+**87.9%** (39.81 s to 4.82 s) and 66.9% of CPU time. All are medians of
+three runs, and all 18 output comparisons matched.
+
+![Spring Petclinic elapsed time in seconds, as shipped and with JaCoCo skipped. As shipped, every scenario took about as long as plain Maven. With JaCoCo skipped, a repeat clean build fell from 39.81 to 4.82 seconds; other scenarios took as long as plain Maven.](images/petclinic-wall-time.svg)
+
+| Repeat `clean test`, median of three | Plain wall | Cached wall | Plain CPU | Cached CPU |
+|---|---:|---:|---:|---:|
+| BootUI (above) | 113.60 s | 25.46 s | 400.05 s | 59.67 s |
+| Petclinic as shipped | 42.43 s | 41.49 s | 59.94 s | 56.30 s |
+| Petclinic, `-Djacoco.skip=true` | 39.81 s | 4.82 s | 52.93 s | 17.50 s |
+
+Three differences explain the gap:
+
+- **Coverage forces tests to run.** JaCoCo's agent in Surefire's `argLine`
+  makes Cacheteria [bypass the test goal](reference.md#when-reuse-is-unsafe).
+  Only the two compiler goals were reused, saving about a second.
+- **One module leaves nothing to reuse after an edit.** Any source change
+  reruns every test. Even with JaCoCo skipped, an application edit, a fresh
+  worktree with an edit and two parallel worktrees all took within about a
+  second of plain Maven in two separate runs. BootUI saved time because
+  unchanged engine tests were reused; its engine edit saved only 3.23 s.
+- **Over half of the skipped time is in Docker tests.** About 13 s of each plain
+  build ran the MySQL test and 6 s the Postgres test. A Surefire hit restores
+  their reports without starting either container, which is the case the
+  [README warns about](../README.md). CPU times don't count work inside
+  containers.
+
+Petclinic ran on JDK 27.0.1.1 and BootUI on JDK 25.0.5.1, so compare
+patterns rather than exact seconds. Apart from the clean medians, each
+scenario is one pair. The parallel scenario excluded the Postgres test in
+both modes because its Docker Compose file binds port 5432. Disk usage
+wasn't measured. [Reproduce the study and see all trials](reproduce-petclinic.md).
 
 ## Disk usage
 

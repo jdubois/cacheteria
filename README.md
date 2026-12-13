@@ -11,6 +11,14 @@ two worktrees saved **166 MiB** by sharing dependencies rather than keeping
 two full Maven repositories. If you already share one repository, the build
 cache takes extra space.
 
+Savings depend on the project. On [Spring Petclinic](docs/performance.md#spring-petclinic-a-neutral-second-benchmark),
+a single-module application with JaCoCo coverage, the same repeat
+`clean test` saved only **2%**: coverage makes Cacheteria run the tests
+again. Skipping JaCoCo raised the saving to 88%, but any code change still
+reran every test.
+
+![Repeat clean test savings versus plain Maven. BootUI: 77.6% build time and 85.1% CPU time. Spring Petclinic as shipped: 2.2% and 6.1%. Petclinic with JaCoCo skipped: 87.9% and 66.9%.](docs/images/bootui-vs-petclinic.svg)
+
 Cacheteria reuses classes, test reports and JARs one Maven goal at a time.
 Edit your application and Maven can rerun its tests while reusing results
 for unchanged libraries. In our [two-agent simulation](docs/performance.md#working-in-parallel),
@@ -75,7 +83,7 @@ files are needed.
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
-| Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |
+| Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Spring Petclinic](docs/performance.md#spring-petclinic-a-neutral-second-benchmark) · [Disk usage](docs/storage.md) |
 | Reuse work on fresh CI runners | [GitHub Actions](docs/github-actions.md) |
 | See which files Maven gets back | [Classes, reports and JARs](docs/README.md#what-files-does-cacheteria-restore) · [Technical architecture](docs/architecture.md) |
 

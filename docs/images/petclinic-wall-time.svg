@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">Spring Petclinic: elapsed time through Maven's test phase</title>
+  <desc id="desc">Seconds for plain Maven versus Cacheteria. As shipped (JaCoCo coverage on): first build 42.58 versus 43.47, repeat clean build 42.43 versus 41.49, app edit, no clean 42.57 versus 42.33, two parallel builds 43.56 versus 41.85. With -Djacoco.skip=true: first build 40.07 versus 41.04, repeat clean build 39.81 versus 4.82, app edit, no clean 39.57 versus 39.65, two parallel builds 38.95 versus 39.19.</desc>
+  <rect width="960" height="400" rx="12" fill="#f6f8fa"/>
+  <g font-family="system-ui, sans-serif" fill="#182b42">
+    <text x="24" y="37" font-size="22" font-weight="700">Spring Petclinic: time to finish the tests</text>
+    <g font-size="15">
+      <rect x="660" y="23" width="16" height="14" rx="2" fill="#476382"/>
+      <text x="684" y="36">Plain Maven</text>
+      <rect x="800" y="23" width="16" height="14" rx="2" fill="#00786b"/>
+      <text x="824" y="36">Cacheteria</text>
+      <text x="24" y="62" fill="#465a70">Seconds · lower is better</text>
+    </g>
+    <text x="200" y="88" font-size="16" font-weight="700">As shipped (JaCoCo coverage on)</text>
+    <g font-size="15" fill="#465a70" text-anchor="middle"><text x="200" y="104">0</text><text x="264" y="104">10</text><text x="328" y="104">20</text><text x="392" y="104">30</text><text x="456" y="104">40</text><text x="520" y="104">50</text></g>
+    <path d="M200 116V344 M264 116V344 M328 116V344 M392 116V344 M456 116V344 M520 116V344" stroke="#d1dae4"/>
+    <text x="590" y="88" font-size="16" font-weight="700">With -Djacoco.skip=true</text>
+    <g font-size="15" fill="#465a70" text-anchor="middle"><text x="590" y="104">0</text><text x="654" y="104">10</text><text x="718" y="104">20</text><text x="782" y="104">30</text><text x="846" y="104">40</text><text x="910" y="104">50</text></g>
+    <path d="M590 116V344 M654 116V344 M718 116V344 M782 116V344 M846 116V344 M910 116V344" stroke="#d1dae4"/>
+    <g font-size="16" font-weight="600"><text x="24" y="150">First build</text><text x="24" y="208">Repeat clean build</text><text x="24" y="266">App edit, no clean</text><text x="24" y="324">Two parallel builds</text></g>
+    <rect x="200" y="124" width="272.51" height="18" fill="#476382"/><text x="478.51" y="139" font-size="14" font-weight="600">42.58</text>
+    <rect x="200" y="146" width="278.21" height="18" fill="#00786b"/><text x="484.21" y="161" font-size="14" font-weight="600">43.47</text>
+    <rect x="200" y="182" width="271.55" height="18" fill="#476382"/><text x="477.55" y="197" font-size="14" font-weight="600">42.43</text>
+    <rect x="200" y="204" width="265.54" height="18" fill="#00786b"/><text x="471.54" y="219" font-size="14" font-weight="600">41.49</text>
+    <rect x="200" y="240" width="272.45" height="18" fill="#476382"/><text x="478.45" y="255" font-size="14" font-weight="600">42.57</text>
+    <rect x="200" y="262" width="270.91" height="18" fill="#00786b"/><text x="476.91" y="277" font-size="14" font-weight="600">42.33</text>
+    <rect x="200" y="298" width="278.78" height="18" fill="#476382"/><text x="484.78" y="313" font-size="14" font-weight="600">43.56</text>
+    <rect x="200" y="320" width="267.84" height="18" fill="#00786b"/><text x="473.84" y="335" font-size="14" font-weight="600">41.85</text>
+    <rect x="590" y="124" width="256.45" height="18" fill="#476382"/><text x="852.45" y="139" font-size="14" font-weight="600">40.07</text>
+    <rect x="590" y="146" width="262.66" height="18" fill="#00786b"/><text x="858.66" y="161" font-size="14" font-weight="600">41.04</text>
+    <rect x="590" y="182" width="254.78" height="18" fill="#476382"/><text x="850.78" y="197" font-size="14" font-weight="600">39.81</text>
+    <rect x="590" y="204" width="30.85" height="18" fill="#00786b"/><text x="626.85" y="219" font-size="14" font-weight="600">4.82</text>
+    <rect x="590" y="240" width="253.25" height="18" fill="#476382"/><text x="849.25" y="255" font-size="14" font-weight="600">39.57</text>
+    <rect x="590" y="262" width="253.76" height="18" fill="#00786b"/><text x="849.76" y="277" font-size="14" font-weight="600">39.65</text>
+    <rect x="590" y="298" width="249.28" height="18" fill="#476382"/><text x="845.28" y="313" font-size="14" font-weight="600">38.95</text>
+    <rect x="590" y="320" width="250.82" height="18" fill="#00786b"/><text x="846.82" y="335" font-size="14" font-weight="600">39.19</text>
+    <text x="24" y="376" font-size="14" fill="#465a70">Repeat clean build: median of three runs. Other rows: one pair. Parallel builds: time until both finish, Postgres test excluded.</text>
+  </g>
+</svg>
