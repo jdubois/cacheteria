@@ -3,6 +3,7 @@ package io.github.jdubois.cacheteria.maven;
 import static io.github.jdubois.cacheteria.maven.CacheteriaClient.q;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.SocketChannel;
@@ -52,7 +53,13 @@ final class BuildAnalysis implements AutoCloseable {
                     return analysis;
                 } catch (IOException | UnsupportedOperationException e) {
                     analysis.close();
-                    LOG.warn("[cacheteria] dashboard unavailable: {}", e.getMessage());
+                    if (e instanceof ConnectException) {
+                        LOG.info(
+                                "[cacheteria] Live dashboard offline. Caching can still work. "
+                                        + "Run 'cacheteria start --daemon' on the machine running Maven before the next build.");
+                    } else {
+                        LOG.warn("[cacheteria] dashboard unavailable: {}", e.getMessage());
+                    }
                 }
             }
         }

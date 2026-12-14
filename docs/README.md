@@ -239,6 +239,7 @@ XML entry to stop loading the extension entirely.
 | Symptom | What to check |
 |---|---|
 | No `[cacheteria]` lines | Remove `-q`. Check extension loading, the executable path, and whether your build invokes a supported goal. |
+| `Live dashboard offline` | A stopped instance can leave a socket behind. Maven can still reuse cached outputs. Run `cacheteria start --daemon` where Maven runs before the next build, then open the new link. A separate [Docker dashboard](docker.md#open-the-dashboard) won't show host builds. |
 | `MISS` | Read the changed inputs in parentheses. Repeat with the same source, JDK, profiles, Maven properties and store. A first lookup in an empty store should miss. |
 | `cache bypassed` | Read the reason. Existing `.class` files or [JaCoCo data](reference.md#jacoco-coverage) can prevent reuse; try `clean verify`. |
 | `compiler output already contains class files` after `clean` in a mixed Kotlin/Java module | Check the earlier Kotlin log for a bypass. `javac` can reuse [supported Kotlin outputs](reference.md#supported-goals) only if Cacheteria tracked them and the set of class files hasn't changed. |

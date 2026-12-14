@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.net.ConnectException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
@@ -315,10 +316,16 @@ public class CacheteriaClient {
             LOG.info("[cacheteria] using the running instance at {}", socket);
             return true;
         } catch (IOException | UnsupportedOperationException e) {
+            LOG.debug("[cacheteria] shared engine connection failed", e);
             if (Boolean.FALSE.equals(enabled)) {
                 LOG.warn("[cacheteria] {}", e.getMessage());
+            } else if (e.getCause() instanceof ConnectException) {
+                LOG.info("[cacheteria] Shared engine offline; starting a private engine for this build.");
             } else {
-                LOG.info("[cacheteria] no running instance reachable at {} ({}); starting a private engine", socket, e);
+                LOG.info(
+                        "[cacheteria] no running instance reachable at {} ({}); starting a private engine",
+                        socket,
+                        e.getMessage());
             }
             return false;
         }

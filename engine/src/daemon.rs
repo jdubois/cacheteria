@@ -315,6 +315,9 @@ pub fn run(
             shared.emit(&format!(
                 "Docker: this private link requires -p 127.0.0.1:{port}:{port} before the image name. Open the full link, including the # fragment."
             ));
+            shared.emit(
+                "This dashboard only shows builds connected to this engine. For Maven on your host, run Cacheteria there.",
+            );
         }
     }
     if verbose {

@@ -201,6 +201,27 @@ test -f "$probe/lib-1.jar"
 build "$M" $TOTAL "warm rebuild, same checkout"
 build "$W" $TOTAL "warm rebuild, other git worktree"
 
+# An abruptly stopped instance can leave both sockets behind with no listener.
+python3 - "$CACHETERIA_DIR/run" <<'PY'
+from pathlib import Path
+import socket, sys
+run = Path(sys.argv[1])
+run.mkdir(mode=0o700, exist_ok=True)
+for name in ("live.sock", "daemon.sock"):
+    with socket.socket(socket.AF_UNIX) as stale:
+        stale.bind(str(run / name))
+PY
+build "$M" 4 "stale sockets still allow private engine hits" -pl core
+grep -Fq '[INFO] [cacheteria] Live dashboard offline.' "$M.build.log"
+grep -Fq 'cacheteria start --daemon' "$M.build.log"
+grep -Fq '[INFO] [cacheteria] Shared engine offline; starting a private engine' "$M.build.log"
+if grep -Fq -e 'java.net.ConnectException' -e 'java.io.IOException' -e '({})' "$M.build.log"; then
+  echo "FAIL unexpected exception or unformatted placeholder in $M.build.log" >&2
+  exit 1
+fi
+cmp "$M/core/target/classes/demo/core/C1.class" "$W/core/target/classes/demo/core/C1.class"
+rm "$CACHETERIA_DIR/run/live.sock" "$CACHETERIA_DIR/run/daemon.sock"
+
 # Offline builds must retain Maven's repository unless isolation was explicitly requested.
 (
   trap 'echo "FAIL offline repository selection (see $WORK/offline*.log)" >&2' ERR
