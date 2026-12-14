@@ -1,4 +1,4 @@
-//! Read-only browser view. Neither listener shares a lock or transport with cache operations.
+//! Neither dashboard listener shares a lock or transport with cache operations.
 use super::run_dir;
 use crate::analysis::Outcome;
 use crate::store::Store;
@@ -36,7 +36,45 @@ impl Drop for Dashboard {
 struct Project {
     project: String,
     worktree: String,
+    checkout: Option<String>,
     settings: Option<Settings>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Opening {
+    Build(Project),
+    Claim { claim: String },
+}
+
+#[derive(Clone, Serialize)]
+struct Pending {
+    id: u64,
+    overrides: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+    Apply(Vec<String>),
+    Cancel(u64),
+}
+
+fn valid_overrides(flags: &[String]) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    !flags.is_empty()
+        && flags.iter().all(|flag| {
+            let Some((key, value)) = flag.split_once('=') else {
+                return false;
+            };
+            seen.insert(key)
+                && match key {
+                    "enabled" | "tests" | "checks" | "analyze" | "repo" | "daemon" | "extended"
+                    | "failsafe" => matches!(value, "true" | "false"),
+                    "testcontainers" => matches!(value, "strict" | "off"),
+                    _ => false,
+                }
+        })
 }
 
 type Settings = BTreeMap<String, Setting>;
@@ -99,6 +137,7 @@ struct Summary {
 
 struct Build {
     summary: Summary,
+    checkout: Option<String>,
     settings: Option<Settings>,
     started: Instant,
     goals: BTreeMap<u64, Goal>,
@@ -108,6 +147,9 @@ struct Build {
 struct History {
     next: u64,
     builds: VecDeque<Build>,
+    live_settings: bool,
+    revision: u64,
+    pending: BTreeMap<String, Pending>,
 }
 
 #[derive(Serialize)]
@@ -115,10 +157,41 @@ struct Snapshot {
     builds: Vec<Summary>,
     selected: Option<u64>,
     settings: Option<Settings>,
+    live_settings: bool,
+    can_apply: bool,
+    pending: Option<Pending>,
     goals: Option<Vec<Goal>>,
 }
 
 impl History {
+    fn change(&mut self, id: u64, change: Change) -> bool {
+        let Some(checkout) = self
+            .builds
+            .iter()
+            .find(|b| b.summary.id == id)
+            .and_then(|b| b.checkout.as_ref())
+        else {
+            return false;
+        };
+        match change {
+            Change::Apply(overrides) if !self.pending.contains_key(checkout) => {
+                self.revision += 1;
+                self.pending.insert(
+                    checkout.clone(),
+                    Pending {
+                        id: self.revision,
+                        overrides,
+                    },
+                );
+            }
+            Change::Cancel(id) if self.pending.get(checkout).is_some_and(|p| p.id == id) => {
+                self.pending.remove(checkout);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn begin(&mut self, project: Project) -> Result<u64> {
         if self.builds.len() == BUILDS {
             let oldest = self
@@ -126,11 +199,22 @@ impl History {
                 .iter()
                 .rposition(|b| b.summary.state != "running")
                 .context("too many concurrent builds")?;
-            self.builds.remove(oldest);
+            // Never leave a queued change behind after its last visible checkout disappears.
+            if let Some(checkout) = self.builds.remove(oldest).unwrap().checkout
+                && !self
+                    .builds
+                    .iter()
+                    .any(|b| b.checkout.as_ref() == Some(&checkout))
+            {
+                self.pending.remove(&checkout);
+            }
         }
         self.next += 1;
         self.builds.push_front(Build {
             started: Instant::now(),
+            checkout: project.checkout.filter(|key| {
+                self.live_settings && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
+            }),
             settings: project.settings,
             goals: BTreeMap::new(),
             summary: Summary {
@@ -211,10 +295,14 @@ impl History {
         let goals = current
             .filter(|b| b.summary.state == "running" || Some(b.summary.id) != completed)
             .map(|b| b.goals.values().cloned().collect());
+        let checkout = current.and_then(|b| b.checkout.as_ref());
         Snapshot {
             builds,
             selected: current.map(|b| b.summary.id),
             settings: current.and_then(|b| b.settings.clone()),
+            live_settings: self.live_settings,
+            can_apply: checkout.is_some(),
+            pending: checkout.and_then(|key| self.pending.get(key).cloned()),
             goals,
         }
     }
@@ -232,10 +320,23 @@ fn read_event<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Resul
     Ok(Some(serde_json::from_str(&line)?))
 }
 
-// One private, one-way connection per Maven session, including all its parallel workers.
+// A claim is a separate, short exchange before Maven configures its repository.
+// The subsequent session event stream stays one-way, including all parallel workers.
 fn observe(stream: UnixStream, history: &Mutex<History>) -> Result<()> {
     let mut input = BufReader::new(stream);
-    let project = read_event(&mut input)?.context("missing dashboard session")?;
+    let project = match read_event(&mut input)?.context("missing dashboard session")? {
+        Opening::Build(project) => project,
+        Opening::Claim { claim } => {
+            let pending = history.lock().unwrap().pending.remove(&claim);
+            let overrides = pending.map(|p| p.overrides).unwrap_or_default();
+            writeln!(
+                input.get_mut(),
+                "{}",
+                serde_json::json!({"overrides": overrides})
+            )?;
+            return Ok(());
+        }
+    };
     let id = history.lock().unwrap().begin(project)?;
     loop {
         match read_event(&mut input) {
@@ -252,12 +353,18 @@ fn observe(stream: UnixStream, history: &Mutex<History>) -> Result<()> {
     }
 }
 
-pub(super) fn start(store: &Store, disabled: bool) -> Result<Option<Dashboard>> {
-    let socket = run_dir(&store.root).join("live.sock");
-    match fs::remove_file(&socket) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+pub(super) fn start(
+    store: &Store,
+    disabled: bool,
+    live_settings: bool,
+) -> Result<Option<Dashboard>> {
+    let run = run_dir(&store.root);
+    for name in ["live.sock", "edit.sock"] {
+        match fs::remove_file(run.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     if disabled {
         return Ok(None);
@@ -280,13 +387,22 @@ pub(super) fn start(store: &Store, disabled: bool) -> Result<Option<Dashboard>> 
     let http = TcpListener::bind(bind)?;
     // Docker forwards to the container interface, but the browser uses host loopback.
     let host = format!("127.0.0.1:{}", http.local_addr()?.port());
+    // Socket discovery keeps read-only builds free of a synchronous round trip.
+    let socket = run.join(if live_settings {
+        "edit.sock"
+    } else {
+        "live.sock"
+    });
     let events = UnixListener::bind(&socket)?;
     let dashboard = Dashboard {
         url: format!("http://{host}/#{token}"),
         docker_port,
         socket,
     };
-    let history = Arc::new(Mutex::new(History::default()));
+    let history = Arc::new(Mutex::new(History {
+        live_settings,
+        ..History::default()
+    }));
     let view = history.clone();
     let store = store.clone();
     thread::Builder::new()
@@ -351,13 +467,66 @@ fn respond(
     }
     let mut headers = [httparse::EMPTY_HEADER; 48];
     let mut req = httparse::Request::new(&mut headers);
-    ensure!(req.parse(&buf[..used])?.is_complete(), "incomplete request");
+    let httparse::Status::Complete(offset) = req.parse(&buf[..used])? else {
+        anyhow::bail!("incomplete request");
+    };
     let header = |name: &str| {
         req.headers
             .iter()
             .find(|h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value)
     };
+    if req.method == Some("POST")
+        && let Some(id) = req
+            .path
+            .and_then(|path| path.strip_prefix("/settings/"))
+            .and_then(|id| id.parse::<u64>().ok())
+    {
+        if header("host") != Some(host.as_bytes())
+            || header("origin") != Some(format!("http://{host}").as_bytes())
+            || header("x-cacheteria") != Some(token.as_bytes())
+            || !history.lock().unwrap().live_settings
+        {
+            return send(stream, "403 Forbidden", "text/plain", "Forbidden");
+        }
+        let length =
+            header("content-length").and_then(|v| str::from_utf8(v).ok()?.parse::<usize>().ok());
+        let Some(length @ 1..=512) = length.filter(|_| {
+            header("content-type") == Some(b"application/json")
+                && header("transfer-encoding").is_none()
+        }) else {
+            return send(
+                stream,
+                "400 Bad Request",
+                "text/plain",
+                "Expected a small JSON request",
+            );
+        };
+        let mut body = [0; 512];
+        let mut read = (used - offset).min(length);
+        body[..read].copy_from_slice(&buf[offset..offset + read]);
+        while read < length {
+            stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
+            let n = stream.read(&mut body[read..length])?;
+            ensure!(n > 0, "incomplete settings request");
+            read += n;
+        }
+        let change = match serde_json::from_slice(&body[..length]) {
+            Ok(Change::Apply(flags)) if valid_overrides(&flags) => Change::Apply(flags),
+            Ok(cancel @ Change::Cancel(_)) => cancel,
+            _ => return send(stream, "400 Bad Request", "text/plain", "Invalid settings"),
+        };
+        return if history.lock().unwrap().change(id, change) {
+            send(stream, "204 No Content", "text/plain", "")
+        } else {
+            send(
+                stream,
+                "409 Conflict",
+                "text/plain",
+                "Build or queued settings changed",
+            )
+        };
+    }
     let data;
     let (status, mime, body) = match req.path {
         _ if req.method != Some("GET") || header("host") != Some(host.as_bytes()) => {
@@ -457,6 +626,7 @@ mod tests {
         let project = || Project {
             project: "demo".into(),
             worktree: "main".into(),
+            checkout: None,
             settings: None,
         };
         let active = history.begin(project()).unwrap();

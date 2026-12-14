@@ -123,6 +123,7 @@ pub fn spawn_detached(
     status_interval: u64,
     verbose: bool,
     no_dashboard: bool,
+    live_settings: bool,
 ) -> Result<()> {
     if let Ok(st) = request(root, &json!({"op":"status"})) {
         println!("cacheteria is already running (pid {})", st["pid"]);
@@ -138,6 +139,7 @@ pub fn spawn_detached(
         .arg("start")
         .arg("--daemon-child")
         .args(no_dashboard.then_some("--no-dashboard"))
+        .args(live_settings.then_some("--live-settings"))
         .args(verbose.then_some("--verbose"))
         .arg("--status-interval")
         .arg(status_interval.to_string())
@@ -272,6 +274,7 @@ pub fn run(
     verbose: bool,
     detached: bool,
     no_dashboard: bool,
+    live_settings: bool,
 ) -> Result<()> {
     let store = Store::open(root.clone())?.with_remote_env();
     let _instance = Instance::acquire(&root)?;
@@ -289,7 +292,7 @@ pub fn run(
     })?;
     let console = Console::new(&root, verbose, detached);
     let live = console.live;
-    let dashboard = dashboard::start(&store, no_dashboard).unwrap_or_else(|e| {
+    let dashboard = dashboard::start(&store, no_dashboard, live_settings).unwrap_or_else(|e| {
         eprintln!("cacheteria: dashboard unavailable: {e:#}; continuing without it");
         None
     });

@@ -16,7 +16,10 @@ Cacheteria is experimental. Use it only with trusted projects and cache writers.
   repository file names and sizes until the shared instance stops.
   [Settings](docs/dashboard.md#prepare-the-next-build) also shows the selected
   build's cache switches, where their values came from and the policy for
-  individual test executions. Draft Maven flags stay in your browser.
+  individual test executions. The dashboard is read-only by default.
+  With `start --live-settings`, anyone with the link can also queue or
+  cancel cache switches for a checkout's next build, including test reuse
+  and worktree isolation. Enable this only for trusted local use.
   Redact the link from terminal logs and review screenshots before sharing.
   The [Docker image](docs/docker.md#open-the-dashboard) listens on all container
   interfaces. Use a trusted Docker network, publish only to `127.0.0.1` and

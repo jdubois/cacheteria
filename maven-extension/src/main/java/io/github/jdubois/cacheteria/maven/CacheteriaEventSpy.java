@@ -72,6 +72,7 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
             if (root == null) {
                 root = request.getBaseDirectory() != null ? new File(request.getBaseDirectory()) : new File(".");
             }
+            LiveSettings.open(request, root);
             // Maven populates the local repository before dispatching the request.
             var local = request.getLocalRepository();
             if (local == null) {

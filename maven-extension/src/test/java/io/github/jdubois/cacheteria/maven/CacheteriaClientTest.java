@@ -42,6 +42,38 @@ import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
     @Test
+    void dashboardOverridesAreRequestLocalAndRespectExplicitProperties() throws IOException {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        session.setCurrentProject(project);
+        var overrides = LiveSettings.parse("""
+                {"overrides":["tests=false","testcontainers=off","analyze=true","extended=true","repo=false"]}
+                """);
+        request.getData().put(LiveSettings.class.getName(), new LiveSettings("checkout", overrides));
+        var mojo = new MojoExecution(new Plugin(), "test", "unit");
+        assertTrue(TestPolicy.freshReason(session, mojo).contains("cacheteria.tests"));
+        assertTrue(TestPolicy.failsafeEnabled(session));
+        assertTrue(CacheSetting.build(session, project, false)
+                .contains("\"repo\":{\"value\":\"false\",\"source\":\"Dashboard\"}"));
+        assertNull(request.getUserProperties().getProperty("cacheteria.analyze"));
+        assertNull(request.getSystemProperties().getProperty("cacheteria.tests"));
+        request.getUserProperties().setProperty("cacheteria.tests", "true");
+        request.getSystemProperties().setProperty("cacheteria.testcontainers", "strict");
+        assertNull(TestPolicy.freshReason(session, mojo));
+        assertEquals(
+                "strict",
+                CacheSetting.containerMode(session, project, "unit", "surefire").value());
+        assertTrue(LiveSettings.from(new DefaultMavenExecutionRequest())
+                .overrides()
+                .isEmpty());
+        for (String flags :
+                List.of("\"bin=true\"", "\"tests=true\",\"tests=false\"", "\"testcontainers=true\"", "\"analyze=1\"")) {
+            assertThrows(IOException.class, () -> LiveSettings.parse("{\"overrides\":[" + flags + "]}"));
+        }
+    }
+
+    @Test
     void liveSettingsReportOriginsAndExecutionPolicyWithoutRawProperties() {
         var request = new DefaultMavenExecutionRequest();
         var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());

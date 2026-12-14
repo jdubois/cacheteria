@@ -165,6 +165,21 @@ fn get(host: &str, path: &str, key: &str) -> (String, String) {
     (headers.to_string(), body.to_string())
 }
 
+fn post_settings(host: &str, token: &str, origin: &str, id: u64, change: Value) -> u16 {
+    let mut http = TcpStream::connect(host).unwrap();
+    let body = change.to_string();
+    write!(
+        http,
+        "POST /settings/{id} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{origin}\r\n\
+         X-Cacheteria: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    http.read_to_string(&mut response).unwrap();
+    response.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
 #[test]
 fn dashboard_lists_saved_outputs_without_counting_shared_blobs_twice_or_touching_entries() {
     let cache = tempfile::tempdir().unwrap();
@@ -344,6 +359,11 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     });
     assert!(snapshot()["goals"][0]["outcome"].is_null());
     assert_eq!(snapshot()["settings"], settings);
+    assert_eq!(snapshot()["live_settings"], false);
+    assert_eq!(
+        post_settings(host, key, host, 1, json!({"apply":["tests=false"]})),
+        403
+    );
     assert_eq!(
         snapshot()["goals"][0]["settings"]["tests"]["value"],
         "false"
@@ -365,6 +385,68 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     assert_eq!(snapshot()["goals"][0]["duration_ns"], 800);
     assert_eq!(snapshot()["goals"][0]["outcome"], "failed");
     assert_eq!(request(dir, &json!({"op":"status"})).unwrap()["hits"], 0);
+}
+
+#[test]
+fn live_settings_are_validated_cancelable_and_claimed_once_per_checkout() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let _fg = Foreground::start(dir, &["--live-settings"]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let (host, token) = status["dashboard"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    let socket = dir.join("run/edit.sock");
+    let snapshot = || -> Value { serde_json::from_str(&get(host, "/builds/1", token).1).unwrap() };
+    let checkout = "a".repeat(64);
+    let mut events = UnixStream::connect(&socket).unwrap();
+    writeln!(
+        events,
+        "{}",
+        json!({"project":"demo","worktree":"main","checkout":checkout})
+    )
+    .unwrap();
+    wait_until("editable build", || snapshot()["can_apply"] == true);
+    let post = |change| post_settings(host, token, host, 1, change);
+    let apply = json!({"apply":["tests=false","testcontainers=strict"]});
+    assert_eq!(post_settings(host, "", host, 1, apply.clone()), 403);
+    assert_eq!(post_settings(host, token, "other", 1, apply.clone()), 403);
+    assert_eq!(post_settings(host, token, host, 999, apply.clone()), 409);
+    for flags in [
+        json!([]),
+        json!(["bin=anything"]),
+        json!(["tests=off"]),
+        json!(["tests=false", "tests=true"]),
+        json!(["testcontainers=false"]),
+    ] {
+        assert_eq!(post(json!({"apply":flags})), 400);
+    }
+    assert!(snapshot()["pending"].is_null());
+    assert_eq!(post(apply.clone()), 204);
+    let cancel = json!({"cancel":snapshot()["pending"]["id"]});
+    assert_eq!(post(apply.clone()), 409);
+    assert_eq!(post(cancel.clone()), 204);
+    assert!(snapshot()["pending"].is_null());
+    assert_eq!(post(apply.clone()), 204);
+    assert_eq!(post(cancel), 409);
+    let claim = |key: &str| {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        writeln!(stream, "{}", json!({"claim":key})).unwrap();
+        serde_json::from_reader::<_, Value>(stream).unwrap()["overrides"].clone()
+    };
+    assert_eq!(claim(&"b".repeat(64)), json!([]));
+    assert_eq!(snapshot()["pending"]["overrides"], apply["apply"]);
+    thread::scope(|scope| {
+        let first = scope.spawn(|| claim(&checkout));
+        let second = claim(&checkout);
+        let responses = [first.join().unwrap(), second];
+        assert!(responses.contains(&apply["apply"]) && responses.contains(&json!([])));
+    });
+    assert!(snapshot()["pending"].is_null());
 }
 
 #[test]

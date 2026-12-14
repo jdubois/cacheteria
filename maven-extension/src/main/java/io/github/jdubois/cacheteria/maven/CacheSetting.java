@@ -22,6 +22,12 @@ record CacheSetting(String value, String source) {
         if (setting == null) {
             setting = read(session.getSystemProperties(), key, scoped, "JVM");
         }
+        if (setting == null && key != null) {
+            String value = LiveSettings.from(session.getRequest()).overrides().get(key);
+            if (value != null) {
+                setting = new CacheSetting(value, "Dashboard");
+            }
+        }
         if (setting == null && project != null) {
             setting = read(project.getProperties(), key, scoped, "POM / profile");
         }
