@@ -26,7 +26,7 @@ struct Cli {
 enum Cmd {
     /// Run the shared instance that Maven builds connect to (foreground, live console output)
     Start {
-        /// Disable the read-only, loopback build dashboard
+        /// Disable the read-only build dashboard
         #[arg(long)]
         no_dashboard: bool,
         /// Detach and run in the background, logging to <dir>/run/daemon.log

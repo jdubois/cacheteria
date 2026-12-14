@@ -7,6 +7,9 @@ a sample `storefront` project after a change to its `checkout` module.
 
 ## Open the dashboard
 
+Using Docker? [Publish the dashboard port and open the console link](docker.md#open-the-dashboard).
+The instructions below are for Maven and the engine running on the host.
+
 On Unix, with the [extension enabled](README.md#enable-the-extension),
 start the shared instance before building. Use the same `CACHETERIA_DIR`
 for the instance and all the builds you want to watch.

@@ -2,43 +2,77 @@
 
 [Installation](README.md#install-the-tools) · [Architecture](architecture.md)
 
-Versioned releases publish `jdubois/cacheteria:X.Y.Z` on Docker Hub for
-**linux/amd64 and linux/arm64**. Use the version without the Git tag's `v`
-prefix. There is no `latest` or `edge` image tag: choose the same release as
-the Maven extension, or pin the image's multi-platform digest.
+## Open the dashboard
 
-The final image is `scratch` plus one stripped, statically linked musl engine,
-its license and empty working/cache directories. It has no shell, package
-manager, Git, JDK or Maven, runs as UID/GID **65532:65532**, and exposes no ports. The Rust
-builder is digest-pinned and stays outside the runtime image. Thin LTO
-reduces binary overhead without optimizing the engine for size at the expense
-of execution speed. CI enforces a **12 MiB uncompressed runtime filesystem**
-budget (separate from registry attestations and Docker's local storage overhead).
-The store directory is private (0700). Rustls uses the engine's compiled-in
-public TLS roots; there is no system CA bundle.
+With Docker running, try this from the Cacheteria checkout. You don't need
+Rust, Java or Maven on your machine.
+
+```sh
+docker build -t cacheteria:local .
+docker run --rm --init --name cacheteria-demo -p 127.0.0.1:7878:7878 cacheteria:local
+```
+
+The image runs `start` in the foreground. **Open the full `Dashboard:` link
+from the console**, including the private token after `#`. Leave the terminal
+open. Press Ctrl-C to stop the container and expire the link. To see the link
+again from a second terminal:
+
+```sh
+docker exec cacheteria-demo /cacheteria status
+```
+
+To run in the background, add `-d` after `docker run`, read the link with
+`docker logs cacheteria-demo` and stop with `docker stop cacheteria-demo`.
+
+**An empty Builds tab is normal.** The port serves the read-only dashboard,
+not Maven requests. To watch Maven builds on your host, [run the engine on
+the host](../README.md#watch-live-builds). For containerized builds,
+[put the engine in your Maven image](#add-the-engine-to-a-maven-build-image).
+
+For a published release, skip `docker build` and replace `cacheteria:local`
+with `jdubois/cacheteria:X.Y.Z` using the matching Maven extension version
+without the Git tag's `v` prefix. Docker Hub releases support **linux/amd64
+and linux/arm64**. There is no `latest` or `edge` tag.
+
+### If the link doesn't open
+
+- **Connection refused:** recreate the container with `-p 127.0.0.1:7878:7878`
+  **before** the image name. Docker doesn't publish ports automatically.
+  Use the new link after each restart, not a bookmark or just the port.
+- **Port already in use:** change the port in all three places, for example
+  `docker run --rm --init -e CACHETERIA_DOCKER_DASHBOARD_PORT=8787 -p 127.0.0.1:8787:8787 cacheteria:local`.
+  Keep `127.0.0.1` and use the same port on both sides so the printed address
+  matches the browser's Host header.
+- **Help appears and the container exits:** older images defaulted to `--help`
+  and didn't support publishing the dashboard. Rebuild from this checkout.
+  Don't pass `start --daemon`: Docker needs the foreground process.
+
+The image listens on all interfaces **inside the container** so Docker can
+forward the port. Publish only to host loopback, use a trusted Docker network,
+and keep the console link and logs private. Don't use host networking or
+`-P`. To run without HTTP, omit `-p` and append `start --no-dashboard`.
 
 ## Run a command
 
-Set `VERSION` to an available release:
+Commands like `--help`, `--version` and `stats` replace `start`, print their
+result and exit. Mount a named volume at `/cache` to keep data between runs:
 
 ```sh
-: "${VERSION:?Set VERSION to a published Cacheteria version}"
-docker run --rm "jdubois/cacheteria:$VERSION" --version
+docker run --rm cacheteria:local --version
 docker run --rm --read-only --network=none \
   --cap-drop=ALL --security-opt=no-new-privileges \
   --mount type=volume,src=cacheteria-data,dst=/cache \
-  "jdubois/cacheteria:$VERSION" stats
+  cacheteria:local stats
 ```
 
-The default command is `--help`; no background service starts. The default
-store is `/cache` (`CACHETERIA_DIR`). A new named volume inherits the image's
-non-root ownership. For existing volumes or bind mounts, arrange write access
-for UID/GID 65532, or use `--user "$(id -u):$(id -g)"` on Linux. Do not mount
-the Docker socket or use `--privileged`.
+The default store is `/cache` (`CACHETERIA_DIR`). A new named volume inherits
+the image's non-root ownership. For existing volumes or bind mounts, arrange
+write access for UID/GID 65532, or use `--user "$(id -u):$(id -g)"` on Linux.
+Do not mount the Docker socket or use `--privileged`.
 
 The engine can use a read-only root filesystem when its store and requested
-output directories are writable mounts. `--network=none` is suitable for local
-operations; omit it only when remote read-through is needed. Mount reports
+output directories are writable mounts. Omit `--network=none` when publishing
+the dashboard or using remote read-through. Mount reports
 read-only when using `analyze`; writing `--html` needs a separate writable path.
 Commands that invoke external tools, such as `exec` or Git-backed worktree
 discovery during GC, need a fuller image containing those tools.
@@ -67,8 +101,9 @@ JSON lines on stdin/stdout (`docker run -i`, without `-t`), and the shared
 instance still uses a private Unix socket. A separate engine container must
 see every requested project, dependency, staging and store path at exactly
 the same absolute path as Maven, with compatible ownership. Merely sharing
-`/cache` is insufficient. The loopback-only dashboard is not made reachable
-with `docker -p`; no network listener or authentication behavior is changed.
+`/cache` is insufficient. To open the dashboard from a Maven image, set
+`CACHETERIA_DOCKER_DASHBOARD_PORT=7878` in that container, publish the same
+loopback port as above and run `cacheteria start` before building.
 
 Only mount trusted projects and stores. The engine can read inputs and write
 outputs through those mounts; a container is not a boundary between mutually
@@ -76,19 +111,29 @@ untrusted cache writers. See the [trust model](../SECURITY.md).
 
 ## Build and check locally
 
-From the repository root, with Docker and Python 3:
+The final image is `scratch` plus one stripped, statically linked musl engine,
+its license and empty working/cache directories. It has no shell, package
+manager, Git, JDK or Maven, runs as UID/GID **65532:65532** and exposes only
+the dashboard port. The Rust builder is digest-pinned and stays outside the
+runtime image. Thin LTO reduces binary overhead. CI enforces a **12 MiB
+uncompressed runtime filesystem** budget (separate from registry attestations
+and Docker's local storage overhead). The store directory is private (0700).
+Rustls uses the engine's compiled-in public TLS roots; there is no system CA bundle.
+
+From the repository root, with Docker, Python 3 and host port 7878 free:
 
 ```sh
 docker build --tag cacheteria:local .
 python3 scripts/test_docker.py cacheteria:local
 ```
 
-The smoke test checks the size budget, default non-root configuration and
-read-only, network-disabled operation, then verifies a miss, save,
-byte-identical staged restore of compressed and raw outputs in a fresh
-container, and invalidation after changing a mounted source file. It uses
-temporary bind mounts, never the developer's real store. CI runs it natively
-on both supported architectures without registry credentials.
+The smoke test opens the printed dashboard link through Docker's loopback
+mapping and checks access to live data. It also checks the size budget,
+default non-root configuration and read-only, network-disabled CLI operation,
+then verifies a miss, save, byte-identical staged restore of compressed and
+raw outputs in a fresh container, and invalidation after changing a mounted
+source file. It uses temporary bind mounts, never the developer's real store.
+CI runs it natively on both supported architectures without registry credentials.
 
 ## Release publishing
 

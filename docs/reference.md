@@ -278,9 +278,11 @@ details and storage browser.
 Both `start` and `start --daemon` print a private **Dashboard** link.
 Open the entire link. The random text after `#` is a temporary access
 token that lets the page read build and cache data. Keep the link private;
-`status` shows it again. The read-only page uses an available port on
-`127.0.0.1`. No separate web app is needed. **Builds** refreshes once a
-second while visible.
+`status` shows it again. By default the read-only page uses an available
+port on `127.0.0.1`. The [Docker image](docker.md#open-the-dashboard) sets
+`CACHETERIA_DOCKER_DASHBOARD_PORT=7878` to listen on all container interfaces
+for port forwarding. Leave this unset on the host. **Builds** refreshes once
+a second while visible.
 
 With the current extension enabled, builds appear after Maven reads the
 projects. **Follow latest** follows the newest running build, or the most

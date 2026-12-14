@@ -161,8 +161,8 @@ the source revision.
 
 Versioned releases also publish a minimal Linux engine image for amd64 and
 arm64 on Docker Hub. It contains no Maven or JDK and is not a remote cache
-server. See [Docker usage](docker.md) for running commands and copying the
-static engine into an existing Maven build image.
+server. See [Docker quick start](docker.md#open-the-dashboard) to open the
+dashboard, run one-off commands or copy the engine into a Maven build image.
 
 ### From source
 

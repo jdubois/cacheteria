@@ -1,20 +1,62 @@
 """Smoke-test a local engine image without publishing or using a real cache."""
 
+import http.client
 import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+
+
+def check_dashboard(image: str) -> None:
+    host = "127.0.0.1:7878"
+    container = subprocess.check_output([
+        "docker", "create", "--init", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges", "--tmpfs", "/cache:uid=65532,gid=65532,mode=0700",
+        "-p", f"{host}:7878", image,
+    ], text=True).strip()
+    try:
+        subprocess.run(["docker", "start", container], check=True, stdout=subprocess.DEVNULL)
+        deadline = time.monotonic() + 15
+        while True:
+            logs = subprocess.check_output(["docker", "logs", container], text=True)
+            link = re.search(r"Dashboard: (http://127\.0\.0\.1:7878/#([0-9a-f]{32}))", logs)
+            if link and f"-p {host}:7878" in logs:
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError("Missing Docker dashboard link or port hint in the startup log")
+            time.sleep(0.1)
+        status = subprocess.check_output(["docker", "exec", container, "/cacheteria", "status"], text=True)
+        assert link[1] in status
+
+        def get(path, headers):
+            conn = http.client.HTTPConnection(host, timeout=5)
+            try:
+                conn.request("GET", path, headers=headers)
+                response = conn.getresponse()
+                return response.status, response.read()
+            finally:
+                conn.close()
+
+        assert get("/", {})[0] == 200
+        assert get("/builds/0", {})[0] == 404
+        assert get("/", {"Host": "example.invalid"})[0] == 403
+        code, data = get("/builds/0", {"X-Cacheteria": link[2]})
+        assert code == 200 and json.loads(data)["builds"] == []
+    finally:
+        subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
 
 
 def check_image(image: str, version: str) -> None:
     metadata = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
     config = metadata["Config"]
     assert config["User"] == "65532:65532", config["User"]
-    assert not config.get("ExposedPorts"), config.get("ExposedPorts")
+    assert set(config["ExposedPorts"]) == {"7878/tcp"}, config["ExposedPorts"]
     container = subprocess.check_output(["docker", "create", image], text=True).strip()
     try:
         filesystem = subprocess.check_output(["docker", "export", container])
@@ -28,6 +70,7 @@ def check_image(image: str, version: str) -> None:
             assert (cache.uid, cache.gid, cache.mode) == (65532, 65532, 0o700), cache
     finally:
         subprocess.run(["docker", "rm", container], check=True, stdout=subprocess.DEVNULL)
+    check_dashboard(image)
     hardened = [
         "docker", "run", "--rm", "--read-only", "--network=none",
         "--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -111,7 +154,7 @@ def check_image(image: str, version: str) -> None:
         assert changed["hit"] is False and changed["key"] != miss["key"], changed
     print(
         f"Container smoke test passed ({runtime_size / (1024 * 1024):.2f} MiB runtime): "
-        "non-root, read-only, persisted output parity and invalidation."
+        "dashboard, non-root, read-only, persisted output parity and invalidation."
     )
 
 

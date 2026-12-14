@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::num::NonZeroU16;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,7 @@ const GOALS: usize = 2000;
 
 pub(super) struct Dashboard {
     pub url: String,
+    pub docker_port: Option<NonZeroU16>,
     socket: PathBuf,
 }
 
@@ -263,11 +265,25 @@ pub(super) fn start(store: &Store, disabled: bool) -> Result<Option<Dashboard>> 
     let mut random = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut random)?;
     let token = format!("{:032x}", u128::from_be_bytes(random));
-    let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let host = http.local_addr()?.to_string();
+    let docker_port = std::env::var_os("CACHETERIA_DOCKER_DASHBOARD_PORT")
+        .map(|value| {
+            value
+                .to_string_lossy()
+                .parse::<NonZeroU16>()
+                .context("CACHETERIA_DOCKER_DASHBOARD_PORT must be a port from 1 to 65535")
+        })
+        .transpose()?;
+    let bind = match docker_port {
+        Some(port) => (Ipv4Addr::UNSPECIFIED, port.get()),
+        None => (Ipv4Addr::LOCALHOST, 0),
+    };
+    let http = TcpListener::bind(bind)?;
+    // Docker forwards to the container interface, but the browser uses host loopback.
+    let host = format!("127.0.0.1:{}", http.local_addr()?.port());
     let events = UnixListener::bind(&socket)?;
     let dashboard = Dashboard {
         url: format!("http://{host}/#{token}"),
+        docker_port,
         socket,
     };
     let history = Arc::new(Mutex::new(History::default()));

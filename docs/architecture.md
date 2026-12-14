@@ -358,8 +358,11 @@ without starting builds.
 ### Dashboard events
 
 Unless `--no-dashboard` is set, the shared instance serves embedded assets
-and a read-only view on an OS-assigned IPv4 loopback port. It checks the
-HTTP Host and requires the per-instance random token from the URL fragment
+and a read-only view on an OS-assigned IPv4 loopback port by default.
+The [Docker image](docker.md#open-the-dashboard) sets `CACHETERIA_DOCKER_DASHBOARD_PORT`
+to bind `0.0.0.0` inside the container on a fixed port. The advertised address
+and required HTTP Host remain `127.0.0.1:<port>` in both modes. The dashboard
+requires the per-instance random token from the URL fragment
 in `X-Cacheteria` for build and cache data. `GET /builds/<id>` returns build summaries,
 the selected ID and that build's goals. ID `0` follows the latest active
 build. A browser that already has a completed trace sends its ID in

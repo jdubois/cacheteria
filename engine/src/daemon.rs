@@ -311,6 +311,11 @@ pub fn run(
     ));
     if !detached && let Some(dashboard) = &shared.dashboard {
         shared.emit(&format!("Dashboard: {}", dashboard.url));
+        if let Some(port) = dashboard.docker_port {
+            shared.emit(&format!(
+                "Docker: this private link requires -p 127.0.0.1:{port}:{port} before the image name. Open the full link, including the # fragment."
+            ));
+        }
     }
     if verbose {
         shared.emit(&format!("listening on {}", clean(&sock.to_string_lossy())));

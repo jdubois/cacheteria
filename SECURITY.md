@@ -11,14 +11,17 @@ Cacheteria is experimental. Use it only with trusted projects and cache writers.
 - Do not cache secrets. Generated outputs, manifests and miss diagnostics can
   contain project information.
 - Keep the [live dashboard](docs/reference.md#live-dashboard) link private.
-  Anyone on the machine with the full link can read project, worktree and
-  goal names, timings, diagnostic labels, cached output paths and Maven
+  Anyone with access to the dashboard and the full link can read project,
+  worktree and goal names, timings, diagnostic labels, cached output paths and Maven
   repository file names and sizes until the shared instance stops.
   [Settings](docs/dashboard.md#prepare-the-next-build) also shows the selected
   build's cache switches, where their values came from and the policy for
   individual test executions. Draft Maven flags stay in your browser.
   Redact the link from terminal logs and review screenshots before sharing.
-  Use `start --no-dashboard` to disable the loopback listener.
+  The [Docker image](docs/docker.md#open-the-dashboard) listens on all container
+  interfaces. Use a trusted Docker network, publish only to `127.0.0.1` and
+  leave `CACHETERIA_DOCKER_DASHBOARD_PORT` unset outside containers.
+  Use `start --no-dashboard` to disable the listener.
 - Pin a remote snapshot only from a trusted build via an independent channel.
   The engine sends object identifiers to the configured endpoint, not source
   files. HTTP exposes those identifiers and downloaded outputs in transit.

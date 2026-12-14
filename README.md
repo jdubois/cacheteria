@@ -144,6 +144,9 @@ usual repository while caching build outputs, add `-Dcacheteria.repo=false`.
 
 ## Watch live builds
 
+Want to try the dashboard with just Docker? [Build and run the engine image](docs/docker.md#open-the-dashboard).
+To see builds running on your host, start the engine there instead.
+
 On Unix, `cacheteria start` and `cacheteria start --daemon` include a
 **live dashboard**. Start the shared instance before your next build:
 
@@ -209,7 +212,7 @@ with plain Maven to measure end-to-end savings.
 | I want to… | Guide |
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
-| Use the engine in a container build | [Minimal Docker image](docs/docker.md) |
+| Try the dashboard in Docker or build a Maven image | [Docker quick start](docs/docker.md) |
 | Inspect a live build or browse cached files | [Dashboard tour](docs/dashboard.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
 | Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |
