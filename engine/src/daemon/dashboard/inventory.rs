@@ -1,7 +1,9 @@
 //! Inspect local files without touching the modification times used for eviction.
+use crate::pool::WorktreeMeta;
 use crate::store::{Manifest, Store, validate_rel_path};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -16,6 +18,31 @@ struct Inventory {
     overlays: usize,
     skipped: usize,
     entries: Vec<Entry>,
+    pool: BTreeMap<String, Vec<FileSize>>,
+    worktrees: BTreeMap<String, Worktree>,
+}
+
+#[derive(Serialize)]
+struct FileSize {
+    path: String,
+    size: u64,
+}
+
+#[derive(Default, Serialize)]
+struct Worktree {
+    name: Option<String>,
+    files: Vec<FileSize>,
+}
+
+fn checkout_name(path: &Path, id: &str) -> Result<String> {
+    let meta: WorktreeMeta = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(meta.id == id, "misplaced worktree metadata");
+    Ok(meta
+        .worktree
+        .file_name()
+        .context("missing checkout name")?
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[derive(Serialize)]
@@ -59,7 +86,7 @@ pub(super) fn scan(store: &Store) -> Result<String> {
         if matches!(dir, "m2" | "worktrees") && !root.try_exists()? {
             continue;
         }
-        for item in WalkDir::new(root).follow_root_links(false) {
+        for item in WalkDir::new(&root).follow_root_links(false) {
             let item = match item {
                 Ok(item) => item,
                 Err(e) if e.depth() == 0 => return Err(e.into()),
@@ -68,12 +95,11 @@ pub(super) fn scan(store: &Store) -> Result<String> {
                     continue;
                 }
             };
-            if dir == "worktrees"
-                && item.depth() == 1
-                && item.file_type().is_dir()
-                && !item.file_name().to_string_lossy().starts_with('.')
-            {
-                inventory.overlays += 1;
+            if dir == "worktrees" && item.depth() == 1 && item.file_type().is_dir() {
+                let id = item.file_name().to_string_lossy();
+                if !id.starts_with('.') {
+                    inventory.worktrees.entry(id.into_owned()).or_default();
+                }
             }
             if !item.file_type().is_file() {
                 continue;
@@ -87,8 +113,45 @@ pub(super) fn scan(store: &Store) -> Result<String> {
                     inventory.output_bytes += meta.len();
                     inventory.blobs += 1;
                 }
-                "m2" => inventory.pool_bytes += meta.len(),
-                "worktrees" => inventory.worktree_bytes += meta.len(),
+                "m2" => {
+                    inventory.pool_bytes += meta.len();
+                    let directory = item
+                        .path()
+                        .strip_prefix(&root)?
+                        .parent()
+                        .context("missing pool directory")?;
+                    inventory
+                        .pool
+                        .entry(directory.to_string_lossy().into_owned())
+                        .or_default()
+                        .push(FileSize {
+                            path: item.file_name().to_string_lossy().into_owned(),
+                            size: meta.len(),
+                        });
+                }
+                "worktrees" => {
+                    inventory.worktree_bytes += meta.len();
+                    let mut parts = item.path().strip_prefix(&root)?.iter();
+                    let Some(id) = parts.next() else {
+                        continue;
+                    };
+                    // Shared bookkeeping such as .locks/ has no checkout.
+                    let id = id.to_string_lossy();
+                    let Some(tree) = inventory.worktrees.get_mut(id.as_ref()) else {
+                        continue;
+                    };
+                    let path = parts.as_path();
+                    if path == Path::new("meta.json") {
+                        match checkout_name(item.path(), &id) {
+                            Ok(name) => tree.name = Some(name),
+                            Err(_) => inventory.skipped += 1,
+                        }
+                    }
+                    tree.files.push(FileSize {
+                        path: path.to_string_lossy().into_owned(),
+                        size: meta.len(),
+                    });
+                }
                 _ => inventory.metadata_bytes += meta.len(),
             }
             if dir == "ac" {
@@ -99,6 +162,7 @@ pub(super) fn scan(store: &Store) -> Result<String> {
             }
         }
     }
+    inventory.overlays = inventory.worktrees.len();
     Ok(serde_json::to_string(&inventory)?)
 }
 
@@ -107,15 +171,10 @@ pub(super) fn outputs(store: &Store, key: &str) -> Result<String> {
     let path = store.manifest_path(key)?;
     ensure!(path.symlink_metadata()?.is_file(), "not a manifest file");
     let m = manifest(store, &path)?;
-    #[derive(Serialize)]
-    struct Output {
-        path: String,
-        size: u64,
-    }
     let files: Vec<_> = m
         .files
         .into_iter()
-        .map(|f| Output {
+        .map(|f| FileSize {
             path: f.path,
             size: f.size,
         })

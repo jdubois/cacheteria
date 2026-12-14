@@ -264,6 +264,27 @@ async function refresh() {
 
 const pageSize = 50;
 let entries = [], largest = 0, fileRequest;
+let inventory, category = "outputs";
+const categories = {
+  outputs: {
+    title: "Cached goals", label: "Entries", name: "Module", detail: "Goal",
+    search: "Find module or goal",
+    note: "Output size is before compression. Storage counts each stored file once, even when several goals use it.",
+    empty: "No cached goals yet. Run mvn clean verify with Cacheteria enabled, then refresh."
+  },
+  pool: {
+    title: "Shared dependencies", label: "Versions", name: "Artifact", detail: "Version",
+    search: "Find group, artifact or version",
+    note: "Worktrees share verified Maven releases in m2/. Expand a version to see its files and sizes, including checksums and tracking files.",
+    empty: "No shared releases yet. Build with repository isolation enabled or import verified releases with cacheteria seed-pool, then refresh."
+  },
+  overlays: {
+    title: "Private worktrees", label: "Repositories", name: "Worktree", detail: "Repository ID",
+    search: "Find worktree, ID or file",
+    note: "Each checkout keeps its own installs, snapshots and unverified downloads. Expand a private repository to see its Maven files and worktree metadata.",
+    empty: "No private repositories yet. Build with repository isolation enabled, then refresh."
+  }
+};
 
 function size(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
@@ -282,12 +303,27 @@ function renderStorage(data) {
   $("total-size").textContent = size(total);
   $("distribution").replaceChildren();
   $("breakdown").replaceChildren();
-  function line(label, bytes, category) {
-    const row = node("div", "storage-line");
-    row.append(node("span", category ? `key ${category}` : "", label), node("span", "", size(bytes)));
+  function line(label, bytes, kind) {
+    const row = node(categories[kind] ? "button" : "div", "storage-line");
+    const value = node("span", "", size(bytes));
+    if (categories[kind]) {
+      row.dataset.kind = kind;
+      row.setAttribute("aria-controls", "cache-detail");
+      row.onclick = () => {
+        if (category !== kind) {
+          category = kind;
+          $("cache-query").value = "";
+          $("cache-order").value = "bytes";
+          showInventory();
+        }
+        $("cache-title").focus();
+      };
+      value.append(chevron());
+    }
+    row.append(node("span", kind ? `key ${kind}` : "", label), value);
     $("breakdown").append(row);
-    if (category && bytes) {
-      const segment = node("span", category);
+    if (kind && bytes) {
+      const segment = node("span", kind);
       segment.style.width = `${100 * bytes / total}%`;
       $("distribution").append(segment);
     }
@@ -296,8 +332,8 @@ function renderStorage(data) {
   line(`Stored outputs (${data.blobs.toLocaleString()})`, data.output_bytes, "outputs");
   line("Metadata & indexes", data.metadata_bytes, "indexes");
   line("Maven repositories", repos);
-  line("Shared dependencies", data.pool_bytes, "pool");
-  line(`Private worktrees (${data.overlays.toLocaleString()})`, data.worktree_bytes, "overlays");
+  line(categories.pool.title, data.pool_bytes, "pool");
+  line(`${categories.overlays.title} (${data.overlays.toLocaleString()})`, data.worktree_bytes, "overlays");
   $("storage").hidden = false;
 }
 
@@ -313,6 +349,18 @@ function appendPage(list, items, renderItem, more, start = 0) {
   };
 }
 
+function listFiles(detail, files) {
+  const list = node("ul", "files");
+  const more = button("more", null, "Show more files");
+  detail.append(list, more);
+  appendPage(list, files, file => {
+    const line = node("li", "");
+    line.tabIndex = -1;
+    line.append(node("span", "", file.path), node("span", "", size(file.size)));
+    return line;
+  }, more);
+}
+
 async function inspectEntry(row, item) {
   fileRequest?.abort();
   const open = row.getAttribute("aria-expanded") === "true";
@@ -324,10 +372,21 @@ async function inspectEntry(row, item) {
   if (open) return;
   row.setAttribute("aria-expanded", true);
   const detail = node("div", "explain");
+  row.after(detail);
+  if (item.contents) {
+    const query = $("cache-query").value.trim().toLowerCase();
+    const files = item.search.includes(query) ? item.contents
+      : item.contents.filter(file => file.path.toLowerCase().includes(query));
+    detail.append(node("small", "", item.directory));
+    const count = files.length.toLocaleString();
+    detail.append(node("p", "", files.length === item.files
+      ? `Files (${count})` : `Matching files (${count} of ${item.files.toLocaleString()})`));
+    listFiles(detail, files.sort((a, b) => b.size - a.size || a.path.localeCompare(b.path)));
+    return;
+  }
   const message = node("p", "", item.files ? "Reading outputs…" : "This goal saved no output files.");
   message.setAttribute("role", "status");
   detail.append(node("small", "", `Key: ${item.key}`), message);
-  row.after(detail);
   if (!item.files) return;
   const controller = fileRequest = new AbortController();
   try {
@@ -338,15 +397,7 @@ async function inspectEntry(row, item) {
     const files = await response.json();
     if (controller.signal.aborted) return;
     message.textContent = `Output files (${files.length.toLocaleString()})`;
-    const list = node("ul", "files");
-    const more = button("more", null, "Show more files");
-    detail.append(list, more);
-    appendPage(list, files, file => {
-      const line = node("li", "");
-      line.tabIndex = -1;
-      line.append(node("span", "", file.path), node("span", "", size(file.size)));
-      return line;
-    }, more);
+    listFiles(detail, files);
   } catch {
     if (!controller.signal.aborted) message.textContent = "Cannot read this entry. It may have been removed. Refresh the cache view.";
   }
@@ -356,17 +407,18 @@ function cacheRow(item) {
   const entry = node("div", "entry");
   const row = button("row cache-row", () => inspectEntry(row, item));
   row.setAttribute("aria-expanded", false);
-  const module = node("span", "", item.module);
-  const goal = node("strong", "", item.goal);
-  module.append(node("small", "", item.group));
-  goal.append(node("small", "", item.execution));
+  const name = node(item.contents ? "strong" : "span", "", item.name);
+  const detail = node(item.contents ? "span" : "strong", "", item.detail);
+  if (item.group) name.append(node("small", "", item.group));
+  if (item.execution) detail.append(node("small", "", item.execution));
+  if (item.contents) detail.prepend(node("span", "detail-label", `${categories[category].detail}: `));
   const count = node("span", "file-count", item.files.toLocaleString());
   count.append(node("span", "", item.files === 1 ? " file" : " files"));
   const bytes = node("span", "output-size", size(item.bytes));
-  const bar = node("span", "size-bar");
+  const bar = node("span", `size-bar ${category}`);
   bar.style.width = `${largest ? item.bytes / largest * 100 : 0}%`;
   bytes.append(bar);
-  row.append(module, goal, count, bytes, chevron());
+  row.append(name, detail, count, bytes, chevron());
   entry.append(row);
   return entry;
 }
@@ -375,9 +427,10 @@ function renderEntries() {
   fileRequest?.abort();
   const query = $("cache-query").value.trim().toLowerCase();
   const order = $("cache-order").value;
-  const matches = entries.filter(item => item.search.includes(query));
-  matches.sort((a, b) => (order === "module" ? 0 : b[order] - a[order]) ||
-    a.module.localeCompare(b.module) || a.id.localeCompare(b.id) || a.key.localeCompare(b.key));
+  const matches = entries.filter(item => item.search.includes(query) ||
+    item.contents?.some(file => file.path.toLowerCase().includes(query)));
+  matches.sort((a, b) => (order === "name" ? 0 : b[order] - a[order]) ||
+    a.name.localeCompare(b.name) || a.id.localeCompare(b.id) || a.key.localeCompare(b.key));
   const count = entries.length.toLocaleString();
   $("entry-count").textContent = query ? `${matches.length.toLocaleString()} of ${count}` : count;
   $("entries").replaceChildren();
@@ -385,21 +438,61 @@ function renderEntries() {
   appendPage($("entries"), matches, cacheRow, $("more-entries"));
 }
 
-function renderCache(data) {
-  renderStorage(data);
-  largest = 0;
-  entries = data.entries.map(item => {
+function repositoryEntry(directory, name, detail, contents, group = "") {
+  return { id: directory, key: "", directory, name, detail, group, contents,
+    files: contents.length, bytes: contents.reduce((sum, file) => sum + file.size, 0),
+    search: `${group}:${name}:${detail} ${directory}`.toLowerCase() };
+}
+
+function inventoryEntries(data) {
+  if (category === "pool") {
+    return Object.entries(data.pool).map(([path, files]) => {
+      const parts = path.split("/");
+      const directory = path ? `m2/${path}/` : "m2/";
+      if (parts.length < 3) return repositoryEntry(directory, path || "Other files", "Unknown", files);
+      const version = parts.pop();
+      const artifact = parts.pop();
+      return repositoryEntry(directory, artifact, version, files, parts.join("."));
+    });
+  }
+  if (category === "overlays") {
+    return Object.entries(data.worktrees).map(([id, tree]) =>
+      repositoryEntry(`worktrees/${id}/`, tree.name || "Unknown checkout", id, tree.files));
+  }
+  return data.entries.map(item => {
     const [group, module, plugin, name, ...execution] = item.id.split(":");
     const goal = name ? `${plugin.replace(/^maven-|-plugin$/g, "")}:${name}` : item.id;
-    largest = Math.max(largest, item.bytes);
-    return { ...item, module: module || item.id, group: module ? group : "", goal,
+    return { ...item, name: module || item.id, group: module ? group : "", detail: goal,
       execution: execution.join(":"), search: `${module} ${goal} ${item.id} ${item.key}`.toLowerCase() };
   });
+}
+
+function showInventory() {
+  const view = categories[category];
+  for (const row of $("breakdown").querySelectorAll("button")) {
+    row.setAttribute("aria-pressed", row.dataset.kind === category);
+  }
+  $("cache-title").textContent = view.title;
+  $("cache-note").textContent = view.note;
+  $("entry-label").textContent = view.label;
+  $("name-label").textContent = view.name;
+  $("detail-label").textContent = view.detail;
+  $("size-label").textContent = category === "outputs" ? "Output size" : "Stored size";
+  $("name-order").textContent = `${view.name} name`;
+  $("cache-query").placeholder = view.search;
+  $("cache-query").setAttribute("aria-label", view.search);
+  entries = inventoryEntries(inventory);
+  largest = entries.reduce((max, item) => Math.max(max, item.bytes), 0);
   $("inventory").hidden = !entries.length;
-  $("scan-message").textContent = entries.length ? "" : data.skipped
-    ? "No readable entries. Refresh after the current build finishes."
-    : "No cached goals yet. Run mvn clean verify with Cacheteria enabled, then refresh.";
+  $("scan-message").textContent = entries.length ? "" : inventory.skipped
+    ? "No readable entries. Refresh after the current build finishes." : view.empty;
   renderEntries();
+}
+
+function renderCache(data) {
+  inventory = data;
+  renderStorage(data);
+  showInventory();
   if (data.skipped) {
     $("warning").textContent = `Incomplete snapshot: ${data.skipped} items could not be read. Refresh to try again.`;
     $("warning").hidden = false;

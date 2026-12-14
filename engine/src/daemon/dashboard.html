@@ -4,7 +4,7 @@ THESIS: Follow concurrent Maven builds or inspect their shared cache. No wall of
 OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a cool worktree rail.
 STORY: Inspect a goal's cache decision or trace storage from saved goals to individual files.
 FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
-Cache pairs a storage breakdown with a searchable ledger of saved outputs.
+Cache pairs a storage breakdown with searchable goals, shared releases and private repositories.
 FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
 -->
 <html lang="en">
@@ -88,24 +88,24 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
       <div id="storage" hidden>
         <div id="distribution" aria-hidden="true"></div>
         <div id="breakdown"></div>
-        <p>File sizes across all worktrees, excluding logs and temporary files.</p>
+        <p>File sizes in this store, across all sessions. Excludes checkout directories, logs and temporary files.</p>
       </div>
     </aside>
-    <main>
-      <h1>Cached goals</h1>
+    <main id="cache-detail">
+      <h1 id="cache-title" tabindex="-1">Cached goals</h1>
       <p id="scan-message" role="status"></p>
       <section id="inventory" aria-label="Cache entries" hidden>
-        <p class="size-note">Output size is before compression. Storage counts shared files once, even when several entries use them.</p>
+        <p class="size-note" id="cache-note"></p>
         <div class="heading controls">
-          <h2>Entries <span id="entry-count" role="status"></span></h2>
+          <h2><span id="entry-label"></span> <span id="entry-count" role="status"></span></h2>
           <label><svg aria-hidden="true"><use href="#search"/></svg><input id="cache-query" type="search" placeholder="Find module or goal" aria-label="Find cached module or goal"></label>
           <select id="cache-order" aria-label="Sort cache entries">
             <option value="bytes">Largest first</option>
             <option value="files">Most files</option>
-            <option value="module">Module name</option>
+            <option value="name" id="name-order">Module name</option>
           </select>
         </div>
-        <div class="columns cache-row" aria-hidden="true"><span>Module</span><span>Goal</span><span>Files</span><span>Output size</span></div>
+        <div class="columns cache-row" aria-hidden="true"><span id="name-label"></span><span id="detail-label"></span><span>Files</span><span id="size-label"></span></div>
         <div id="entries"></div>
         <p id="no-entries" hidden>No matching entries. <button id="clear-cache-query">Clear search</button></p>
         <button id="more-entries" class="more" hidden>Show more entries</button>
