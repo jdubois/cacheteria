@@ -89,9 +89,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         for (MojoExecution m : mojos) {
             client.goals.incrementAndGet();
             Rule rule = Rule.of(m);
-            BuildAnalysis.Goal goal = analysis == null
-                    ? null
-                    : analysis.begin(session.getCurrentProject().getArtifactId(), m);
+            BuildAnalysis.Goal goal = analysis == null ? null : analysis.begin(session, m, rule);
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
                 String fresh = rule != null && rule.isTestExecution() ? TestPolicy.freshReason(session, m) : null;

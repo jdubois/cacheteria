@@ -42,6 +42,34 @@ import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
     @Test
+    void liveSettingsReportOriginsAndExecutionPolicyWithoutRawProperties() {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        session.setCurrentProject(project);
+        request.getSystemProperties().setProperty("cacheteria.checks", "false");
+        request.getUserProperties().setProperty("cacheteria.checks", "true");
+        request.getUserProperties().setProperty("cacheteria.testEnv", "PRIVATE_NAME");
+        request.getUserProperties().setProperty("maven.repo.local", "/private/repository");
+        project.getProperties().setProperty("cacheteria.testcontainers", "PRIVATE_MODE");
+        project.getProperties().setProperty("cacheteria.tests.unit", "false");
+        project.getProperties().setProperty("cacheteria.failsafe", "true");
+        String settings = CacheSetting.build(session, project, false);
+        assertTrue(settings.contains("\"checks\":{\"value\":\"true\",\"source\":\"Maven -D\"}"));
+        assertTrue(settings.contains("\"repo\":{\"value\":\"false\",\"source\":\"maven.repo.local\"}"));
+        assertTrue(settings.contains("\"testcontainers\":{\"value\":\"invalid\""));
+        assertFalse(settings.contains("PRIVATE"));
+        assertFalse(settings.contains("/private"));
+        String unit = CacheSetting.testSettings(session, project, "unit", "surefire");
+        assertTrue(unit.contains("\"tests\":{\"value\":\"false\",\"source\":\"POM / profile (execution)\"}"));
+        assertTrue(unit.contains("\"failsafe\":{\"value\":\"true\",\"source\":\"POM / profile\"}"));
+        request.getUserProperties().setProperty("cacheteria.tests", "false");
+        project.getProperties().setProperty("cacheteria.tests.unit", "true");
+        assertTrue(CacheSetting.testSettings(session, project, "unit", "surefire")
+                .contains("\"tests\":{\"value\":\"false\",\"source\":\"Maven -D\"}"));
+    }
+
+    @Test
     void explicitExecutionCannotOverrideGlobalDisableOrStrictTestcontainersMode(@TempDir Path base) throws Exception {
         var request = new DefaultMavenExecutionRequest();
         var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());

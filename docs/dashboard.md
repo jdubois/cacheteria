@@ -1,7 +1,8 @@
 # Live dashboard
 
 **Builds** answers “Why did Maven run this goal?” **Cache** answers
-“What did we save, and which worktrees can use it?” The screenshots follow
+“What did we save, and which worktrees can use it?” **Settings** shows
+the switches Maven used and prepares flags for another run. The screenshots follow
 a sample `storefront` project after a change to its `checkout` module.
 
 ## Open the dashboard
@@ -64,6 +65,30 @@ module name in the timeline instead to see all its goals.
 includes restoring its reports, not executing the tests. To run tests
 again while still reusing compilation, use `mvn -Dcacheteria.tests=false clean verify`.
 [Testcontainers modules](reference.md#testcontainers) run tests fresh by default.
+
+## Prepare the next build
+
+Open **Settings** with a build selected. The middle column shows the
+top-level project's switches and their sources, not a promise of cache
+hits. **Inspect test executions** shows the policy and actual cache
+decision for a specific module and execution. For example, test caching
+can be on while strict Testcontainers handling bypasses reuse.
+Older extensions that don't send settings show **Not reported**.
+
+Under **Next build**, start with **Fresh tests**, **Fully uncached** or
+**Record analysis**. Each preset replaces the draft. Choose individual
+overrides, then **Copy Maven flags** and paste them after `mvn`. For
+example, choose **Fresh tests** and turn **Build analysis** on:
+
+```sh
+mvn -Dcacheteria.tests=false -Dcacheteria.analyze=true clean verify
+```
+
+**Inherit** omits that flag; Maven resolves it again on the next run.
+**Reset** clears the draft. It stays in this page as you switch builds
+and tabs, even if no build has reported settings yet. Nothing is saved
+to your project, worktree or daemon. Turning off **Build cache** or
+**Shared engine** also keeps the next invocation out of the dashboard.
 
 ## What did the cache save?
 
