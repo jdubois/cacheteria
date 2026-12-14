@@ -5,6 +5,10 @@ Maven repository and have no build cache, expect some extra storage instead.
 There are two distinct effects: sharing **dependencies** across isolated
 worktrees and compressing **build outputs** for reuse after `clean`.
 
+To inspect a running store, open the [dashboard's Cache tab](dashboard.md#what-did-the-cache-save).
+It shows file lengths across sessions, not the allocated disk blocks
+measured by `du` below.
+
 ## BootUI disk usage across two worktrees
 
 The [README chart](../README.md) compares **two isolated Maven repositories**
@@ -15,17 +19,17 @@ Within each setup the second build started after the first finished.
 
 | Allocated space after both builds | Plain Maven | Cacheteria |
 |---|---:|---:|
-| Two Maven repositories or the whole Cacheteria store | 427,568 KiB | 251,588 KiB |
-| Both worktrees' `target/` directories | 126,584 KiB | 132,232 KiB |
-| **Total** | **541.16 MiB** | **374.82 MiB** |
+| Two Maven repositories or the whole Cacheteria store | 427,568 KiB | 283,428 KiB |
+| Both worktrees' `target/` directories | 127,136 KiB | 134,812 KiB |
+| **Total** | **541.70 MiB** | **408.44 MiB** |
 
 The first cached build promoted 1,175 verified release files to the shared
-pool. The second reused the pool and restored 5,027 output files. **The
+pool. The second reused the pool and restored 7,142 output files. **The
 savings came from avoiding duplicate dependencies**, not from shrinking
 `target/`. Even including both private repositories, the pool, cached
-outputs and indexes, the total fell by **166.34 MiB (30.7%)**. The 5,424
-class files and 570 Surefire outcome fingerprints matched across all four
-builds.
+outputs and indexes, the total fell by **133.27 MiB (24.6%)**, calculated
+before rounding. The 5,424 class files and 570 Surefire outcome
+fingerprints matched across all four builds.
 
 This is a separate measurement from the [timing study](reproduce-bootui.md),
 which disabled repository isolation. We measured allocated space with
@@ -83,9 +87,9 @@ after the builds, not peak use during simultaneous downloads.
 
 | Setup | Repositories and cache | Both `target/` trees | Total allocated |
 |---|---:|---:|---:|
-| Maven, separate repositories | 111.03 MiB | 0.73 MiB | 111.77 MiB |
-| Cacheteria, isolated worktrees | 56.86 MiB | 0.74 MiB | 57.60 MiB |
-| Maven, shared repository | 55.52 MiB | 0.73 MiB | 56.25 MiB |
+| Maven, separate repositories | 68.55 MiB | 0.95 MiB | 69.50 MiB |
+| Cacheteria, isolated worktrees | 35.71 MiB | 0.96 MiB | 36.67 MiB |
+| Maven, shared repository | 34.27 MiB | 0.95 MiB | 35.23 MiB |
 
 Totals use unrounded `du -sk` readings. They exclude the common source
 checkouts, Git data and tool installations. The Cacheteria row includes
@@ -93,11 +97,11 @@ the whole store: the release pool, both private overlays, build outputs and
 indexes. The other rows include only the Maven repositories used in that mode
 plus the two build trees. The [fingerprint helper](../scripts/benchmark.py)
 found matching classes, normalized JAR contents and Surefire outcomes across
-all three setups. We also compared the 22 restored files with the first
+all three setups. We also compared the 31 restored files with the first
 cached build's outputs. All were byte-for-byte identical, including the JAR.
 
-The first build promoted 432 verified files into the pool. Sharing them saved
-**54.17 MiB (48.5%)** versus separate repositories. Maven's default shared
+The first build promoted 305 verified files into the pool. Sharing them saved
+**32.83 MiB (47.2%)** versus separate repositories. Maven's default shared
 repository was still the smallest, but two agents installing the same
 coordinates there can overwrite each other's work. The advantage depends on
 how many releases the builds have in common. Snapshots and private installs
@@ -105,7 +109,7 @@ don't qualify. See [worktree isolation](worktrees.md).
 
 ### Reproduce the repository comparison
 
-From a Cacheteria checkout at `52e5f48407b95c73b7ec03c94db84b8b78f39529`,
+From a Cacheteria checkout at `2b717832ea3076f8af32c8a0f909de93e4f6fb83`,
 build the engine and package the extension as in the
 [quick start](../README.md#quick-start), stopping before the trial. Use a
 fresh temporary directory and no remote snapshot. Run each pair in sequence:
@@ -155,23 +159,23 @@ figures exclude Maven dependencies and worktree repository isolation.
 
 | Store and checkout measurements | After first build | After second worktree |
 |---|---:|---:|
-| Goal manifests | 8 | 8 |
-| Output file references | 5,027 | 5,027 |
-| Unique stored blobs | 4,479 | 4,479 |
-| Uncompressed bytes represented by the manifests | 32.54 MiB | 32.54 MiB |
-| Stored blobs (`cas/`) | 9.56 MiB | 9.56 MiB |
-| **Whole store, including manifests and indexes** | **10.97 MiB** | **11.07 MiB** |
-| Live `target/` directories, per checkout | 46.65 MiB | 46.65 MiB |
+| Goal manifests | 10 | 10 |
+| Output file references | 7,142 | 7,142 |
+| Unique stored blobs | 6,594 | 6,594 |
+| Uncompressed bytes represented by the manifests | 44.50 MiB | 44.50 MiB |
+| Stored blobs (`cas/`) | 14.28 MiB | 14.28 MiB |
+| **Whole store, including manifests and indexes** | **16.58 MiB** | **16.73 MiB** |
+| Live `target/` directories, per checkout | 46.95 MiB | 46.93 MiB |
 
-The first store used **66% fewer logical bytes** than a raw copy of the
-cacheable outputs. That is **not** a 66% reduction in total disk usage.
-The second worktree restored all 5,027 files without adding a blob. Its
-indexes grew the store by 111,040 bytes, and it still needed its own build
+The first store used **63% fewer logical bytes** than a raw copy of the
+cacheable outputs. That is **not** a 63% reduction in total disk usage.
+The second worktree restored all 7,142 files without adding a blob. The
+store grew by 160,768 bytes, and the checkout still needed its own build
 directories. The two builds matched on 5,994 class and test fingerprints.
 
 Logical size sums file lengths. Allocated space can be much larger for many
-small files. Here `du -sk` reported **29.40 MiB** for the store after the first
-build and **36.18 MiB** after the second. Filesystem block size, metadata and
+small files. Here `du -sk` reported **55.32 MiB** for the store after the first
+build and **65.14 MiB** after the second. Filesystem block size, metadata and
 shared extents affect those numbers. Measure both on your runner before
 choosing a budget.
 
@@ -190,10 +194,10 @@ choosing a budget.
   restores only the files for the goals that hit.
 
 Small projects or many unique revisions may use **more** space than a single
-build tree. In the [synthetic baseline](../benchmarks/baseline.json), one
+build tree. In the [14 December synthetic run](../benchmarks/2026-12-14/synthetic.json), one
 `target/` set totaled 0.17 MiB while the store after many variants reached
-1.03 MiB. The portable subset was 0.83 MiB and its simulated gzip transfer
-0.43 MiB. That's not a measurement of GitHub Actions compression.
+2.46 MiB. The portable subset was 2.39 MiB and its simulated gzip transfer
+0.89 MiB. That's not a measurement of GitHub Actions compression.
 
 ## Reproduce the BootUI measurement
 

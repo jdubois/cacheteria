@@ -19,7 +19,13 @@ its own installs and `target/` while sharing verified third-party releases
 and matching build results.
 
 [Try two builds](#quick-start) · [Set up worktrees](docs/worktrees.md) ·
-[Watch live builds](#watch-live-builds) · [Analyze your build](#analyze-your-build)
+[Open the dashboard](#watch-live-builds) · [See benchmarks](docs/performance.md)
+
+[![Cacheteria Builds: worktrees on the left, a module timeline and the slowest Maven goals with an expanded cache miss on the right.](docs/images/dashboard-builds.png)](docs/dashboard.md)
+
+**Read the timeline:** green bars are cache hits, orange bars are misses.
+Select a bar to see why a goal ran, or open **Cache** to see the files
+behind a hit. [Take the dashboard tour →](docs/dashboard.md)
 
 ## When does it help?
 
@@ -29,18 +35,21 @@ also be worth reusing, especially in a new checkout with no local classes.
 You don't need worktrees: a single-module project can benefit from repeated
 clean builds, but a code change can invalidate its entire test suite.
 
-![BootUI: 77.6% less build time and 85.1% less CPU time on repeat clean tests. Two isolated worktrees used 30.7% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
+![BootUI: 93.5% less build time and 95.7% less CPU time on repeat clean tests. Two isolated worktrees used 24.6% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
 
-In our [BootUI CLI benchmark](docs/performance.md), a repeat `clean test`
-took **25 seconds instead of 114**. Most tests belonged to the shared engine.
+In our [BootUI CLI study](docs/performance.md#bootui-cli), a repeat `clean test`
+took **7.30 seconds instead of 112.97**. Most tests belonged to the shared engine.
 Two [simulated agents](docs/performance.md#working-in-parallel) editing the
-CLI finished in **44 seconds instead of 141**. Changing the engine itself
-saved just **3 seconds** because both test suites had to run.
+CLI finished in **34 seconds instead of 178**. Changing the engine itself
+saved **19 seconds** because both test suites had to run.
 
-The first build can be slower. If most time goes to startup, unsupported
-plugins or tests you always need to run, plain Maven may be faster. The
-[disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees) compare
-two isolated repositories. If you already share one, the cache adds space.
+Filling an empty cache was slower in all [seven benchmarks](docs/performance.md).
+Even with a warm cache, Spring Petclinic took about **43 seconds either
+way**: its Testcontainers tests still ran.
+
+The [disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees)
+compare two isolated repositories. If you already share one, the cache
+adds space.
 
 > [!NOTE]
 > Cacheteria is experimental. Use it with trusted projects and cache writers.
@@ -74,7 +83,7 @@ uses a temporary store and **turns off repository isolation**. Don't use the
 trial function for concurrent installs.
 
 ```sh
-demo=$(mktemp -d)
+demo=$(mktemp -d /tmp/cacheteria.XXXXXXXX)
 cp maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar "$demo/extension.jar"
 cached_mvn() {
   mvn -Dmaven.ext.class.path="$demo/extension.jar" \
@@ -90,7 +99,7 @@ the second restores them (`HIT`). The file count can vary:
 
 ```text
 [cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored, 3 unsupported, 0 of 7 goals reused
-[cacheteria] 4 hits, 0 misses (100% hit rate), 28 files restored, 3 unsupported, 4 of 7 goals reused
+[cacheteria] 4 hits, 0 misses (100% hit rate), 31 files restored, 3 unsupported, 4 of 7 goals reused
 ```
 
 The hit rate counts only hits and misses. The final fraction includes all
@@ -98,9 +107,8 @@ goals Maven ran or reused, including `clean` and resource processing.
 
 ## Watch live builds
 
-On Unix, `cacheteria start` and `cacheteria start --daemon` include a
-**live dashboard**. Try it with the same temporary store and extension
-from the quick start:
+On Unix, start a shared instance **before** the next build. Use the same
+shell and temporary store as the quick start:
 
 ```sh
 "$CACHETERIA_BIN" --dir "$demo/cache" start --daemon
@@ -108,18 +116,17 @@ from the quick start:
 cached_mvn -f maven-extension/pom.xml clean verify
 ```
 
-Select a worktree to follow its build. Click a bar in the module timeline
-to see which goal ran, how long it took and why Cacheteria reused it or
-ran it again. **Slowest first** helps you find expensive misses and
-unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
+In **Builds**, search for `surefire:test` and expand the row. **Reports hit**
+means Maven restored the reports instead of running the tests. Switch to
+**Cache → Stored outputs** and search for the same goal to see the files
+and their sizes.
 
-Open **Cache** and select **Stored outputs** to search saved goals by
-module or goal. Under **Maven repositories**, select **Shared dependencies**
-to find an artifact version or **Private worktrees** to compare checkouts.
-Each checkout is listed beneath **Private worktrees**; select one to open
-its repository files directly. Expand a row to see files and sizes. **Refresh** rescans the
-store, including earlier sessions. The quick start disables repository
-isolation, so both Maven lists can be empty.
+![Cache view in the storefront example: a saved Surefire goal expands to show its XML and text reports. The sidebar separates build outputs, shared dependencies and private worktrees.](docs/images/dashboard-outputs.png)
+
+The [illustrated tour](docs/dashboard.md) also shows how to find slow
+goals, follow concurrent builds and browse shared dependencies and private
+installs. The quick start disables repository isolation, so its Maven
+repository lists can be empty.
 
 ```sh
 "$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again
@@ -127,8 +134,9 @@ isolation, so both Maven lists can be empty.
 ```
 
 The [dashboard](docs/reference.md#live-dashboard) is read-only and listens
-only on this machine. Use `start --no-dashboard` to disable it. Ordinary
-Maven builds don't start a web server.
+only on this machine. Keep the full link private. Maven doesn't start a
+web server. Use `start --no-dashboard` to share an engine without the
+dashboard.
 
 ## Analyze your build
 
@@ -158,6 +166,7 @@ with plain Maven to measure savings. A hit rate alone can't tell you.
 | I want to… | Guide |
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
+| Inspect a live build or browse cached files | [Dashboard tour](docs/dashboard.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
 | Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |
 | Reuse work on fresh CI runners | [GitHub Actions](docs/github-actions.md) |

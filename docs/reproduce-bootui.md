@@ -1,28 +1,30 @@
 # Reproduce the BootUI impact report
 
-[Interpret the results](performance.md) · [Measure disk usage after the first fill](storage.md)
+[Interpret the results](performance.md#bootui-cli) · [Measure disk usage after the first fill](storage.md)
 
-The original study ran on 12–13 December 2026 on one Apple M1 Pro (10 logical
+The study ran on 14 December 2026 on one Apple M1 Pro (10 logical
 CPUs, 32 GiB RAM, macOS 27.2.1 arm64). It used 13 plain Maven and 14
 Cacheteria invocations. The commands below reconstruct the study. The
 [opt-in BootUI benchmark](performance.md#other-reproducible-benchmarks)
-uses a different revision and workload and is not part of the default suite.
+uses the same source revisions but a different Maven version, control
+and workload. Its shared-engine times aren't part of this study.
 
 ## 1. Pin the sources and build the tools
 
 Use Bash, Git, Python 3, Cargo 1.100.1 and Maven 3.10.3. The study packaged
-the extension on JDK 27.0.1.1 with Spotless skipped. BootUI itself used
+the extension on JDK 21.0.13.1 with Spotless skipped. BootUI itself used
 Homebrew OpenJDK 25.0.5.1, its Maven 3.10.2 wrapper, a Java 17 target and
 the project's two Surefire forks. Set `BOOT_JDK` to your JDK 25 home before
-starting. Keep all commands in the same shell.
+starting. Start with `JAVA_HOME` pointing to JDK 21. Keep all commands
+in the same shell.
 
 ```sh
 LAB=$(mktemp -d)
 git clone https://github.com/jdubois/cacheteria.git "$LAB/cacheteria"
 git clone https://github.com/jdubois/boot-ui.git "$LAB/boot"
-git -C "$LAB/boot" checkout --detach e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422
+git -C "$LAB/boot" checkout --detach 2eeee5391e7003fdcbbfef1dc6729f4814191709
 cd "$LAB/cacheteria"
-git checkout --detach 33c294e3b2e60b618e3e06c0c2b9c4a4e1616f9e
+git checkout --detach 2b717832ea3076f8af32c8a0f909de93e4f6fb83
 cargo build --locked --release --manifest-path engine/Cargo.toml
 mvn -B -ntp -q -f maven-extension/pom.xml package -Dspotless.check.skip=true
 BIN="$PWD/engine/target/release/cacheteria"
@@ -71,9 +73,9 @@ plain clean test && fingerprint plain &&
   cached clean test && fingerprint warm && cmp "$LAB/plain.json" "$LAB/warm.json"
 ```
 
-This reproduces rows 1–2 below. The first plain run also warmed dependencies
-and serves as the control for both rows. The apparent 4.50 s fill penalty
-is therefore approximate. Keep the populated store for the remaining broad
+This reproduces rows 1–2 below. Maven dependencies were already warm
+from the benchmark suite. The first plain run is the control for both
+rows. Keep the populated store for the remaining broad
 runs. For the [separate disk experiment](storage.md#reproduce-the-bootui-measurement),
 measure immediately after the cold build, before the warm run.
 
@@ -97,14 +99,14 @@ source variant. `M/C` means plain first, then cached; `C/M` reverses the
 order. Make each edit in both corresponding trees. The CLI edits change the
 initial capacity in `StringBuilder out = new StringBuilder();` or
 `StringBuilder line = new StringBuilder();` in
-[HelpListing.java](https://github.com/jdubois/boot-ui/blob/e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422/bootui-cli/src/main/java/io/github/jdubois/bootui/cli/HelpListing.java).
+[HelpListing.java](https://github.com/jdubois/boot-ui/blob/2eeee5391e7003fdcbbfef1dc6729f4814191709/bootui-cli/src/main/java/io/github/jdubois/bootui/cli/HelpListing.java).
 For example, `out=256` means `StringBuilder out = new StringBuilder(256);`.
 
 | Rows | Worktrees and edits | Goals and order |
 |---|---|---|
 | 3–5 | Keep the developer pair. Start clean, repeat unchanged, then set `out=256`. | `clean test` C/M, `test` M/C, `test` C/M |
 | 6 | Fresh pair, `line=80` | `clean test` C/M |
-| 7 | Fresh pair. In [SqlDurations.roundedMillis](https://github.com/jdubois/boot-ui/blob/e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422/bootui-engine/src/main/java/io/github/jdubois/bootui/engine/sqltrace/SqlDurations.java), replace `Math.round(millis(micros))` with `Math.round(millis((double) micros))`. | `clean test` M/C |
+| 7 | Fresh pair. In [SqlDurations.roundedMillis](https://github.com/jdubois/boot-ui/blob/2eeee5391e7003fdcbbfef1dc6729f4814191709/bootui-engine/src/main/java/io/github/jdubois/bootui/engine/sqltrace/SqlDurations.java), replace `Math.round(millis(micros))` with `Math.round(millis((double) micros))`. | `clean test` M/C |
 | 8 | Fresh pair, unchanged | `clean test` M/C |
 | 9–12 | Fresh pair, **separate empty store** `STORE="$LAB/narrow"`. Start unchanged, then set `out` to 384, 448 and 512 in turn. Keep previous outputs. | Focused `clean test` M/C, then focused `test` C/M, M/C, C/M |
 | 13 | Return to `STORE="$LAB/full"`. Create two fresh pairs. Set `out=320` in one pair and `line=88` in the other. | Concurrent `clean test` in both plain trees, then both cached trees |
@@ -152,19 +154,19 @@ medians. Other scenarios are single observations.
 
 | # | Trial | Plain wall | Cached wall | Plain CPU | Cached CPU | H/M/B |
 |---:|---|---:|---:|---:|---:|---:|
-| 1 | First fill | 113.60 | 118.10 | 399.70 | 409.02 | 0/8/1 |
-| 2 | Clean A | 113.60 | 25.33 | 399.70 | 60.28 | 8/0/1 |
-| 3 | Clean B | 112.26 | 25.46 | 400.05 | 58.97 | 8/0/1 |
-| 4 | Repeat | 114.70 | 33.19 | 401.45 | 72.44 | 3/0/6 |
-| 5 | CLI edit | 115.74 | 44.81 | 411.08 | 100.34 | 2/1/6 |
-| 6 | One worker | 117.37 | 39.10 | 402.58 | 90.30 | 5/3/1 |
-| 7 | Engine edit | 119.41 | 116.18 | 427.72 | 424.99 | 5/3/1 |
-| 8 | Clean C | 116.04 | 25.67 | 404.36 | 59.67 | 8/0/1 |
-| 9 | Focus fill | 34.22 | 36.91 | 79.10 | 83.31 | 0/8/1 |
-| 10 | Focus edit A | 33.69 | 32.92 | 76.94 | 74.90 | 2/1/6 |
-| 11 | Focus edit B | 34.74 | 32.98 | 78.07 | 75.82 | 2/1/6 |
-| 12 | Focus edit C | 34.22 | 33.55 | 76.93 | 74.05 | 2/1/6 |
-| 13 | Two workers | 140.63 | 44.30 | 868.45 | 192.81 | 10/6/2 |
+| 1 | First fill | 112.97 | 117.06 | 388.38 | 411.08 | 0/10/0 |
+| 2 | Clean A | 112.97 | 8.28 | 388.38 | 16.83 | 10/0/0 |
+| 3 | Clean B | 110.36 | 7.22 | 394.58 | 17.06 | 10/0/0 |
+| 4 | Repeat | 112.23 | 30.38 | 403.25 | 66.89 | 3/0/7 |
+| 5 | CLI edit | 110.22 | 43.15 | 387.53 | 95.34 | 2/1/7 |
+| 6 | One worker | 110.49 | 20.87 | 383.78 | 53.43 | 7/3/0 |
+| 7 | Engine edit | 118.35 | 99.65 | 411.78 | 373.34 | 6/4/0 |
+| 8 | Clean C | 114.19 | 7.30 | 406.20 | 17.72 | 10/0/0 |
+| 9 | Focus fill | 33.56 | 37.73 | 77.29 | 85.24 | 0/10/0 |
+| 10 | Focus edit A | 34.26 | 33.22 | 79.03 | 74.36 | 2/1/7 |
+| 11 | Focus edit B | 34.43 | 33.36 | 78.27 | 76.17 | 2/1/7 |
+| 12 | Focus edit C | 37.33 | 40.17 | 83.65 | 80.99 | 2/1/7 |
+| 13 | Two workers | 177.59 | 33.80 | 927.71 | 125.43 | 14/6/0 |
 
 **All 14 output comparisons matched**, including each concurrent worker.
 The [fingerprint helper](../scripts/benchmark.py) compared relative paths

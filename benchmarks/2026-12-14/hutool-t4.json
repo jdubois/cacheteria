@@ -1,0 +1,102 @@
+{
+  "schema_version": 2,
+  "suite": "oss",
+  "trials": 2,
+  "host": {
+    "timestamp_utc": "2026-12-14T13:12:10Z",
+    "git_commit": "2b717832ea30",
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "python": "3.15.3",
+    "maven": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)"
+  },
+  "oss": {
+    "hutool-t4": {
+      "sha": "87ec11862baae72914df703e25939eb44a8a843c",
+      "category": "multi-module",
+      "uncached": {
+        "wall_s": 10.026,
+        "cpu_s": 40.294,
+        "hits": 0,
+        "misses": 0,
+        "bypassed": 0,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": null,
+        "disabled": null,
+        "goals": null,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": null,
+        "trial_walls_s": [
+          10.041,
+          10.011
+        ]
+      },
+      "cold": {
+        "wall_s": 11.639,
+        "cpu_s": 42.983,
+        "hits": 0,
+        "misses": 15,
+        "bypassed": 1,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": 18,
+        "disabled": 0,
+        "goals": 34,
+        "lookup_ms": 1135.155,
+        "restore_ms": null,
+        "save_ms": 529.712,
+        "publish_ms": null,
+        "trial_walls_s": [
+          11.656,
+          11.622
+        ]
+      },
+      "warm_serve": {
+        "wall_s": 8.283,
+        "cpu_s": 32.31,
+        "hits": 5,
+        "misses": 10,
+        "bypassed": 1,
+        "hit_pct": 33,
+        "restored_files": 1143,
+        "unsupported": 18,
+        "disabled": 0,
+        "goals": 34,
+        "lookup_ms": 776.654,
+        "restore_ms": null,
+        "save_ms": 185.196,
+        "publish_ms": 47.075,
+        "trial_walls_s": [
+          8.324,
+          8.242
+        ]
+      },
+      "warm_daemon": {
+        "wall_s": 8.219,
+        "cpu_s": 30.308,
+        "hits": 5,
+        "misses": 10,
+        "bypassed": 1,
+        "hit_pct": 33,
+        "restored_files": 1143,
+        "unsupported": 18,
+        "disabled": 0,
+        "goals": 34,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 40.422,
+        "trial_walls_s": [
+          8.264,
+          8.174
+        ]
+      },
+      "raw_target_mb": 8.37,
+      "store_mb": 14.23
+    }
+  }
+}

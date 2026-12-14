@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 370" width="900" height="370" role="img" aria-labelledby="title desc">
   <title id="title">BootUI: elapsed time through Maven's test phase</title>
-  <desc id="desc">Seconds for plain Maven versus Cacheteria. First build 113.60 versus 118.10; repeat clean build 113.60 versus 25.46; application change 115.74 versus 44.81; two parallel builds 140.63 versus 44.30.</desc>
+  <desc id="desc">Seconds for plain Maven versus Cacheteria. First build 112.97 versus 117.06; repeat clean build 112.97 versus 7.30; application change 110.22 versus 43.15; two parallel builds 177.59 versus 33.80.</desc>
   <rect width="900" height="370" rx="12" fill="#f6f8fa"/>
   <g font-family="system-ui, sans-serif" fill="#182b42">
     <text x="24" y="37" font-size="22" font-weight="700">Time to finish the selected tests</text>
@@ -11,12 +11,13 @@
       <text x="753" y="36">Cacheteria</text>
       <text x="24" y="76" fill="#465a70">Seconds · lower is better</text>
       <g fill="#465a70" text-anchor="middle">
-        <text x="220" y="76">0</text><text x="340" y="76">30</text>
-        <text x="460" y="76">60</text><text x="580" y="76">90</text>
-        <text x="700" y="76">120</text><text x="820" y="76">150</text>
+        <text x="220" y="76">0</text><text x="320" y="76">30</text>
+        <text x="420" y="76">60</text><text x="520" y="76">90</text>
+        <text x="620" y="76">120</text><text x="720" y="76">150</text>
+        <text x="820" y="76">180</text>
       </g>
     </g>
-    <path d="M220 88V320 M340 88V320 M460 88V320 M580 88V320 M700 88V320 M820 88V320" stroke="#d1dae4"/>
+    <path d="M220 88V320 M320 88V320 M420 88V320 M520 88V320 M620 88V320 M720 88V320 M820 88V320" stroke="#d1dae4"/>
     <g font-size="16" font-weight="600">
       <text x="24" y="118">First build</text>
       <text x="24" y="178">Repeat clean build</text>
@@ -24,22 +25,22 @@
       <text x="24" y="298">Two parallel builds</text>
     </g>
     <g fill="#476382">
-      <rect x="220" y="93" width="454.4" height="17"/>
-      <rect x="220" y="153" width="454.4" height="17"/>
-      <rect x="220" y="213" width="462.96" height="17"/>
-      <rect x="220" y="273" width="562.52" height="17"/>
+      <rect x="220" y="93" width="376.57" height="17"/>
+      <rect x="220" y="153" width="376.57" height="17"/>
+      <rect x="220" y="213" width="367.40" height="17"/>
+      <rect x="220" y="273" width="591.97" height="17"/>
     </g>
     <g fill="#00786b">
-      <rect x="220" y="115" width="472.4" height="17"/>
-      <rect x="220" y="175" width="101.84" height="17"/>
-      <rect x="220" y="235" width="179.24" height="17"/>
-      <rect x="220" y="295" width="177.2" height="17"/>
+      <rect x="220" y="115" width="390.20" height="17"/>
+      <rect x="220" y="175" width="24.33" height="17"/>
+      <rect x="220" y="235" width="143.83" height="17"/>
+      <rect x="220" y="295" width="112.67" height="17"/>
     </g>
     <g font-size="15" font-weight="600">
-      <text x="682" y="107">113.60</text><text x="700" y="129">118.10</text>
-      <text x="682" y="167">113.60</text><text x="330" y="189">25.46</text>
-      <text x="691" y="227">115.74</text><text x="407" y="249">44.81</text>
-      <text x="791" y="287">140.63</text><text x="405" y="309">44.30</text>
+      <text x="605" y="107">112.97</text><text x="619" y="129">117.06</text>
+      <text x="605" y="167">112.97</text><text x="253" y="189">7.30</text>
+      <text x="596" y="227">110.22</text><text x="372" y="249">43.15</text>
+      <text x="821" y="287">177.59</text><text x="341" y="309">33.80</text>
     </g>
     <text x="24" y="351" font-size="14" fill="#465a70">Repeat clean build: median of three runs. Other rows: one pair. Parallel builds: time until both finish.</text>
   </g>

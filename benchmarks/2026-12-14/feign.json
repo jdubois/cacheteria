@@ -1,0 +1,337 @@
+{
+  "schema_version": 2,
+  "suite": "oss",
+  "trials": 2,
+  "host": {
+    "timestamp_utc": "2026-12-14T12:42:51Z",
+    "git_commit": "2b717832ea30",
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "python": "3.15.3",
+    "maven": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)"
+  },
+  "oss": {
+    "feign": {
+      "sha": "923489bcc1c9f2565b3816c2c92bdc72514e8fba",
+      "category": "multi-module",
+      "uncached": {
+        "wall_s": 43.775,
+        "cpu_s": 54.605,
+        "hits": 0,
+        "misses": 0,
+        "bypassed": 0,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": null,
+        "disabled": null,
+        "goals": null,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": null,
+        "trial_walls_s": [
+          43.444,
+          44.106
+        ]
+      },
+      "cold": {
+        "wall_s": 45.362,
+        "cpu_s": 56.127,
+        "hits": 0,
+        "misses": 24,
+        "bypassed": 11,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": 45,
+        "disabled": 0,
+        "goals": 80,
+        "lookup_ms": 925.633,
+        "restore_ms": null,
+        "save_ms": 850.47,
+        "publish_ms": null,
+        "trial_walls_s": [
+          45.175,
+          45.549
+        ]
+      },
+      "warm_serve": {
+        "wall_s": 4.056,
+        "cpu_s": 4.977,
+        "hits": 24,
+        "misses": 0,
+        "bypassed": 11,
+        "hit_pct": 100,
+        "restored_files": 1091,
+        "unsupported": 45,
+        "disabled": 0,
+        "goals": 80,
+        "lookup_ms": 909.452,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 109.412,
+        "trial_walls_s": [
+          4.257,
+          3.856
+        ]
+      },
+      "warm_daemon": {
+        "wall_s": 3.737,
+        "cpu_s": 4.1,
+        "hits": 24,
+        "misses": 0,
+        "bypassed": 11,
+        "hit_pct": 100,
+        "restored_files": 1091,
+        "unsupported": 45,
+        "disabled": 0,
+        "goals": 80,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 106.753,
+        "trial_walls_s": [
+          3.708,
+          3.766
+        ]
+      },
+      "raw_target_mb": 3.67,
+      "store_mb": 3.08,
+      "comment_root": {
+        "wall_s": 4.537,
+        "cpu_s": 5.559,
+        "hits": 23,
+        "misses": 1,
+        "bypassed": 11,
+        "hit_pct": 95,
+        "restored_files": 874,
+        "unsupported": 45,
+        "disabled": 0,
+        "goals": 80,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 111.302
+      },
+      "leaf_edit": {
+        "wall_s": 12.4,
+        "cpu_s": 16.624,
+        "hits": 19,
+        "misses": 5,
+        "bypassed": 11,
+        "hit_pct": 79,
+        "restored_files": 995,
+        "unsupported": 45,
+        "disabled": 0,
+        "goals": 80,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 97.844
+      },
+      "ai_worktrees": {
+        "warm_cached": {
+          "1": {
+            "n": 1,
+            "wall_s": 6.447,
+            "mean_agent_s": 6.447,
+            "cpu_s": 11.745,
+            "hits": 19,
+            "misses": 5,
+            "bypassed": 11,
+            "unsupported": 45,
+            "disabled": 0,
+            "goals": 80,
+            "restored_files": 1023,
+            "hit_pct": 79.2,
+            "trial_walls_s": [
+              6.511,
+              6.383
+            ]
+          },
+          "2": {
+            "n": 2,
+            "wall_s": 13.021,
+            "mean_agent_s": 10.128,
+            "cpu_s": 30.375,
+            "hits": 38,
+            "misses": 10,
+            "bypassed": 22,
+            "unsupported": 90,
+            "disabled": 0,
+            "goals": 160,
+            "restored_files": 2018,
+            "hit_pct": 79.2,
+            "trial_walls_s": [
+              13.101,
+              12.941
+            ]
+          },
+          "4": {
+            "n": 4,
+            "wall_s": 15.096,
+            "mean_agent_s": 11.591,
+            "cpu_s": 57.73,
+            "hits": 80,
+            "misses": 16,
+            "bypassed": 44,
+            "unsupported": 180,
+            "disabled": 0,
+            "goals": 320,
+            "restored_files": 4080,
+            "hit_pct": 83.3,
+            "trial_walls_s": [
+              15.139,
+              15.053
+            ]
+          },
+          "6": {
+            "n": 6,
+            "wall_s": 17.548,
+            "mean_agent_s": 12.479,
+            "cpu_s": 78.125,
+            "hits": 122,
+            "misses": 22,
+            "bypassed": 66,
+            "unsupported": 270,
+            "disabled": 0,
+            "goals": 480,
+            "restored_files": 6238,
+            "hit_pct": 84.7,
+            "trial_walls_s": [
+              17.456,
+              17.641
+            ]
+          }
+        },
+        "uncached": {
+          "1": {
+            "n": 1,
+            "wall_s": 43.118,
+            "mean_agent_s": 43.117,
+            "cpu_s": 54.05,
+            "hits": 0,
+            "misses": 0,
+            "bypassed": 0,
+            "unsupported": null,
+            "disabled": null,
+            "goals": null,
+            "restored_files": 0,
+            "hit_pct": 0.0,
+            "trial_walls_s": [
+              43.241,
+              42.995
+            ]
+          },
+          "2": {
+            "n": 2,
+            "wall_s": 45.335,
+            "mean_agent_s": 45.334,
+            "cpu_s": 118.235,
+            "hits": 0,
+            "misses": 0,
+            "bypassed": 0,
+            "unsupported": null,
+            "disabled": null,
+            "goals": null,
+            "restored_files": 0,
+            "hit_pct": 0.0,
+            "trial_walls_s": [
+              45.309,
+              45.361
+            ]
+          },
+          "4": {
+            "n": 4,
+            "wall_s": 55.499,
+            "mean_agent_s": 55.48,
+            "cpu_s": 255.445,
+            "hits": 0,
+            "misses": 0,
+            "bypassed": 0,
+            "unsupported": null,
+            "disabled": null,
+            "goals": null,
+            "restored_files": 0,
+            "hit_pct": 0.0,
+            "trial_walls_s": [
+              55.432,
+              55.566
+            ]
+          },
+          "6": {
+            "n": 6,
+            "wall_s": 67.04,
+            "mean_agent_s": 66.785,
+            "cpu_s": 390.99,
+            "hits": 0,
+            "misses": 0,
+            "bypassed": 0,
+            "unsupported": null,
+            "disabled": null,
+            "goals": null,
+            "restored_files": 0,
+            "hit_pct": 0.0,
+            "trial_walls_s": [
+              67.425,
+              66.655
+            ]
+          }
+        }
+      },
+      "ci_simulation": {
+        "raw_target_mb": 3.67,
+        "portable_store_mb": 2.96,
+        "tar_gz_mb": 2.19,
+        "docs_pr": {
+          "wall_s": 3.827,
+          "cpu_s": 4.94,
+          "hits": 24,
+          "misses": 0,
+          "bypassed": 11,
+          "hit_pct": 100,
+          "restored_files": 1091,
+          "unsupported": 45,
+          "disabled": 0,
+          "goals": 80,
+          "lookup_ms": 906.618335,
+          "restore_ms": null,
+          "save_ms": null,
+          "publish_ms": 114.454
+        },
+        "leaf_pr": {
+          "wall_s": 6.816,
+          "cpu_s": 13.126,
+          "hits": 19,
+          "misses": 5,
+          "bypassed": 11,
+          "hit_pct": 79,
+          "restored_files": 1023,
+          "unsupported": 45,
+          "disabled": 0,
+          "goals": 80,
+          "lookup_ms": 757.578543,
+          "restore_ms": null,
+          "save_ms": 113.956168,
+          "publish_ms": 97.942
+        },
+        "root_comment_pr": {
+          "wall_s": 4.431,
+          "cpu_s": 6.157,
+          "hits": 23,
+          "misses": 1,
+          "bypassed": 11,
+          "hit_pct": 95,
+          "restored_files": 874,
+          "unsupported": 45,
+          "disabled": 0,
+          "goals": 80,
+          "lookup_ms": 568.571918,
+          "restore_ms": null,
+          "save_ms": 70.83825,
+          "publish_ms": 137.852
+        }
+      }
+    }
+  }
+}

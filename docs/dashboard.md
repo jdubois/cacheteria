@@ -1,0 +1,95 @@
+# Live dashboard
+
+**Builds** answers “Why did Maven run this goal?” **Cache** answers
+“What did we save, and which worktrees can use it?” The screenshots follow
+a sample `storefront` project after a change to its `checkout` module.
+
+## Open the dashboard
+
+On Unix, with the [extension enabled](README.md#enable-the-extension),
+start the shared instance before building. Use the same `CACHETERIA_DIR`
+for the instance and all the builds you want to watch.
+
+```sh
+"$CACHETERIA_BIN" start --daemon
+# Open the full Dashboard link printed above, then run:
+mvn clean verify
+mvn clean verify
+```
+
+Live updates don't require `-Dcacheteria.analyze=true`. The link is
+private: it contains a temporary access token. Run
+`"$CACHETERIA_BIN" status` to see it again. If you're using the
+[README trial](../README.md#watch-live-builds), use its commands instead
+so the dashboard reads the trial store.
+
+## Why did this build take longer?
+
+Select a build on the left to keep it in view while other builds start.
+The labels are checkout directories, not Git branches. **Follow latest**
+switches back to the newest running build. **Pause updates** freezes only
+the display.
+
+![Build 5 in cart-discounts: the timeline shows hits in core, catalog and orders, then long misses in checkout and app. The selected checkout test reports a classpath change.](images/dashboard-builds.png)
+
+Each bar is a Maven goal. Select a long bar, or choose **Slowest first**
+and expand a row. Here `checkout` spent 474 ms on `surefire:test`. Its
+compiled classes changed, so the previous test result no longer matched.
+`app` depends on `checkout` and ran its tests too.
+
+The timeline counts **16 hits**, **4 misses** and **22 not cached**.
+That's an 80% hit rate, but only 16 of 42 goals were reused. Filter by
+**Bypass** to see why a safety check prevented reuse, or **Unsupported**
+to find work that has no cache rule.
+
+## Did the tests run?
+
+Search for `surefire` to compare test goals across modules. Select a
+module name in the timeline instead to see all its goals.
+
+![Five Surefire goals sorted by duration: checkout and app missed, while core, catalog and orders restored reports. The expanded core row says two files were restored.](images/dashboard-reports.png)
+
+**Reports hit** means the test goal was skipped. The 61 ms for `core`
+includes restoring its reports, not executing the tests. To run tests
+again while still reusing compilation, use `mvn -Dcacheteria.tests=false clean verify`.
+[Testcontainers modules](reference.md#testcontainers) run tests fresh by default.
+
+## What did the cache save?
+
+Open **Cache → Stored outputs**, search for `surefire` and expand a
+result. The `app` entry contains an XML report and a text summary. A
+module can appear several times because different inputs produce different
+keys. This view covers the **whole store**, not just build 5.
+
+![Stored outputs filtered to Surefire. An expanded app entry shows the cache key, two report paths and their original sizes alongside the storage breakdown.](images/dashboard-outputs.png)
+
+**Output size** is before compression. **Storage** counts each stored
+file once, even if several keys refer to it. Select **Refresh** after a
+build or cleanup to rescan the store. [More on disk usage](storage.md).
+
+## Where did Maven put that JAR?
+
+With [repository isolation](worktrees.md), a downloaded release and a
+local install live in different places. Neither list scans your usual
+`~/.m2/repository`. Both can be empty if isolation is off.
+
+**Shared dependencies** groups verified releases by Maven coordinates.
+Search for `junit-jupiter` and expand a version to see the JAR, POM,
+checksums and tracking files that the worktrees share.
+
+![Shared dependencies with JUnit Jupiter Params 5.11.4 expanded to show the five files in the shared Maven pool.](images/dashboard-dependencies.png)
+
+**Private worktrees** compares the repositories. Select `cart-discounts`
+underneath it and search for `.jar` to see the five snapshots that
+`mvn install` put in that checkout's repository. Another worktree can
+install different bytes under the same version without replacing these.
+
+![The cart-discounts child selected under Private worktrees. Searching for .jar shows five local snapshot JARs and their sizes.](images/dashboard-worktrees.png)
+
+## Finish a session
+
+`"$CACHETERIA_BIN" stop` expires the link and clears **Builds** history,
+but keeps the files shown in **Cache**. To keep a build report, enable
+[`-Dcacheteria.analyze=true`](performance.md#analyze-a-local-build) when
+you run Maven. See [dashboard settings and limits](reference.md#live-dashboard)
+for retention, visibility and how to disable the dashboard.

@@ -1,0 +1,418 @@
+{
+  "schema_version": 2,
+  "suite": "synthetic",
+  "trials": 3,
+  "host": {
+    "timestamp_utc": "2026-12-14T12:08:06Z",
+    "git_commit": "2b717832ea30",
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "python": "3.15.3",
+    "maven": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)"
+  },
+  "synthetic": {
+    "uncached": {
+      "wall_s": 5.21,
+      "cpu_s": 11.611,
+      "hits": 0,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": null,
+      "disabled": null,
+      "goals": null,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": null,
+      "trial_walls_s": [
+        5.21,
+        4.949,
+        5.813
+      ]
+    },
+    "cold": {
+      "wall_s": 6.824,
+      "cpu_s": 12.592,
+      "hits": 0,
+      "misses": 32,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": 735.786,
+      "restore_ms": null,
+      "save_ms": 399.597,
+      "publish_ms": null,
+      "trial_walls_s": [
+        7.602,
+        6.824,
+        6.581
+      ]
+    },
+    "warm_serve": {
+      "wall_s": 2.276,
+      "cpu_s": 4.596,
+      "hits": 32,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 100,
+      "restored_files": 144,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": 520.498,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 72.567,
+      "trial_walls_s": [
+        2.013,
+        2.276,
+        2.66
+      ]
+    },
+    "warm_daemon": {
+      "wall_s": 2.041,
+      "cpu_s": 4.768,
+      "hits": 32,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 100,
+      "restored_files": 144,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 60.688,
+      "trial_walls_s": [
+        2.475,
+        1.957,
+        2.041
+      ]
+    },
+    "warm_t4_daemon": {
+      "wall_s": 1.611,
+      "cpu_s": 4.65,
+      "hits": 32,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 100,
+      "restored_files": 144,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 74.166,
+      "trial_walls_s": [
+        1.548,
+        1.75,
+        1.611
+      ]
+    },
+    "comment_root": {
+      "wall_s": 1.994,
+      "cpu_s": 5.344,
+      "hits": 31,
+      "misses": 1,
+      "bypassed": 0,
+      "hit_pct": 96,
+      "restored_files": 131,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 50.786,
+      "trial_walls_s": [
+        2.121,
+        1.983,
+        1.994
+      ]
+    },
+    "test_root": {
+      "wall_s": 2.406,
+      "cpu_s": 6.15,
+      "hits": 30,
+      "misses": 2,
+      "bypassed": 0,
+      "hit_pct": 93,
+      "restored_files": 140,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 52.528,
+      "trial_walls_s": [
+        2.406,
+        2.328,
+        2.411
+      ]
+    },
+    "resource_root": {
+      "wall_s": 4.786,
+      "cpu_s": 9.556,
+      "hits": 22,
+      "misses": 10,
+      "bypassed": 0,
+      "hit_pct": 68,
+      "restored_files": 114,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 52.978,
+      "trial_walls_s": [
+        4.786,
+        4.707,
+        4.804
+      ]
+    },
+    "leaf_edit": {
+      "wall_s": 3.014,
+      "cpu_s": 7.541,
+      "hits": 25,
+      "misses": 7,
+      "bypassed": 0,
+      "hit_pct": 78,
+      "restored_files": 109,
+      "unsupported": 25,
+      "disabled": 0,
+      "goals": 57,
+      "lookup_ms": null,
+      "restore_ms": null,
+      "save_ms": null,
+      "publish_ms": 47.522,
+      "trial_walls_s": [
+        3.014,
+        3.06,
+        2.902
+      ]
+    },
+    "raw_target_mb": 0.17,
+    "store_mb": 2.46,
+    "ai_worktrees": {
+      "warm_cached": {
+        "1": {
+          "n": 1,
+          "wall_s": 2.918,
+          "mean_agent_s": 2.918,
+          "cpu_s": 7.65,
+          "hits": 25,
+          "misses": 7,
+          "bypassed": 0,
+          "unsupported": 25,
+          "disabled": 0,
+          "goals": 57,
+          "restored_files": 109,
+          "hit_pct": 78.1,
+          "trial_walls_s": [
+            3.057,
+            2.918,
+            2.893
+          ]
+        },
+        "2": {
+          "n": 2,
+          "wall_s": 3.232,
+          "mean_agent_s": 3.213,
+          "cpu_s": 16.0,
+          "hits": 50,
+          "misses": 14,
+          "bypassed": 0,
+          "unsupported": 50,
+          "disabled": 0,
+          "goals": 114,
+          "restored_files": 218,
+          "hit_pct": 78.1,
+          "trial_walls_s": [
+            3.232,
+            3.218,
+            3.418
+          ]
+        },
+        "4": {
+          "n": 4,
+          "wall_s": 4.751,
+          "mean_agent_s": 4.698,
+          "cpu_s": 33.47,
+          "hits": 100,
+          "misses": 28,
+          "bypassed": 0,
+          "unsupported": 100,
+          "disabled": 0,
+          "goals": 228,
+          "restored_files": 436,
+          "hit_pct": 78.1,
+          "trial_walls_s": [
+            4.751,
+            4.821,
+            4.586
+          ]
+        },
+        "6": {
+          "n": 6,
+          "wall_s": 6.496,
+          "mean_agent_s": 6.244,
+          "cpu_s": 49.81,
+          "hits": 150,
+          "misses": 42,
+          "bypassed": 0,
+          "unsupported": 150,
+          "disabled": 0,
+          "goals": 342,
+          "restored_files": 654,
+          "hit_pct": 78.1,
+          "trial_walls_s": [
+            6.835,
+            6.47,
+            6.496
+          ]
+        }
+      },
+      "uncached": {
+        "1": {
+          "n": 1,
+          "wall_s": 4.896,
+          "mean_agent_s": 4.895,
+          "cpu_s": 11.77,
+          "hits": 0,
+          "misses": 0,
+          "bypassed": 0,
+          "unsupported": null,
+          "disabled": null,
+          "goals": null,
+          "restored_files": 0,
+          "hit_pct": 0.0,
+          "trial_walls_s": [
+            4.809,
+            4.953,
+            4.896
+          ]
+        },
+        "2": {
+          "n": 2,
+          "wall_s": 5.442,
+          "mean_agent_s": 5.426,
+          "cpu_s": 24.7,
+          "hits": 0,
+          "misses": 0,
+          "bypassed": 0,
+          "unsupported": null,
+          "disabled": null,
+          "goals": null,
+          "restored_files": 0,
+          "hit_pct": 0.0,
+          "trial_walls_s": [
+            5.405,
+            5.532,
+            5.442
+          ]
+        },
+        "4": {
+          "n": 4,
+          "wall_s": 7.415,
+          "mean_agent_s": 7.4,
+          "cpu_s": 52.47,
+          "hits": 0,
+          "misses": 0,
+          "bypassed": 0,
+          "unsupported": null,
+          "disabled": null,
+          "goals": null,
+          "restored_files": 0,
+          "hit_pct": 0.0,
+          "trial_walls_s": [
+            7.415,
+            7.417,
+            7.259
+          ]
+        },
+        "6": {
+          "n": 6,
+          "wall_s": 9.662,
+          "mean_agent_s": 9.635,
+          "cpu_s": 77.75,
+          "hits": 0,
+          "misses": 0,
+          "bypassed": 0,
+          "unsupported": null,
+          "disabled": null,
+          "goals": null,
+          "restored_files": 0,
+          "hit_pct": 0.0,
+          "trial_walls_s": [
+            9.662,
+            9.557,
+            9.845
+          ]
+        }
+      }
+    },
+    "ci_simulation": {
+      "raw_target_mb": 0.17,
+      "portable_store_mb": 2.39,
+      "tar_gz_mb": 0.89,
+      "docs_pr": {
+        "wall_s": 1.816,
+        "cpu_s": 4.779,
+        "hits": 32,
+        "misses": 0,
+        "bypassed": 0,
+        "hit_pct": 100,
+        "restored_files": 144,
+        "unsupported": 25,
+        "disabled": 0,
+        "goals": 57,
+        "lookup_ms": 334.639419,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 60.282
+      },
+      "leaf_pr": {
+        "wall_s": 2.93,
+        "cpu_s": 7.678,
+        "hits": 25,
+        "misses": 7,
+        "bypassed": 0,
+        "hit_pct": 78,
+        "restored_files": 109,
+        "unsupported": 25,
+        "disabled": 0,
+        "goals": 57,
+        "lookup_ms": 202.416668,
+        "restore_ms": null,
+        "save_ms": 80.879207,
+        "publish_ms": 44.301
+      },
+      "root_comment_pr": {
+        "wall_s": 1.983,
+        "cpu_s": 5.095,
+        "hits": 31,
+        "misses": 1,
+        "bypassed": 0,
+        "hit_pct": 96,
+        "restored_files": 131,
+        "unsupported": 25,
+        "disabled": 0,
+        "goals": 57,
+        "lookup_ms": 255.064998,
+        "restore_ms": null,
+        "save_ms": 8.284916,
+        "publish_ms": 51.28
+      }
+    }
+  }
+}

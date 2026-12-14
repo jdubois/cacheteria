@@ -49,7 +49,7 @@ git worktree add -b task-b ../my-app-b HEAD
 
 To watch both agents on Unix, optionally run `"$CACHETERIA_BIN" start`
 in another terminal with the same store. Open the printed
-[dashboard link](reference.md#live-dashboard) and select `my-app-a` or
+[dashboard link](dashboard.md) and select `my-app-a` or
 `my-app-b` to inspect that checkout's goals. No additional agent flags
 are needed.
 
@@ -71,6 +71,11 @@ paths and the **same** shared pool. If isolation is missing, resolve that
 before concurrent `install` runs: the extension can fall back to ordinary
 Maven when the engine is unavailable. An explicit `-Dmaven.repo.local`
 always wins. See [repository selection](reference.md#repository-selection).
+
+In **Cache → Private worktrees**, select a checkout and search for an
+installed JAR. Compare it with the other checkout's files, then check
+**Shared dependencies** for third-party releases.
+[See both views](dashboard.md#where-did-maven-put-that-jar).
 
 ## What is shared?
 
@@ -95,8 +100,9 @@ in **that worktree** first.
 
 ## How much faster?
 
-In the [BootUI study](performance.md), two fresh worktrees with different CLI
-edits finished in **44.30 s rather than 140.63 s**. Both reused the expensive
+In the [BootUI study](performance.md#working-in-parallel), two fresh worktrees
+with different CLI edits finished in **33.80 s rather than 177.59 s**.
+Both reused the expensive
 engine tests. That was one concurrent pair per mode, timed until both finished,
 not a prediction for an entire AI task. The study kept repository isolation
 off to measure build-output reuse alone; it did not measure dependency pooling.

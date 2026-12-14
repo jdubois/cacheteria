@@ -1,0 +1,134 @@
+{
+  "schema_version": 2,
+  "suite": "oss",
+  "trials": 2,
+  "host": {
+    "timestamp_utc": "2026-12-14T12:29:32Z",
+    "git_commit": "2b717832ea30",
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "python": "3.15.3",
+    "maven": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)"
+  },
+  "oss": {
+    "jsoup": {
+      "sha": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
+      "category": "single-module",
+      "uncached": {
+        "wall_s": 13.268,
+        "cpu_s": 45.026,
+        "hits": 0,
+        "misses": 0,
+        "bypassed": 0,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": null,
+        "disabled": null,
+        "goals": null,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": null,
+        "trial_walls_s": [
+          13.298,
+          13.237
+        ]
+      },
+      "cold": {
+        "wall_s": 14.27,
+        "cpu_s": 45.834,
+        "hits": 0,
+        "misses": 6,
+        "bypassed": 1,
+        "hit_pct": 0,
+        "restored_files": 0,
+        "unsupported": 10,
+        "disabled": 0,
+        "goals": 17,
+        "lookup_ms": 767.455,
+        "restore_ms": null,
+        "save_ms": 112.05,
+        "publish_ms": null,
+        "trial_walls_s": [
+          14.043,
+          14.497
+        ]
+      },
+      "warm_serve": {
+        "wall_s": 7.15,
+        "cpu_s": 25.496,
+        "hits": 3,
+        "misses": 3,
+        "bypassed": 1,
+        "hit_pct": 50,
+        "restored_files": 150,
+        "unsupported": 10,
+        "disabled": 0,
+        "goals": 17,
+        "lookup_ms": 374.369,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 5.696,
+        "trial_walls_s": [
+          7.266,
+          7.034
+        ]
+      },
+      "warm_daemon": {
+        "wall_s": 6.95,
+        "cpu_s": 24.765,
+        "hits": 3,
+        "misses": 3,
+        "bypassed": 1,
+        "hit_pct": 50,
+        "restored_files": 150,
+        "unsupported": 10,
+        "disabled": 0,
+        "goals": 17,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 5.238,
+        "trial_walls_s": [
+          6.933,
+          6.968
+        ]
+      },
+      "raw_target_mb": 5.56,
+      "store_mb": 1.83,
+      "comment_edit": {
+        "wall_s": 6.963,
+        "cpu_s": 24.829,
+        "hits": 3,
+        "misses": 3,
+        "bypassed": 1,
+        "hit_pct": 50,
+        "restored_files": 150,
+        "unsupported": 10,
+        "disabled": 0,
+        "goals": 17,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 5.89
+      },
+      "test_edit": {
+        "wall_s": 13.178,
+        "cpu_s": 44.106,
+        "hits": 2,
+        "misses": 4,
+        "bypassed": 1,
+        "hit_pct": 33,
+        "restored_files": 2,
+        "unsupported": 10,
+        "disabled": 0,
+        "goals": 17,
+        "lookup_ms": null,
+        "restore_ms": null,
+        "save_ms": null,
+        "publish_ms": 2.255
+      }
+    }
+  }
+}

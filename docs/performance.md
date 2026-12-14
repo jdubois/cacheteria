@@ -1,22 +1,65 @@
 # Performance: build time, CPU and disk usage
 
-On [BootUI 2.7.0](https://github.com/jdubois/boot-ui/tree/e5c4b8dadfa23ac755a336e8b461b5e6dbb6b422),
-an unchanged clean test run took **113.60 s with plain Maven and 25.46 s with
-a warm cache**. That's 88.14 s less waiting, or 77.6%, comparing medians of
-three runs per mode. Reusing the test results of a large shared library
-accounted for most of the improvement.
+[Seven-project benchmark](#clean-builds-across-seven-projects) ·
+[BootUI study](#bootui-cli) · [Parallel builds](#working-in-parallel) ·
+[Measure your project](#estimate-the-gain-for-your-project)
 
-The same three clean reruns used **85.1% less CPU time**. The median fell
-from 400.05 to 59.67 CPU-seconds, saving 340.38 CPU-seconds per build.
+## Clean builds across seven projects
+
+On 14 December 2026, a warm shared cache cut the BootUI CLI build from
+**114.27 s to 7.12 s**. Petclinic took **43.40 s versus 42.83 s**, a
+difference small enough to be noise. Both reported **100% hit rates**.
+BootUI reused 10 of 25 goals, including tests. Petclinic reused only 4
+of 16 and ran tests fresh under the [Testcontainers policy](reference.md#testcontainers).
+
+| Workload (raw results) | Cache off | First fill | Warm, private | Warm, shared | Shared hits / all goals |
+|---|---:|---:|---:|---:|---:|
+| [BootUI CLI + dependencies](../benchmarks/2026-12-14/boot-ui.json) | 114.273 s | 120.216 s | 8.189 s | 7.120 s | 10/25 |
+| [Druid core, selected tests](../benchmarks/2026-12-14/druid-core.json) | 96.216 s | 102.885 s | 22.333 s | 21.939 s | 4/9 |
+| [OpenFeign, selected modules](../benchmarks/2026-12-14/feign.json) | 43.775 s | 45.362 s | 4.056 s | 3.737 s | 24/80 |
+| [Spring Petclinic](../benchmarks/2026-12-14/petclinic.json) | 43.398 s | 44.362 s | 42.299 s | 42.827 s | 4/16 |
+| [jsoup](../benchmarks/2026-12-14/jsoup.json) | 13.268 s | 14.270 s | 7.150 s | 6.950 s | 3/17 |
+| [Hutool, selected tests, `-T 4`](../benchmarks/2026-12-14/hutool-t4.json) | 10.026 s | 11.639 s | 8.283 s | 8.219 s | 5/34 |
+| [Generated eight-module reactor](../benchmarks/2026-12-14/synthetic.json) | 5.210 s | 6.824 s | 2.276 s | 2.041 s | 32/57 |
+
+These are median wall times for unchanged clean builds, two trials per
+mode for pinned projects and three for the generated reactor. **Cache off**
+loads the extension with caching disabled. **First fill** starts with an
+empty output store, not empty Maven dependencies. **Private** starts an
+engine for each invocation; **shared** connects to a running instance.
+The first fill was slower on every project.
+
+The [harness](../scripts/benchmark.py) ran on an Apple M1 Pro (10 cores,
+32 GiB, macOS 27.2.1 arm64) at Cacheteria
+[`2b717832ea30`](https://github.com/jdubois/cacheteria/commit/2b717832ea3076f8af32c8a0f909de93e4f6fb83)
+with Maven 3.10.3 and repository isolation off. SHA-256 comparisons
+matched the uncached controls for classes, normalized JAR contents and
+Surefire outcomes where produced. That checks restored results, not
+whether skipped tests would still pass.
+
+In fresh worktrees, BootUI took **5.95 s** unchanged and **20.28 s**
+after a CLI bytecode change. For six simultaneous OpenFeign worktrees
+with different edits, the median time until all finished fell from
+**67.04 s to 17.55 s**. These are local builds, not hosted CI or total
+agent task times. [Reproduce the benchmarks](#other-reproducible-benchmarks).
+
+## BootUI CLI
+
+The [README](../README.md#when-does-it-help) uses a separate study on the
+same Mac and [BootUI revision](https://github.com/jdubois/boot-ui/tree/2eeee5391e7003fdcbbfef1dc6729f4814191709).
+It compares **plain Maven without the extension** with **a private engine**
+using BootUI's Maven 3.10.2 wrapper. Median time for repeat clean tests
+fell from **112.97 s to 7.30 s**, saving 105.67 s (93.5%).
+
+The same three clean reruns used **95.7% less CPU time**. The median fell
+from 394.58 to 17.06 CPU-seconds, saving 377.52 CPU-seconds per build.
 CPU time adds up work across cores, so it can exceed the time you spend
 waiting. Both percentages compare the medians of the plain and cached runs
 in [trials 2, 3 and 8](reproduce-bootui.md#original-measurements).
 
 ![BootUI elapsed time in seconds. The first build took slightly longer. Repeat clean builds, application edits and two parallel builds finished faster.](images/bootui-wall-time.svg)
 
-This is the December 2026 **Cacheteria impact report** study, not a full
-BootUI build or a GitHub-hosted runner benchmark. It ran
-`./mvnw -pl bootui-cli -am test` with or without `clean` on one Mac. The
+The study ran `./mvnw -pl bootui-cli -am test` with or without `clean`. The
 **app** in the chart is BootUI's command-line application (`bootui-cli`).
 The build also included its shared library (`bootui-engine`), the parent
 and the agent bridge. It did not measure packaging,
@@ -26,76 +69,70 @@ slower than plain Maven.
 [Reproduce the study and see all trials](reproduce-bootui.md) ·
 [Disk usage](#disk-usage) · [Agent setup](worktrees.md)
 
-## What made the difference?
+### What made the difference?
 
 Of 16,451 reported cases, 15,364 belonged to the engine. A Surefire hit
 restored those reports **without executing those tests again**. On the first
-warm clean run, eight hits restored 5,027 files:
+warm clean run, ten hits restored 7,142 files:
 
-| Module | Compile Java | Compile Java tests | Surefire |
-|---|---|---|---|
-| Agent bridge | Restored | Restored | Restored reports |
-| Engine | Restored | Ran normally | Restored reports |
-| CLI | Restored | Restored | Restored reports |
+| Module | Compile Java | Compile Kotlin tests | Compile Java tests | Surefire |
+|---|---|---|---|---|
+| Agent bridge | Restored | — | Restored | Restored reports |
+| Engine | Restored | Restored | Restored | Restored reports |
+| CLI | Restored | — | Restored | Restored reports |
 
-Kotlin had already compiled test fixtures into the engine's output directory,
-so the Java test compiler bypassed the cache. Maven startup, resources, POM
-flattening and other work still ran. That's why **100% of lookups hitting**
-didn't mean an instant build: the one bypass wasn't counted in the hit rate.
+Both `kotlin:test-compile` and `compiler:testCompile` hit in the engine.
+Maven still ran 15 unsupported goals, including resource processing and
+POM flattening. Use the [dashboard](dashboard.md#why-did-this-build-take-longer)
+to see which goals account for the remaining time in your build.
 
-The study predates [default Kotlin caching](reference.md#supported-goals).
-On a repeat clean build today, both `bootui-engine kotlin:test-compile` and
-`bootui-engine compiler:testCompile` can hit. The figures above don't include
-those savings.
-
-## Working in one checkout
+### Working in one checkout
 
 The developer sequence used one checkout per mode and a previously populated
 store. It measured only the wait for Maven, not time spent editing.
 
 | Consecutive builds | Plain Maven | Cacheteria | Saved |
 |---|---:|---:|---:|
-| Start clean (trial B) | 112.26 s | 25.46 s | 86.80 s |
-| Repeat without cleaning | 114.70 s | 33.19 s | 81.51 s |
-| Change a CLI buffer size, don't clean | 115.74 s | 44.81 s | 70.93 s |
-| **Total** | **342.70 s** | **103.46 s** | **239.24 s** |
+| Start clean (trial B) | 110.36 s | 7.22 s | 103.14 s |
+| Repeat without cleaning | 112.23 s | 30.38 s | 81.85 s |
+| Change a CLI buffer size, don't clean | 110.22 s | 43.15 s | 67.07 s |
+| **Total** | **332.81 s** | **80.75 s** | **252.06 s** |
 
-On both non-clean runs Maven handled all six compiler goals. The CLI edit
+On both non-clean runs Maven handled all seven compiler goals. The CLI edit
 reran CLI tests but left the other reports reusable. By contrast, a clean
 build after changing **engine bytecode** ran both engine and CLI tests:
-119.41 s versus 116.18 s, only 3.23 s saved.
+118.35 s versus 99.65 s, only 18.70 s saved.
 
 If you normally run just a few tests, expect less. With three selected classes
-(203 cases), median edit time fell from 34.22 s to 32.98 s. Including the
-initial fill, the entire four-build loop went from 136.87 s to 136.36 s.
-That half-second difference could be noise.
+(203 cases), median edit time fell from 34.43 s to 33.36 s. Including the
+initial fill, the entire four-build loop was **4.90 s slower** with
+Cacheteria (144.48 s versus 139.58 s).
 
-## Working in parallel
+### Working in parallel
 
 Scripts simulated agents making different CLI edits in fresh Git worktrees.
 Each had its own `target/` and shared a primed store. Each cached worker
-restored 4,811 files while running its own CLI compilation and tests.
+restored 6,926 files while running its own CLI compilation and tests.
 
 | Workload | Plain elapsed | Cached elapsed | Plain CPU | Cached CPU |
 |---|---:|---:|---:|---:|
-| One worktree | 117.37 s | 39.10 s | 402.58 s | 90.30 s |
-| Two concurrent worktrees | 140.63 s | 44.30 s | 868.45 s | 192.81 s |
+| One worktree | 110.49 s | 20.87 s | 383.78 s | 53.43 s |
+| Two concurrent worktrees | 177.59 s | 33.80 s | 927.71 s | 125.43 s |
 
-Two workers saved **96.33 s until both finished** and used about **78% less
+Two workers saved **143.79 s until both finished** and used **86.5% less
 CPU time**. CPU seconds add across cores and processes; elapsed time doesn't.
 One pair per concurrency level was measured. This excludes Git setup, model
 inference and editing. It isn't a measurement of energy, bills or total agent
 task duration.
 
-The single worker and the engine edit each logged **five hits, three misses
-and one bypass**. Those five hits saved 78.27 s for the CLI edit versus 3.23 s
-for the engine edit. Compare the cost of the goals you reuse, not just the
-hit rate.
+The single CLI edit reused seven goals and saved 89.62 s. The engine edit
+reused six but saved only 18.70 s. The difference was **which** goals hit:
+the expensive engine tests had to run after the engine changed.
 
 ## Disk usage
 
-On **BootUI**, two isolated Git worktrees used **374.82 MiB instead of
-541.16 MiB**, saving **166.34 MiB (30.7%)**. This was a separate experiment
+On **BootUI**, two isolated Git worktrees used **408.44 MiB instead of
+541.70 MiB**, saving **133.27 MiB (24.6%)**. This was a separate experiment
 from the timing runs. Instead of giving each worktree a complete Maven
 repository, Cacheteria shared verified dependencies and kept local installs
 private. We counted both build trees and either the two Maven repositories
@@ -108,19 +145,19 @@ extension**, with three setups. These are allocated sizes reported by `du`.
 
 | Two worktrees after `clean verify` | Disk used | Are local installs isolated? |
 |---|---:|---|
-| Plain Maven, one repository per agent | 111.77 MiB | Yes |
-| Cacheteria, shared release pool and private installs | **57.60 MiB** | Yes |
-| Plain Maven, one shared repository | 56.25 MiB | No |
+| Plain Maven, one repository per agent | 69.50 MiB | Yes |
+| Cacheteria, shared release pool and private installs | **36.67 MiB** | Yes |
+| Plain Maven, one shared repository | 35.23 MiB | No |
 
-Cacheteria used **48.5% less space than two independent Maven repositories**.
-The first build put 432 verified release files into the shared pool. The
+Cacheteria used **47.2% less space than two independent Maven repositories**.
+The first build put 305 verified release files into the shared pool. The
 second read them there instead of keeping another full copy. Compared with
-Maven's usual shared repository, Cacheteria used **1.35 MiB more** in exchange
+Maven's usual shared repository, Cacheteria used **1.45 MiB more** in exchange
 for isolated installs and reusable build outputs.
 
 **What about the build outputs themselves?** In the separate BootUI disk
-experiment, 32.54 MiB of cacheable outputs fit in a 10.97 MiB store, including
-indexes, mostly thanks to compression. A second worktree restored 5,027 files
+experiment, 44.50 MiB of cacheable outputs fit in a 16.58 MiB store, including
+indexes, mostly thanks to compression. A second worktree restored 7,142 files
 without adding another output blob. Those are logical sizes, not a reduction
 in total disk use: each checkout still needs real files in `target/`.
 
@@ -144,6 +181,10 @@ normal loop is incremental, measure that too.
    that must always run or repeated cache misses, plain Maven may be faster.
 
 ### Analyze a local build
+
+For a live view of the timeline and cache decisions, use the
+[dashboard](dashboard.md). To keep reports for comparison, use the
+following procedure.
 
 With the [extension loaded](README.md#enable-the-extension), record two
 builds of the same revision. Keep the first report outside `target/` so
@@ -186,23 +227,34 @@ a typical edit to see which expensive goals still hit.
 
 ### Other reproducible benchmarks
 
-The repository's [benchmark harness](../scripts/benchmark.py) is separate
-from the historical study above. It builds local tools without installing a snapshot, uses
-temporary stores and keeps Maven's normal dependency repository. From the
-Cacheteria root with Python 3, Git and the [source prerequisites](README.md#from-source):
+The [seven-project benchmark](#clean-builds-across-seven-projects) uses
+[`scripts/benchmark.py`](../scripts/benchmark.py), not the separate
+[BootUI wrapper study](reproduce-bootui.md). It builds local tools without
+installing a snapshot and uses temporary stores. From the Cacheteria root
+with Python 3, Git and the [source prerequisites](README.md#from-source),
+set `JAVA_HOME_21` and `JAVA_HOME_25` to the respective JDK homes. The
+recorded runs used Homebrew OpenJDK 21.0.13.1 and 25.0.5.1, Python 3.15.3,
+Cargo 1.100.1 and a running Docker engine.
 
 ```sh
-# Generated eight-module reactor against the recorded synthetic baseline
-python3 scripts/benchmark.py --suite synthetic --trials 3 --compare benchmarks/baseline.json
+# Run sequentially, writing new results outside the checkout.
+out=$(mktemp -d)
+python3 scripts/benchmark.py --suite synthetic --trials 3 \
+  --compare benchmarks/baseline.json --save-baseline "$out/synthetic.json"
+
+# Use the tools just built. BootUI, Feign and Petclinic use JDK 25.
+for project in boot-ui jsoup druid-core feign petclinic; do
+  python3 scripts/benchmark.py --suite oss --projects "$project" \
+    --no-build --trials 2 --save-baseline "$out/$project.json" || break
+done
+
+# The pinned Hutool targets Java 8 and needs the Java 8 JAXB API on JDK 21.
+MAVEN_ARGS=-Dmaven.compiler.release=8 python3 scripts/benchmark.py \
+  --suite oss --projects hutool-t4 --no-build --trials 2 \
+  --save-baseline "$out/hutool-t4.json"
 
 # Compare two revisions back-to-back on the same machine
 python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
-
-# Include pinned jsoup, druid-core, hutool-t4 and feign projects
-python3 scripts/benchmark.py --suite all --trials 2 --html /tmp/cacheteria-audit.html
-
-# Opt in to either or both larger projects (not included by default)
-python3 scripts/benchmark.py --suite oss --projects boot-ui,petclinic --trials 1
 ```
 
 `boot-ui` runs `-pl bootui-cli -am clean test`, not the full repository.
@@ -229,5 +281,7 @@ The harness also exercises edits, 1/2/4/6 concurrent worktrees and simulated
 CI restores. `mean_agent_s` averages each worker's own elapsed time, while
 `wall_s` measures the group from start to last completion. Use `--pdf`
 with a path and Chrome/Chromium for a PDF, or `MVN=mvnd` for a warm Maven
-JVM. Treat [baseline.json](../benchmarks/baseline.json) as a historical
-reference, not a hardware-independent threshold.
+JVM. The [historical baseline](../benchmarks/baseline.json) used Maven
+3.9.9 and an earlier schema. Compare modes within a run, not revisions
+across different toolchains. Use the [dated results](../benchmarks/2026-12-14)
+for the measurements above.

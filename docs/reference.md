@@ -232,6 +232,9 @@ each Maven request resets connections, worktree state and counters.
 
 ### Live dashboard
 
+See the [dashboard tour](dashboard.md) for examples of the timeline, goal
+details and storage browser.
+
 Both `start` and `start --daemon` print a private **Dashboard** link.
 Open the entire link. The random text after `#` is a temporary access
 token that lets the page read build and cache data. Keep the link private;
