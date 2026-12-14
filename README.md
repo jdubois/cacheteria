@@ -100,6 +100,11 @@ to see which goal ran, how long it took and why Cacheteria reused it or
 ran it again. **Slowest first** helps you find expensive misses and
 unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
 
+Open **Cache** to see how much space build outputs, metadata, shared
+dependencies and private worktree repositories use. Search by module or
+goal and expand a saved result to see its files and sizes. **Refresh**
+rescans the store, including entries from earlier sessions.
+
 ```sh
 "$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again
 "$CACHETERIA_BIN" --dir "$demo/cache" stop    # Discard live history, keep the cache

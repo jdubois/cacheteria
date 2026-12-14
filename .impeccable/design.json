@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-14T08:01:38Z",
+  "generatedAt": "2026-12-14T08:45:25Z",
   "title": "Design System: Cacheteria",
   "extensions": {
     "colorMeta": {
@@ -21,14 +21,15 @@
       "white": {"role":"neutral","displayName":"Workspace white","tonalRamp":["oklch(15% 0 0)","oklch(26% 0 0)","oklch(38% 0 0)","oklch(49% 0 0)","oklch(61% 0 0)","oklch(72% 0 0)","oklch(84% 0 0)","oklch(95% 0 0)"]}
     },
     "typographyMeta": {
-      "headline": {"displayName":"Headline","purpose":"Project and elapsed clock; 1.3rem on narrow screens."},
-      "title": {"displayName":"Section title","purpose":"Builds, module timeline and goals."},
+      "headline": {"displayName":"Headline","purpose":"Project, elapsed clock and Cached goals heading; 1.3rem on narrow screens."},
+      "title": {"displayName":"Section title","purpose":"Builds, module timeline, goals, storage and entries."},
       "body": {"displayName":"Body","purpose":"Base size and empty-session guidance."},
-      "detail": {"displayName":"Detail","purpose":"Checkout metadata, elapsed caption and fields."},
+      "detail": {"displayName":"Detail","purpose":"Checkout metadata, elapsed caption, storage totals, file sizes and fields."},
       "label": {"displayName":"Label","purpose":"Outcomes, build groups and text actions."}
     },
     "shadows": [
-      {"name":"bar-edge","value":"inset -1px 0 white","purpose":"Separate consecutive goals without lifting the bars."}
+      {"name":"bar-edge","value":"inset -1px 0 white","purpose":"Separate consecutive goals without lifting the bars."},
+      {"name":"storage-edge","value":"inset 1px 0 var(--paper,#f5f8fa)","purpose":"Separate adjacent categories in the storage breakdown."}
     ],
     "motion": [
       {"name":"button","value":"background-color .16s, color .16s","purpose":"Button state changes unless reduced motion is requested."},
@@ -43,9 +44,9 @@
   "components": [
     {
       "name":"Pause updates","kind":"button","refersTo":"pause",
-      "description":"Suspend dashboard updates, not the Maven build.",
-      "html":"<div class=\"ds-header\"><button class=\"ds-pause\">Pause updates</button></div>",
-      "css":".ds-header{background:var(--ink,#182b42);padding:.95rem 1.5rem}.ds-pause{font:.82rem/1.5 system-ui,sans-serif;color:white;background:none;border:1px solid #708199;border-radius:6px;padding:.4rem .75rem;cursor:pointer;transition:background-color .16s,color .16s}.ds-pause:hover,.ds-pause:focus-visible{background:#344961}.ds-pause:focus-visible{outline:2px solid white;outline-offset:-2px}.ds-pause:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.ds-pause{transition:none}}"
+      "description":"Pause the live Builds view without stopping Maven. Cache uses the same header control for an on-demand refresh.",
+      "html":"<div class=\"ds-header\"><nav aria-label=\"Dashboard\"><button aria-pressed=\"true\">Builds</button><button aria-pressed=\"false\">Cache</button></nav><button class=\"ds-pause\">Pause updates</button></div>",
+      "css":".ds-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.6rem;background:var(--ink,#182b42);padding:0 .75rem}.ds-header nav{display:flex;align-self:stretch}.ds-header button{font:600 .85rem/1.5 system-ui,sans-serif;color:var(--line,#d5dfe7);background:none;border:0;border-bottom:.2rem solid transparent;padding:.2rem 1rem 0;min-height:2.75rem;cursor:pointer;transition:background-color .16s,color .16s}.ds-header button[aria-pressed=true]{border-color:#6ce0c4;color:white}.ds-header .ds-pause{font-weight:400;font-size:.82rem;color:white;border:1px solid #708199;border-radius:6px;padding:.4rem .75rem;min-height:0;margin:.95rem 0}.ds-header button:is(:hover,:focus-visible){background:#344961}.ds-header button:focus-visible{outline:2px solid white;outline-offset:-2px}.ds-header button:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.ds-header button{transition:none}}"
     },
     {
       "name":"Follow latest","kind":"button","refersTo":"action",
@@ -61,13 +62,13 @@
     },
     {
       "name":"Goal search","kind":"input","refersTo":"search",
-      "description":"Find a module, goal or execution in the selected build.",
+      "description":"Find a module, goal or execution in Builds or Cache. Cache also accepts a key.",
       "html":"<label class=\"ds-search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"m15 15 6 6\"/></svg><input type=\"search\" aria-label=\"Find module or goal\" placeholder=\"Find module or goal\"></label>",
       "css":".ds-search{position:relative;display:inline-block;max-width:100%}.ds-search svg{position:absolute;top:.65rem;left:.65rem;width:1.1rem;height:1.1rem;stroke:var(--muted,#51647a);stroke-width:1.8;stroke-linecap:round;fill:none}.ds-search input{font:.85rem/1.5 system-ui,sans-serif;color:var(--ink,#182b42);background:white;border:1px solid #b7c5d2;border-radius:6px;width:13rem;max-width:100%;height:2.4rem;padding:0 .6rem 0 2.1rem}.ds-search input::placeholder{color:var(--muted,#51647a);opacity:1}.ds-search input:hover{border-color:var(--muted,#51647a)}.ds-search input:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}"
     },
     {
       "name":"Goal order","kind":"input","refersTo":"select",
-      "description":"Native sort control beside search and the outcome filter.",
+      "description":"Sort live goals by start or duration. Cache sorts saved entries by output size, file count or module.",
       "html":"<select class=\"ds-order\" aria-label=\"Sort goals\"><option>Start time</option><option>Slowest first</option></select>",
       "css":".ds-order{font:.85rem/1.5 system-ui,sans-serif;color:var(--ink,#182b42);background:white;border:1px solid #b7c5d2;border-radius:6px;height:2.4rem;padding:0 .6rem;cursor:pointer}.ds-order:hover{border-color:var(--muted,#51647a)}.ds-order:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}"
     },
@@ -88,6 +89,12 @@
       "description":"A hit on a shared time scale. The outline links a bar to the expanded row.",
       "html":"<div class=\"ds-track\"><button class=\"ds-bar\" aria-pressed=\"false\" aria-label=\"api · compiler:compile · Hit · 52 ms\"></button></div>",
       "css":".ds-track{position:relative;height:2.35rem;border-right:1px solid var(--line,#d5dfe7);background:linear-gradient(to right,var(--line,#d5dfe7) 1px,transparent 1px) 0 0/25% 100%}.ds-bar{position:absolute;left:25%;width:50%;min-width:3px;height:100%;padding:0;border:0;background:none;cursor:pointer}.ds-bar::before{content:'';position:absolute;inset:23% 0;background:#008272;border-radius:3px;box-shadow:inset -1px 0 white}.ds-bar:is(:hover,:focus-visible,[aria-pressed=true]){outline:none;z-index:1}.ds-bar:is(:hover,:focus-visible,[aria-pressed=true])::before{outline:2px solid var(--ink,#182b42);outline-offset:1px}"
+    },
+    {
+      "name":"Cache entry","kind":"custom","refersTo":"goal",
+      "description":"Compare original output sizes against the largest saved entry. Expand a row to inspect its key, relative file paths and sizes.",
+      "html":"<div class=\"ds-cache\"><button aria-expanded=\"false\"><span>api<small>org.example</small></span><strong>jar:jar<small>default-jar</small></strong><span class=\"ds-count\">1<span> file</span></span><span class=\"ds-size\">100 KiB</span><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m9 6 6 6-6 6\"/></svg></button></div>",
+      "css":".ds-cache{container-type:inline-size;border-bottom:1px solid var(--line,#d5dfe7)}.ds-cache button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 4rem 7rem 1rem;align-items:center;gap:.7rem;width:100%;padding:.77rem .7rem;border:0;background:none;text-align:left;overflow-wrap:anywhere;font:.88rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#182b42);cursor:pointer;transition:background-color .16s,color .16s}.ds-cache strong{font-weight:550}.ds-cache small{display:block;font-size:.84rem;font-weight:400;color:var(--muted,#51647a)}.ds-count,.ds-size{text-align:right}.ds-count span{position:absolute;clip-path:inset(50%)}.ds-size::after{content:'';display:block;width:48%;height:.28rem;border-radius:3px;background:#008272;margin:.3rem 0 0 auto}.ds-cache svg{width:1.1rem;height:1.1rem;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}.ds-cache button[aria-expanded=true]{background:#eff8f6}.ds-cache button[aria-expanded=true] svg{transform:rotate(90deg)}.ds-cache button:hover{background:#e9eff4}.ds-cache button:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}@container(max-width:38rem){.ds-cache button{grid-template-columns:minmax(0,1fr) auto 1rem;gap:.45rem;padding:.85rem .3rem}.ds-cache strong{grid-area:1/1}.ds-size{grid-area:1/2;min-width:5rem;align-self:start}.ds-count{grid-area:2/2;align-self:start}.ds-count span{position:static;clip-path:none}.ds-cache svg{grid-area:1/3/3/4}.ds-cache button>span:first-child,.ds-count{font-size:.8rem;color:var(--muted,#51647a)}}@media(prefers-reduced-motion:reduce){.ds-cache button{transition:none}}"
     },
     {
       "name":"Goal row","kind":"custom","refersTo":"goal",

@@ -139,6 +139,15 @@ function renderTimeline(build, goals) {
   if (!goals.length) $("lanes").append(node("p", "", build.state === "running" ? "Waiting for the first goal…" : "No goals recorded."));
 }
 
+function chevron() {
+  const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  arrow.setAttribute("aria-hidden", true);
+  const use = document.createElementNS(arrow.namespaceURI, "use");
+  use.setAttribute("href", "#chevron");
+  arrow.append(use);
+  return arrow;
+}
+
 function goalRow(goal) {
   const entry = node("div", "entry");
   const open = expanded === goal.id;
@@ -148,13 +157,8 @@ function goalRow(goal) {
   });
   row.id = `goal-${goal.id}`;
   row.setAttribute("aria-expanded", open);
-  const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  arrow.setAttribute("aria-hidden", true);
-  const use = document.createElementNS(arrow.namespaceURI, "use");
-  use.setAttribute("href", "#chevron");
-  arrow.append(use);
   row.append(node("span", "", goal.module), node("strong", "", goal.goal),
-    status(outcome(goal)), node("span", "duration", duration(elapsed(goal))), arrow);
+    status(outcome(goal)), node("span", "duration", duration(elapsed(goal))), chevron());
   entry.append(row);
   if (open) {
     const reason = goal.reason || (goal.outcome ? "No additional details." :
@@ -218,9 +222,14 @@ function connection(text, warning = "") {
   $("warning").hidden = !warning;
 }
 
-async function refresh() {
+function cancelRefresh() {
   clearTimeout(timer);
   request?.abort();
+  request = null;
+}
+
+async function refresh() {
+  cancelRefresh();
   const controller = request = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
@@ -253,6 +262,206 @@ async function refresh() {
   if (!paused && !document.hidden) timer = setTimeout(refresh, 1000);
 }
 
+const pageSize = 50;
+let entries = [], largest = 0, fileRequest;
+
+function size(bytes) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
+
+function renderStorage(data) {
+  const cache = data.output_bytes + data.metadata_bytes;
+  const repos = data.pool_bytes + data.worktree_bytes;
+  const total = cache + repos;
+  $("total-size").textContent = size(total);
+  $("distribution").replaceChildren();
+  $("breakdown").replaceChildren();
+  function line(label, bytes, category) {
+    const row = node("div", "storage-line");
+    row.append(node("span", category ? `key ${category}` : "", label), node("span", "", size(bytes)));
+    $("breakdown").append(row);
+    if (category && bytes) {
+      const segment = node("span", category);
+      segment.style.width = `${100 * bytes / total}%`;
+      $("distribution").append(segment);
+    }
+  }
+  line("Build cache", cache);
+  line(`Stored outputs (${data.blobs.toLocaleString()})`, data.output_bytes, "outputs");
+  line("Metadata & indexes", data.metadata_bytes, "indexes");
+  line("Maven repositories", repos);
+  line("Shared dependencies", data.pool_bytes, "pool");
+  line(`Private worktrees (${data.overlays.toLocaleString()})`, data.worktree_bytes, "overlays");
+  $("storage").hidden = false;
+}
+
+function appendPage(list, items, renderItem, more, start = 0) {
+  const page = items.slice(start, start + pageSize);
+  const end = start + page.length;
+  list.append(...page.map(renderItem));
+  more.hidden = end === items.length;
+  more.onclick = () => {
+    appendPage(list, items, renderItem, more, end);
+    const first = list.children[end];
+    (first.querySelector("button") || first).focus();
+  };
+}
+
+async function inspectEntry(row, item) {
+  fileRequest?.abort();
+  const open = row.getAttribute("aria-expanded") === "true";
+  const previous = $("entries").querySelector('[aria-expanded="true"]');
+  if (previous) {
+    previous.setAttribute("aria-expanded", false);
+    previous.nextElementSibling.remove();
+  }
+  if (open) return;
+  row.setAttribute("aria-expanded", true);
+  const detail = node("div", "explain");
+  const message = node("p", "", item.files ? "Reading outputs…" : "This goal saved no output files.");
+  message.setAttribute("role", "status");
+  detail.append(node("small", "", `Key: ${item.key}`), message);
+  row.after(detail);
+  if (!item.files) return;
+  const controller = fileRequest = new AbortController();
+  try {
+    const response = await fetch(`/cache/${item.key}`, {
+      headers: { "X-Cacheteria": token }, signal: controller.signal
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const files = await response.json();
+    if (controller.signal.aborted) return;
+    message.textContent = `Output files (${files.length.toLocaleString()})`;
+    const list = node("ul", "files");
+    const more = button("more", null, "Show more files");
+    detail.append(list, more);
+    appendPage(list, files, file => {
+      const line = node("li", "");
+      line.tabIndex = -1;
+      line.append(node("span", "", file.path), node("span", "", size(file.size)));
+      return line;
+    }, more);
+  } catch {
+    if (!controller.signal.aborted) message.textContent = "Cannot read this entry. It may have been removed. Refresh the cache view.";
+  }
+}
+
+function cacheRow(item) {
+  const entry = node("div", "entry");
+  const row = button("row cache-row", () => inspectEntry(row, item));
+  row.setAttribute("aria-expanded", false);
+  const module = node("span", "", item.module);
+  const goal = node("strong", "", item.goal);
+  module.append(node("small", "", item.group));
+  goal.append(node("small", "", item.execution));
+  const count = node("span", "file-count", item.files.toLocaleString());
+  count.append(node("span", "", item.files === 1 ? " file" : " files"));
+  const bytes = node("span", "output-size", size(item.bytes));
+  const bar = node("span", "size-bar");
+  bar.style.width = `${largest ? item.bytes / largest * 100 : 0}%`;
+  bytes.append(bar);
+  row.append(module, goal, count, bytes, chevron());
+  entry.append(row);
+  return entry;
+}
+
+function renderEntries() {
+  fileRequest?.abort();
+  const query = $("cache-query").value.trim().toLowerCase();
+  const order = $("cache-order").value;
+  const matches = entries.filter(item => item.search.includes(query));
+  matches.sort((a, b) => (order === "module" ? 0 : b[order] - a[order]) ||
+    a.module.localeCompare(b.module) || a.id.localeCompare(b.id) || a.key.localeCompare(b.key));
+  const count = entries.length.toLocaleString();
+  $("entry-count").textContent = query ? `${matches.length.toLocaleString()} of ${count}` : count;
+  $("entries").replaceChildren();
+  $("no-entries").hidden = matches.length > 0;
+  appendPage($("entries"), matches, cacheRow, $("more-entries"));
+}
+
+function renderCache(data) {
+  renderStorage(data);
+  largest = 0;
+  entries = data.entries.map(item => {
+    const [group, module, plugin, name, ...execution] = item.id.split(":");
+    const goal = name ? `${plugin.replace(/^maven-|-plugin$/g, "")}:${name}` : item.id;
+    largest = Math.max(largest, item.bytes);
+    return { ...item, module: module || item.id, group: module ? group : "", goal,
+      execution: execution.join(":"), search: `${module} ${goal} ${item.id} ${item.key}`.toLowerCase() };
+  });
+  $("inventory").hidden = !entries.length;
+  $("scan-message").textContent = entries.length ? "" : data.skipped
+    ? "No readable entries. Refresh after the current build finishes."
+    : "No cached goals yet. Run mvn clean verify with Cacheteria enabled, then refresh.";
+  renderEntries();
+  if (data.skipped) {
+    $("warning").textContent = `Incomplete snapshot: ${data.skipped} items could not be read. Refresh to try again.`;
+    $("warning").hidden = false;
+  }
+}
+
+async function scanCache() {
+  cancelRefresh();
+  const controller = request = new AbortController();
+  $("refresh-cache").disabled = true;
+  $("scan-time").textContent = "Scanning…";
+  $("warning").hidden = true;
+  if ($("storage").hidden) $("scan-message").textContent = "Reading the local cache…";
+  try {
+    const response = await fetch("/cache", { headers: { "X-Cacheteria": token }, signal: controller.signal });
+    if (request !== controller) return;
+    if (response.status === 404) {
+      connection("Disconnected", "This link has expired. Run cacheteria status and open the current dashboard link.");
+      $("scan-time").textContent = "Disconnected";
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (request !== controller) return;
+    renderCache(data);
+    $("scan-time").textContent = `Scanned ${clock.format(Date.now())}`;
+  } catch {
+    if (request !== controller) return;
+    $("scan-time").textContent = "Scan failed";
+    $("warning").textContent = $("storage").hidden
+      ? "Cannot read the cache. Refresh to retry." : "Showing the previous snapshot. Refresh to retry.";
+    $("warning").hidden = false;
+  } finally {
+    if (request === controller) {
+      $("refresh-cache").disabled = false;
+      if ($("storage").hidden) $("scan-message").textContent = "";
+    }
+  }
+}
+
+function showCache(cache) {
+  if (cache === $("build-view").hidden) return;
+  $("build-tab").setAttribute("aria-pressed", !cache);
+  $("cache-tab").setAttribute("aria-pressed", cache);
+  $("build-view").hidden = $("connection").hidden = $("pause").hidden = cache;
+  $("cache-view").hidden = $("scan-time").hidden = $("refresh-cache").hidden = !cache;
+  $("warning").hidden = true;
+  document.title = `Cacheteria · ${cache ? "Cache" : "Builds"}`;
+  if (cache) scanCache();
+  else if (!paused) refresh();
+  else {
+    cancelRefresh();
+    connection("Paused");
+  }
+}
+
+$("build-tab").onclick = () => showCache(false);
+$("cache-tab").onclick = () => showCache(true);
+$("refresh-cache").onclick = scanCache;
+$("cache-query").oninput = $("cache-order").onchange = renderEntries;
+$("clear-cache-query").onclick = () => { $("cache-query").value = ""; renderEntries(); $("cache-query").focus(); };
+
 for (const [value, label] of Object.entries(labels)) {
   if (value !== "passed") $("filter").add(new Option(label, value));
 }
@@ -263,15 +472,13 @@ $("pause").onclick = () => {
   paused = !paused;
   $("pause").textContent = paused ? "Resume updates" : "Pause updates";
   if (!paused) return refresh();
-  clearTimeout(timer);
-  request?.abort();
-  request = null;
+  cancelRefresh();
   connection("Paused");
 };
 $("clear").onclick = () => { resetFilters(); renderGoals(); $("query").focus(); };
 $("query").oninput = $("filter").onchange = $("order").onchange = renderGoals;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(timer);
-  else if (!paused) refresh();
+  else if (!paused && !$("build-view").hidden) refresh();
 });
 refresh();
