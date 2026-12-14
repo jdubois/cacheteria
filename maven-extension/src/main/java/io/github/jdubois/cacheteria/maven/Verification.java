@@ -10,7 +10,7 @@ import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.component.configurator.expression.ExpressionEvaluationException;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 
-/** Opt-in, bounded verification profiles. Checkstyle and PMD also produce reports. */
+/** Bounded verification profiles. Checkstyle and PMD also produce reports. */
 final class Verification {
     private Verification() {}
 

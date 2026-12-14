@@ -43,6 +43,11 @@ so the Java test compiler bypassed the cache. Maven startup, resources, POM
 flattening and other work still ran. That's why **100% of lookups hitting**
 didn't mean an instant build: the one bypass wasn't counted in the hit rate.
 
+The study predates [default Kotlin caching](reference.md#supported-goals).
+On a repeat clean build today, both `bootui-engine kotlin:test-compile` and
+`bootui-engine compiler:testCompile` can hit. The figures above don't include
+those savings.
+
 ## Working in one checkout
 
 The developer sequence used one checkout per mode and a previously populated

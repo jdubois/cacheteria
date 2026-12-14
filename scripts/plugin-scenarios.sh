@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise opt-in rules with real plugins, not synthetic mojo descriptors.
+# Exercise default and opt-in rules with real plugins, not synthetic mojo descriptors.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/cacheteria-plugins.XXXXXX")
@@ -29,7 +29,7 @@ cat > pom.xml <<'EOF'
 </project>
 EOF
 printf 'package demo;\n\n/** Example. */\npublic class Example {}\n' > src/main/java/demo/Example.java
-checks=(clean enforcer:enforce spotless:check checkstyle:check pmd:check -Dcacheteria.checks=true)
+checks=(clean enforcer:enforce spotless:check checkstyle:check pmd:check)
 run "${checks[@]}" > cold.log 2>&1
 cp target/checkstyle-result.xml "$work/checkstyle.xml"
 cp target/pmd.xml "$work/pmd.xml"
@@ -40,6 +40,10 @@ cmp target/pmd.xml "$work/pmd.xml"
 test -s target/reports/pmd.html
 test -s target/spotless-index
 test -s target/checkstyle-checker.xml
+run "${checks[@]}" -Dcacheteria.checks=false > disabled.log 2>&1
+if grep -F '[cacheteria]' disabled.log | grep -F 'checks '; then exit 1; fi
+test -s target/checkstyle-result.xml
+test -s target/pmd.xml
 sed -i.bak 's/\[17,)/[999,)/' pom.xml
 if run "${checks[@]}" > version.log 2>&1; then exit 1; fi
 grep -q 'RequireJavaVersion' version.log
@@ -87,17 +91,28 @@ printf 'package demo\nclass K { fun n() = 7 }\n' > src/main/java/demo/K.kt
 printf 'package demo\nclass Expected { fun n() = 7 }\n' > src/test/java/demo/Expected.kt
 printf 'package demo; public class Main { public static void main(String[] args) { System.out.println(new K().n()); } }\n' > src/main/java/demo/Main.java
 printf 'package demo; class MainIT { @org.junit.jupiter.api.Test void check() { org.junit.jupiter.api.Assertions.assertEquals(new Expected().n(), new K().n()); } }\n' > src/test/java/demo/MainIT.java
-mixed=(clean verify -Dcacheteria.extended=true)
-run "${mixed[@]}" > cold.log 2>&1
-cp target/mixed-1-boot.jar target/mixed-1-shaded.jar target/failsafe-reports/failsafe-summary.xml "$work/"
-run "${mixed[@]}" > warm.log 2>&1
-for goal in kotlin:compile kotlin:test-compile compiler:compile compiler:testCompile shade:shade spring-boot:repackage failsafe:integration-test; do
-  grep -F "[cacheteria] HIT  mixed $goal " warm.log
+run clean verify > default-cold.log 2>&1
+cp -R target/classes "$work/main-classes"
+cp -R target/test-classes "$work/test-classes"
+cp target/mixed-1-boot.jar target/mixed-1-shaded.jar "$work/"
+run clean verify > default-warm.log 2>&1
+for goal in kotlin:compile kotlin:test-compile compiler:compile compiler:testCompile shade:shade spring-boot:repackage; do
+  grep -F "[cacheteria] HIT  mixed $goal " default-warm.log
 done
+diff -r "$work/main-classes" target/classes
+diff -r "$work/test-classes" target/test-classes
 cmp "$work/mixed-1-boot.jar" target/mixed-1-boot.jar
 cmp "$work/mixed-1-shaded.jar" target/mixed-1-shaded.jar
-cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
 test "$(java -jar target/mixed-1-boot.jar)" = 7
+if grep -E '\[cacheteria\].*mixed failsafe:integration-test' default-warm.log; then exit 1; fi
+test -s target/failsafe-reports/failsafe-summary.xml
+
+mixed=(clean verify -Dcacheteria.extended=true)
+run "${mixed[@]}" > cold.log 2>&1
+cp target/failsafe-reports/failsafe-summary.xml "$work/"
+run "${mixed[@]}" > warm.log 2>&1
+grep -F '[cacheteria] HIT  mixed failsafe:integration-test' warm.log
+cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
 printf 'package demo\nclass K { fun n() = 8 }\n' > src/main/java/demo/K.kt
 for attempt in 1 2; do
   if run "${mixed[@]}" > "fail-$attempt.log" 2>&1; then exit 1; fi
@@ -105,6 +120,12 @@ for attempt in 1 2; do
   grep -Fq 'could not store mixed failsafe:integration-test' "fail-$attempt.log"
   test "$(java -jar target/mixed-1-boot.jar)" = 8
 done
+
+sed -i.bak -e 's/<shadedArtifactAttached>true/<shadedArtifactAttached>false/' -e 's|<classifier>boot</classifier>||' pom.xml
+run clean package > replace.log 2>&1
+grep -F 'cache bypassed for mixed shade:shade' replace.log
+grep -F 'cache bypassed for mixed spring-boot:repackage' replace.log
+test "$(java -jar target/mixed-1.jar)" = 8
 
 mkdir -p "$work/quarkus/src/main/java/demo" "$work/quarkus/deployment"
 cd "$work/quarkus"
@@ -127,7 +148,11 @@ cat > pom.xml <<'EOF'
 EOF
 printf 'package demo; public class Example {}\n' > src/main/java/demo/Example.java
 printf 'io.quarkus.platform:quarkus-bom:3.33.3.1\n' > deployment/platform.lock
-fast=(clean package -Dcacheteria.extended=true -Dquarkus.package.jar.type=fast-jar -Dcacheteria.quarkusInputs=deployment)
+fast=(clean package -Dquarkus.package.jar.type=fast-jar -Dcacheteria.quarkusInputs=deployment)
+run "${fast[@]}" > default.log 2>&1
+if grep -E '\[cacheteria\].*fast quarkus:build' default.log; then exit 1; fi
+test -s target/quarkus-app/quarkus-run.jar
+fast+=(-Dcacheteria.extended=true)
 run "${fast[@]}" > cold.log 2>&1
 cp -R target/quarkus-app "$work/original-app"
 run "${fast[@]}" > warm.log 2>&1

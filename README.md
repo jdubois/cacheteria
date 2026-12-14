@@ -81,10 +81,13 @@ files are needed.
 
 ## Limitations
 
-Cacheteria supports **3.x** versions of Maven Compiler (`compile`, `testCompile`),
-Surefire (`test`) and JAR (`jar`, `test-jar`) by default. Maven runs other
-goals normally. Existing classes, coverage agents and custom toolchains can
-prevent reuse. See [supported goals and settings](docs/reference.md) and
-the [trust model](SECURITY.md).
+By default, Cacheteria supports Kotlin 2.x and Maven Compiler, Surefire and
+JAR 3.x. It also caches selected Enforcer, Spotless, Checkstyle and PMD checks
+and separate JARs attached by Shade or Spring Boot. Quarkus and Failsafe
+caching require explicit opt-in.
+
+Unsupported configurations run normally. Existing classes, coverage agents
+and custom toolchains can prevent reuse. See [supported goals and settings](docs/reference.md)
+and the [trust model](SECURITY.md).
 
 [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

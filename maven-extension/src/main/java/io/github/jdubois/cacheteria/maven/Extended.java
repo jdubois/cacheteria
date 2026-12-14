@@ -15,7 +15,7 @@ import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.component.configurator.expression.ExpressionEvaluationException;
 import org.w3c.dom.Element;
 
-/** Opt-in profiles with clean, disjoint output paths. Replacing the input JAR is not supported. */
+/** Kotlin compilation, packaging and integration-test rules. Replacing the input JAR is not supported. */
 final class Extended {
     private static final String KOTLIN_OUTPUT = Extended.class.getName() + ".kotlin:";
 
