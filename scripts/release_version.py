@@ -13,20 +13,16 @@ VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-SNAPSHOT)?")
 # and the GitHub Actions example refer to specific, older checkouts.
 CRATE = 'name = "cacheteria"\nversion = "{}"'
 EXTENSION = "<artifactId>cacheteria-maven-extension</artifactId>"
-FIXTURES = "<artifactId>cacheteria-testcontainers</artifactId>"
 JAR = "cacheteria-maven-extension-{}.jar"
 REFERENCES = {
     "engine/Cargo.toml": CRATE,
     "engine/Cargo.lock": CRATE,
     "maven-extension/pom.xml": EXTENSION + "\n  <version>{}</version>",
-    "testcontainers/pom.xml": FIXTURES + "\n  <version>{}</version>",
     "scripts/scenarios.sh": EXTENSION + "<version>{}</version>",
     "scripts/mvnd-scenarios.sh": JAR,
     "scripts/plugin-scenarios.sh": JAR,
-    "scripts/testcontainers.py": JAR,
     "README.md": JAR,
     "docs/README.md": EXTENSION + "\n    <version>{}</version>",
-    "docs/reference.md": FIXTURES + "\n  <version>{}</version>",
 }
 
 

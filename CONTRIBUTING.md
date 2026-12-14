@@ -57,7 +57,7 @@ versions does not establish support for every release or plugin.
 Run `python3 scripts/release_version.py` to check and print the current
 version. Use `--set X.Y.Z` to prepare a release or `--set X.Y.Z-SNAPSHOT`
 to start the next development cycle. The command updates the Rust manifest
-and lockfile, both Maven POMs, scenario scripts and current usage examples.
+and lockfile, the extension POM, scenario scripts and current usage examples.
 It does not commit, tag or publish anything. Historical reproduction guides
 and the pinned consumer workflow stay on their original revisions.
 
