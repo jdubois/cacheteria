@@ -162,7 +162,6 @@ public class CacheteriaClient {
     /** mvnd can reuse this singleton after a cancelled build or a build with no eligible goals. */
     synchronized void beginSession() {
         close();
-        analysis = null;
         hits.set(0);
         misses.set(0);
         bypassed.set(0);
@@ -281,11 +280,15 @@ public class CacheteriaClient {
         return r;
     }
 
-    /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
-    private boolean connect(Properties user, Properties sys) {
+    static Path runDirectory(Properties user, Properties sys) {
         String dir = prop(user, sys, "cacheteria.dir", System.getenv("CACHETERIA_DIR"));
         Path root = dir != null ? Path.of(dir) : Path.of(System.getProperty("user.home"), ".cache", "cacheteria");
-        Path socket = root.toAbsolutePath().resolve("run").resolve("daemon.sock");
+        return root.toAbsolutePath().resolve("run");
+    }
+
+    /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
+    private boolean connect(Properties user, Properties sys) {
+        Path socket = runDirectory(user, sys).resolve("daemon.sock");
         if (!Files.exists(socket)) {
             return false;
         }
@@ -420,6 +423,10 @@ public class CacheteriaClient {
     }
 
     public synchronized void close() {
+        if (analysis != null) {
+            analysis.close();
+            analysis = null;
+        }
         if (io != null) {
             io.shutdownNow();
             io = null;

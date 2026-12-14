@@ -93,7 +93,8 @@ With `-Dcacheteria.analyze=true`, the extension records each intercepted
 goal in a per-session concurrent queue, including normal Maven execution
 and failures. At session end it atomically replaces `cacheteria-analysis.json`
 in the top-level project's build directory. An I/O failure logs a warning
-without changing Maven's verdict. No report is sent to the engine.
+without changing Maven's verdict. The report file is independent of the
+[live event stream](#dashboard-events).
 
 `cacheteria analyze` reads the JSON file directly. Version 1 contains
 `elapsed_ns`, `failed` and a `goals` array. Each row has `module`, `goal`,
@@ -172,7 +173,7 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 | `m2/` | Shared read-only third-party release pool (flat Maven layout, dual 1.x/2.x tracking keys) |
 | `worktrees/` | Per-worktree local Maven overlays (`<id>/m2`), metadata and `.locks/<id>.lock` OS leases |
 | `tmp/` | Unique per-process staging files for atomic rename |
-| `run/` | Shared instance socket, lock and optional daemon log |
+| `run/` | Shared instance sockets, lock and optional daemon log |
 
 See [disk usage](storage.md) for measured blob, index and checkout sizes and
 [worktrees](worktrees.md) for the distinction between shared and private files.
@@ -279,7 +280,7 @@ without starting builds.
 - **Single instance:** an exclusive advisory lock on `run/daemon.lock` (holding the
   pid) is taken before binding. The kernel drops it when the process dies, so a
   crash leaves no stale lock; a leftover socket file is removed under the lock.
-- **Transport:** `run/daemon.sock`, a Unix domain socket (no TCP port) inside a
+- **Cache transport:** `run/daemon.sock`, a Unix domain socket inside a
   mode 0700 `run/` directory. Unix only; the Java client uses
   `UnixDomainSocketAddress`. Restores write below the requested `base`, so the
   socket must stay private to the owning user.
@@ -305,6 +306,36 @@ without starting builds.
 - **Selection:** the extension connects to `<store>/run/daemon.sock` when it
   exists (`-Dcacheteria.daemon=false` disables this) and otherwise spawns `serve`.
 
+### Dashboard events
+
+Unless `--no-dashboard` is set, the shared instance serves embedded assets
+and a read-only view on an OS-assigned IPv4 loopback port. It checks the
+HTTP Host and requires the per-instance random token from the URL fragment
+in `X-Cacheteria` for build data. `GET /builds/<id>` returns build summaries,
+the selected ID and that build's goals. ID `0` follows the latest active
+build. A browser that already has a completed trace sends its ID in
+`X-Cacheteria-Completed` to omit unchanged goals. There is no HTTP cache
+or control API. `serve` starts neither listener.
+
+After project discovery the extension checks for `run/live.sock` in the
+private runtime directory. One nonblocking, one-way Unix connection covers
+the entire Maven session, independent of `hello` and worker sockets.
+The extension sends UTF-8 JSON lines in this order:
+
+1. `project` (top-level artifact ID) and `worktree` (directory name).
+2. For each goal, a start with `id`, `module`, `goal`, `execution` and
+   `start_ns` relative to session observation, then a completion with the
+   same `id`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
+   Parallel starts and completions can interleave.
+3. `elapsed_ns` and `failed` from Maven at session end. A disconnect
+   before this event marks the trace interrupted, not failed.
+
+Live elapsed times are estimates until the extension reports measured
+durations. A partial write or I/O error drops observation without retrying
+or affecting cache operations. The dashboard has its own in-memory history
+and lock. [Retention limits](reference.md#live-dashboard) apply only to
+this view, not the optional JSON report.
+
 ## JSON-lines protocol
 
 Each UTF-8 request and response occupies one line. The extension serializes calls
@@ -321,7 +352,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
-| `status` (shared instance only) | none | `running`, `pid`, `dir`, uptime and counters |
+| `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses

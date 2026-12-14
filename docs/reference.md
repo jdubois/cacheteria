@@ -162,6 +162,35 @@ saved**. Concurrent builds receive separate summaries, not Maven verdicts.
 `mvnd` reuses the Maven JVM independently. Use the same extension settings;
 each Maven request resets connections, worktree state and counters.
 
+### Live dashboard
+
+Both `start` and `start --daemon` print a private **Dashboard** link.
+Open the entire link, including the part after `#`. `status` shows it
+again. The read-only page uses an available port on `127.0.0.1` and
+refreshes once a second while visible. No separate web app is needed.
+
+With the current extension enabled, builds appear after Maven reads the
+projects. **Follow latest** follows the newest running build, or the most
+recent build if none are running. Select a build or inspect a goal to stay
+on that build. The worktree label is a directory name, not a Git branch.
+Click a module to search for its goals, or a bar to see its
+[outcome and timing](performance.md#analyze-a-local-build). Parallel goals
+can overlap. **Pause updates** freezes the display, not Maven.
+
+Passed and failed reflect Maven's session result. **Interrupted** means the
+connection closed without a verdict; check the Maven log. The instance
+keeps up to 50 builds in memory, evicting finished builds first, and the
+latest 2,000 goals per build. Counts include earlier goals. Stopping the
+instance discards this history and expires the link. To keep a report,
+enable `-Dcacheteria.analyze=true` separately.
+
+Use `start --no-dashboard` (also works with `--daemon`) to run without the
+web listener or event stream. Restart to change this setting. A private
+`serve` process never starts a dashboard. `-Dcacheteria.daemon=false` or
+`-Dcacheteria.enabled=false` excludes that invocation from live reporting.
+If the dashboard can't start, caching still works; check the console or
+`run/daemon.log` for the reason.
+
 ## Immutable Maven repositories
 
 Set `CACHETERIA_IMMUTABLE_M2` only for a sealed repository snapshot or

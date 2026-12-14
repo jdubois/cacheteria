@@ -26,9 +26,7 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
         MavenProject root = session.getTopLevelProject();
         if (root != null) {
             client.projectName = root.getArtifactId();
-            if (Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.analyze", "false"))) {
-                client.analysis = new BuildAnalysis();
-            }
+            client.analysis = BuildAnalysis.open(session, root);
         }
         List<MavenProject> all = session.getAllProjects() != null ? session.getAllProjects() : session.getProjects();
         for (MavenProject p : all) {
@@ -47,12 +45,11 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
     public void afterSessionEnd(MavenSession session) {
         try {
             if (client.analysis != null) {
-                client.analysis.write(
+                client.analysis.finish(
                         Path.of(session.getTopLevelProject().getBuild().getDirectory()),
                         session.getResult().hasExceptions());
             }
         } finally {
-            client.analysis = null;
             client.finishSession();
         }
     }

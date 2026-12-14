@@ -86,7 +86,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         BuildAnalysis analysis = client.analysis;
         for (MojoExecution m : mojos) {
             Rule rule = Rule.of(m);
-            BuildAnalysis.Goal goal = analysis == null ? null : new BuildAnalysis.Goal();
+            BuildAnalysis.Goal goal = analysis == null
+                    ? null
+                    : analysis.begin(session.getCurrentProject().getArtifactId(), m);
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
                 if (!active || !client.enabled(session)) {
@@ -106,7 +108,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             } finally {
                 if (analysis != null) {
-                    analysis.record(session.getCurrentProject().getArtifactId(), m, goal);
+                    analysis.record(goal);
                 }
             }
         }

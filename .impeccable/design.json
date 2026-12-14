@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T08:01:38Z",
+  "title": "Design System: Cacheteria",
+  "extensions": {
+    "colorMeta": {
+      "teal": {"role":"primary","displayName":"Cache teal","tonalRamp":["oklch(15% .085 183)","oklch(26% .085 183)","oklch(38% .085 183)","oklch(49% .085 183)","oklch(61% .085 183)","oklch(72% .085 183)","oklch(84% .085 183)","oklch(95% .085 183)"]},
+      "selected": {"role":"primary","displayName":"Selected mint","tonalRamp":["oklch(15% .025 178)","oklch(26% .025 178)","oklch(38% .025 178)","oklch(49% .025 178)","oklch(61% .025 178)","oklch(72% .025 178)","oklch(84% .025 178)","oklch(95% .025 178)"]},
+      "hit-mark": {"role":"primary","displayName":"Hit mark","tonalRamp":["oklch(15% .099 180)","oklch(26% .099 180)","oklch(38% .099 180)","oklch(49% .099 180)","oklch(61% .099 180)","oklch(72% .099 180)","oklch(84% .099 180)","oklch(95% .099 180)"]},
+      "running": {"role":"secondary","displayName":"Running blue","tonalRamp":["oklch(15% .131 254)","oklch(26% .131 254)","oklch(38% .131 254)","oklch(49% .131 254)","oklch(61% .131 254)","oklch(72% .131 254)","oklch(84% .131 254)","oklch(95% .131 254)"]},
+      "running-mark": {"role":"secondary","displayName":"Running mark","tonalRamp":["oklch(15% .149 255)","oklch(26% .149 255)","oklch(38% .149 255)","oklch(49% .149 255)","oklch(61% .149 255)","oklch(72% .149 255)","oklch(84% .149 255)","oklch(95% .149 255)"]},
+      "miss": {"role":"secondary","displayName":"Miss amber","tonalRamp":["oklch(15% .124 52)","oklch(26% .124 52)","oklch(38% .124 52)","oklch(49% .124 52)","oklch(61% .124 52)","oklch(72% .124 52)","oklch(84% .124 52)","oklch(95% .124 52)"]},
+      "miss-mark": {"role":"secondary","displayName":"Miss mark","tonalRamp":["oklch(15% .151 56)","oklch(26% .151 56)","oklch(38% .151 56)","oklch(49% .151 56)","oklch(61% .151 56)","oklch(72% .151 56)","oklch(84% .151 56)","oklch(95% .151 56)"]},
+      "failed": {"role":"secondary","displayName":"Failure red","tonalRamp":["oklch(15% .154 23)","oklch(26% .154 23)","oklch(38% .154 23)","oklch(49% .154 23)","oklch(61% .154 23)","oklch(72% .154 23)","oklch(84% .154 23)","oklch(95% .154 23)"]},
+      "failed-mark": {"role":"secondary","displayName":"Failure mark","tonalRamp":["oklch(15% .17 22)","oklch(26% .17 22)","oklch(38% .17 22)","oklch(49% .17 22)","oklch(61% .17 22)","oklch(72% .17 22)","oklch(84% .17 22)","oklch(95% .17 22)"]},
+      "ink": {"role":"neutral","displayName":"Navy ink","tonalRamp":["oklch(15% .049 254)","oklch(26% .049 254)","oklch(38% .049 254)","oklch(49% .049 254)","oklch(61% .049 254)","oklch(72% .049 254)","oklch(84% .049 254)","oklch(95% .049 254)"]},
+      "muted": {"role":"neutral","displayName":"Slate","tonalRamp":["oklch(15% .042 252)","oklch(26% .042 252)","oklch(38% .042 252)","oklch(49% .042 252)","oklch(61% .042 252)","oklch(72% .042 252)","oklch(84% .042 252)","oklch(95% .042 252)"]},
+      "other-mark": {"role":"neutral","displayName":"Not cached mark","tonalRamp":["oklch(15% .038 251)","oklch(26% .038 251)","oklch(38% .038 251)","oklch(49% .038 251)","oklch(61% .038 251)","oklch(72% .038 251)","oklch(84% .038 251)","oklch(95% .038 251)"]},
+      "line": {"role":"neutral","displayName":"Blue-gray rule","tonalRamp":["oklch(15% .015 242)","oklch(26% .015 242)","oklch(38% .015 242)","oklch(49% .015 242)","oklch(61% .015 242)","oklch(72% .015 242)","oklch(84% .015 242)","oklch(95% .015 242)"]},
+      "paper": {"role":"neutral","displayName":"Cool paper","tonalRamp":["oklch(15% .004 236)","oklch(26% .004 236)","oklch(38% .004 236)","oklch(49% .004 236)","oklch(61% .004 236)","oklch(72% .004 236)","oklch(84% .004 236)","oklch(95% .004 236)"]},
+      "white": {"role":"neutral","displayName":"Workspace white","tonalRamp":["oklch(15% 0 0)","oklch(26% 0 0)","oklch(38% 0 0)","oklch(49% 0 0)","oklch(61% 0 0)","oklch(72% 0 0)","oklch(84% 0 0)","oklch(95% 0 0)"]}
+    },
+    "typographyMeta": {
+      "headline": {"displayName":"Headline","purpose":"Project and elapsed clock; 1.3rem on narrow screens."},
+      "title": {"displayName":"Section title","purpose":"Builds, module timeline and goals."},
+      "body": {"displayName":"Body","purpose":"Base size and empty-session guidance."},
+      "detail": {"displayName":"Detail","purpose":"Checkout metadata, elapsed caption and fields."},
+      "label": {"displayName":"Label","purpose":"Outcomes, build groups and text actions."}
+    },
+    "shadows": [
+      {"name":"bar-edge","value":"inset -1px 0 white","purpose":"Separate consecutive goals without lifting the bars."}
+    ],
+    "motion": [
+      {"name":"button","value":"background-color .16s, color .16s","purpose":"Button state changes unless reduced motion is requested."},
+      {"name":"spin","value":"1.2s linear infinite","purpose":"Running status ring only; static under reduced motion."}
+    ],
+    "breakpoints": [
+      {"name":"compact-columns","value":"68rem"},
+      {"name":"stacked-builds","value":"55rem"},
+      {"name":"two-line-goals","value":"38rem"}
+    ]
+  },
+  "components": [
+    {
+      "name":"Pause updates","kind":"button","refersTo":"pause",
+      "description":"Suspend dashboard updates, not the Maven build.",
+      "html":"<div class=\"ds-header\"><button class=\"ds-pause\">Pause updates</button></div>",
+      "css":".ds-header{background:var(--ink,#182b42);padding:.95rem 1.5rem}.ds-pause{font:.82rem/1.5 system-ui,sans-serif;color:white;background:none;border:1px solid #708199;border-radius:6px;padding:.4rem .75rem;cursor:pointer;transition:background-color .16s,color .16s}.ds-pause:hover,.ds-pause:focus-visible{background:#344961}.ds-pause:focus-visible{outline:2px solid white;outline-offset:-2px}.ds-pause:disabled{opacity:.6;cursor:default}@media(prefers-reduced-motion:reduce){.ds-pause{transition:none}}"
+    },
+    {
+      "name":"Follow latest","kind":"button","refersTo":"action",
+      "description":"A check indicates automatic build selection.",
+      "html":"<button class=\"ds-action\" aria-pressed=\"true\">Follow latest</button>",
+      "css":".ds-action{font:600 .84rem/1.5 system-ui,sans-serif;color:var(--teal,#006b60);padding:.35rem;border:0;background:none;cursor:pointer}.ds-action[aria-pressed=true]::before{content:'✓ '}.ds-action:hover{text-decoration:underline}.ds-action:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}"
+    },
+    {
+      "name":"Worktree row","kind":"nav","refersTo":"build",
+      "description":"Current checkout with build state, project, number and elapsed time.",
+      "html":"<button class=\"ds-build\" aria-current=\"true\"><span><strong>main</strong><span class=\"ds-passed\">Passed</span></span><span><span>api · #2</span><span>2.31 s</span></span></button>",
+      "css":".ds-build{width:100%;padding:.95rem 1.4rem;color:var(--ink,#182b42);background:var(--paper,#f5f8fa);border:0;border-block:1px solid transparent;font:.95rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color .16s,color .16s}.ds-build>span{display:flex;align-items:center;justify-content:space-between;gap:.6rem}.ds-build>span+span{margin-top:.25rem;font-size:.85rem;color:var(--muted,#51647a)}.ds-passed{display:flex;align-items:center;gap:.4rem;font:600 .84rem/1.5 system-ui,sans-serif;color:var(--teal,#006b60)}.ds-passed::before{content:'';width:.55rem;height:.55rem;border-radius:50%;background:#008272}.ds-build:hover{background:#e9eff4}.ds-build[aria-current=true]{background:var(--selected,#dcf3ed);border-color:#b7e2d8}.ds-build:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}@media(prefers-reduced-motion:reduce){.ds-build{transition:none}}"
+    },
+    {
+      "name":"Goal search","kind":"input","refersTo":"search",
+      "description":"Find a module, goal or execution in the selected build.",
+      "html":"<label class=\"ds-search\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"10\" cy=\"10\" r=\"7\"/><path d=\"m15 15 6 6\"/></svg><input type=\"search\" aria-label=\"Find module or goal\" placeholder=\"Find module or goal\"></label>",
+      "css":".ds-search{position:relative;display:inline-block;max-width:100%}.ds-search svg{position:absolute;top:.65rem;left:.65rem;width:1.1rem;height:1.1rem;stroke:var(--muted,#51647a);stroke-width:1.8;stroke-linecap:round;fill:none}.ds-search input{font:.85rem/1.5 system-ui,sans-serif;color:var(--ink,#182b42);background:white;border:1px solid #b7c5d2;border-radius:6px;width:13rem;max-width:100%;height:2.4rem;padding:0 .6rem 0 2.1rem}.ds-search input::placeholder{color:var(--muted,#51647a);opacity:1}.ds-search input:hover{border-color:var(--muted,#51647a)}.ds-search input:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}"
+    },
+    {
+      "name":"Goal order","kind":"input","refersTo":"select",
+      "description":"Native sort control beside search and the outcome filter.",
+      "html":"<select class=\"ds-order\" aria-label=\"Sort goals\"><option>Start time</option><option>Slowest first</option></select>",
+      "css":".ds-order{font:.85rem/1.5 system-ui,sans-serif;color:var(--ink,#182b42);background:white;border:1px solid #b7c5d2;border-radius:6px;height:2.4rem;padding:0 .6rem;cursor:pointer}.ds-order:hover{border-color:var(--muted,#51647a)}.ds-order:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}"
+    },
+    {
+      "name":"Hit","kind":"chip","refersTo":"status-hit",
+      "description":"Text and a solid dot identify a restored goal.",
+      "html":"<span class=\"ds-hit\">Hit</span>",
+      "css":".ds-hit{display:inline-flex;align-items:center;gap:.4rem;font:600 .84rem/1.5 system-ui,sans-serif;color:var(--teal,#006b60)}.ds-hit::before{content:'';width:.55rem;height:.55rem;border-radius:50%;background:#008272}"
+    },
+    {
+      "name":"Running","kind":"chip","refersTo":"status-running",
+      "description":"A labeled open ring identifies work still in progress.",
+      "html":"<span class=\"ds-running\">Running</span>",
+      "css":".ds-running{display:inline-flex;align-items:center;gap:.4rem;font:600 .84rem/1.5 system-ui,sans-serif;color:#1d5da4}.ds-running::before{content:'';box-sizing:border-box;width:.55rem;height:.55rem;border-radius:50%;border:2px solid #347bd0;border-top-color:transparent;animation:ds-spin 1.2s linear infinite}@keyframes ds-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.ds-running::before{animation:none}}"
+    },
+    {
+      "name":"Module lane","kind":"custom","refersTo":"bar-hit",
+      "description":"A hit on a shared time scale. The outline links a bar to the expanded row.",
+      "html":"<div class=\"ds-track\"><button class=\"ds-bar\" aria-pressed=\"false\" aria-label=\"api · compiler:compile · Hit · 52 ms\"></button></div>",
+      "css":".ds-track{position:relative;height:2.35rem;border-right:1px solid var(--line,#d5dfe7);background:linear-gradient(to right,var(--line,#d5dfe7) 1px,transparent 1px) 0 0/25% 100%}.ds-bar{position:absolute;left:25%;width:50%;min-width:3px;height:100%;padding:0;border:0;background:none;cursor:pointer}.ds-bar::before{content:'';position:absolute;inset:23% 0;background:#008272;border-radius:3px;box-shadow:inset -1px 0 white}.ds-bar:is(:hover,:focus-visible,[aria-pressed=true]){outline:none;z-index:1}.ds-bar:is(:hover,:focus-visible,[aria-pressed=true])::before{outline:2px solid var(--ink,#182b42);outline-offset:1px}"
+    },
+    {
+      "name":"Goal row","kind":"custom","refersTo":"goal",
+      "description":"Module, goal, outcome and right-aligned duration with a disclosure chevron.",
+      "html":"<div class=\"ds-entry\"><button class=\"ds-goal\" aria-expanded=\"false\"><span>api</span><strong>compiler:compile</strong><span class=\"ds-outcome\">Hit</span><span>52 ms</span><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m9 6 6 6-6 6\"/></svg></button></div>",
+      "css":".ds-entry{border-bottom:1px solid var(--line,#d5dfe7);container-type:inline-size}.ds-entry:has([aria-expanded=true]){background:#eff8f6}.ds-goal{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) 8rem 6rem 1rem;align-items:center;gap:.7rem;width:100%;padding:.77rem .7rem;text-align:left;font:.88rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;color:var(--ink,#182b42);background:none;border:0;cursor:pointer;transition:background-color .16s,color .16s}.ds-goal strong{font-weight:550}.ds-goal span:last-of-type{text-align:right}.ds-outcome{display:flex;align-items:center;gap:.4rem;color:var(--teal,#006b60);font-size:.84rem;font-weight:600}.ds-outcome::before{content:'';width:.55rem;height:.55rem;border-radius:50%;background:#008272}.ds-goal svg{width:1.1rem;height:1.1rem;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}.ds-goal[aria-expanded=true] svg{transform:rotate(90deg)}.ds-goal:hover{background:#e9eff4}.ds-goal:focus-visible{outline:2px solid #1766bc;outline-offset:-2px}@container(max-width:38rem){.ds-goal{grid-template-columns:minmax(0,1fr) auto 1rem;gap:.45rem;padding:.85rem .3rem}.ds-goal strong{grid-area:1/1}.ds-goal span:last-of-type{grid-area:1/2}.ds-goal svg{grid-area:1/3/3/4}.ds-goal span:first-child{font-size:.8rem;color:var(--muted,#51647a)}.ds-outcome{justify-self:end}}@media(prefers-reduced-motion:reduce){.ds-goal{transition:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Build Workbench",
+    "overview": "The checkout list stays beside the trace so developers can watch concurrent builds without losing the one they are inspecting. The selected project and its elapsed time carry equal weight.\n\nRuled lanes show which modules ran together. The searchable ledger beneath them explains each goal in place, leaving the timeline available for comparison.",
+    "keyCharacteristics": [
+      "A cool worktree rail beside a white trace.",
+      "One elapsed-time scale across modules.",
+      "Labeled outcomes and inline decisions."
+    ],
+    "rules": [
+      {"name":"The Labeled Outcome Rule","body":"Pair marks with words in the legend and rows. A miss is not a failure, and a hit is not a fresh execution.","section":"colors"},
+      {"name":"The Steady Clock Rule","body":"Right-align elapsed time and durations so changing digits keep their place.","section":"typography"}
+    ],
+    "dos": [
+      "Do keep the timeline on the full trace scale while filtering the ledger.",
+      "Do distinguish whole-build counts from the goals available to inspect."
+    ],
+    "donts": [
+      "Don't replace comparable lanes with a grid of metric cards.",
+      "Don't present measured durations as time saved."
+    ]
+  }
+}

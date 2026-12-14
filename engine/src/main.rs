@@ -27,6 +27,9 @@ struct Cli {
 enum Cmd {
     /// Run the shared instance that Maven builds connect to (foreground, live console output)
     Start {
+        /// Disable the read-only, loopback build dashboard
+        #[arg(long)]
+        no_dashboard: bool,
         /// Detach and run in the background, logging to <dir>/run/daemon.log
         #[arg(long)]
         daemon: bool,
@@ -111,17 +114,19 @@ fn start(
     verbose: bool,
     status_interval: u64,
     daemon_child: bool,
+    no_dashboard: bool,
 ) -> Result<()> {
     // Absolute, so the instance keeps working regardless of its working directory.
     let root = std::path::absolute(root)?;
     if daemon {
-        cacheteria::daemon::spawn_detached(&root, status_interval, verbose)
+        cacheteria::daemon::spawn_detached(&root, status_interval, verbose, no_dashboard)
     } else {
         cacheteria::daemon::run(
             root,
             Duration::from_secs(status_interval),
             verbose,
             daemon_child,
+            no_dashboard,
         )
     }
 }
@@ -141,7 +146,7 @@ fn status(root: PathBuf) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn start(_: PathBuf, _: bool, _: bool, _: u64, _: bool) -> Result<()> {
+fn start(_: PathBuf, _: bool, _: bool, _: u64, _: bool, _: bool) -> Result<()> {
     bail!("start requires a Unix platform; Maven falls back to a private `serve` process")
 }
 
@@ -161,6 +166,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Start {
             daemon,
+            no_dashboard,
             verbose,
             status_interval,
             daemon_child,
@@ -170,6 +176,7 @@ fn main() -> Result<()> {
             verbose,
             status_interval.unwrap_or(if verbose { 10 } else { 0 }),
             daemon_child,
+            no_dashboard,
         ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),

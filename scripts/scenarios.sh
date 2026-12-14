@@ -466,7 +466,7 @@ if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted g
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
-"$CACHETERIA_BIN" start --daemon
+"$CACHETERIA_BIN" start --daemon | grep -v '^Dashboard:'
 trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
 build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
 status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
@@ -475,6 +475,23 @@ check "Maven connected to the running instance" $status
 # reusing all 12 compiles + 6 jars + core Surefire (19 hits); second `-T 2` build hits all 24 steps.
 build "$WORK/wt2" 19 "first -T 2 verify through shared instance" -T 2
 build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
+# The dashboard observes the whole Maven session, not only successful cache requests.
+python3 - "$CACHETERIA_BIN" <<'PY'
+import json, subprocess, sys, urllib.request
+status = subprocess.check_output([sys.argv[1], "status"], text=True)
+url = next(line.split()[1] for line in status.splitlines() if line.startswith("Dashboard:"))
+base, key = url.split("#")
+request = urllib.request.Request(base + "builds/0", headers={"X-Cacheteria": key})
+with urllib.request.urlopen(request, timeout=5) as response:
+    data = json.load(response)
+assert len(data["builds"]) == 3
+latest = data["builds"][0]
+assert latest["state"] == "passed" and latest["worktree"] == "wt2"
+assert latest["counts"]["hit"] == 24
+assert any(g["outcome"] == "unsupported" and g["goal"] == "clean:clean" for g in data["goals"])
+assert all(g["start_ns"] + g["duration_ns"] <= latest["elapsed_ns"] for g in data["goals"])
+PY
+test ! -e "$WORK/wt2/target/cacheteria-analysis.json"
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
 "$CACHETERIA_BIN" stop

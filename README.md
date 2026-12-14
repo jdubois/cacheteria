@@ -14,7 +14,7 @@ its own installs and `target/` while sharing verified third-party releases
 and matching build results.
 
 [Try two builds](#quick-start) · [Set up worktrees](docs/worktrees.md) ·
-[Analyze your build](#analyze-your-build)
+[Watch live builds](#watch-live-builds) · [Analyze your build](#analyze-your-build)
 
 ## When does it help?
 
@@ -83,12 +83,40 @@ the second restores them (`HIT`). The file count can vary:
 [cacheteria] 4 hits, 0 misses (100% hit rate), 28 files restored
 ```
 
-## Analyze your build
+## Watch live builds
 
-The second trial build recorded a local report. Read it in the terminal and
-optionally export a self-contained HTML page:
+On Unix, `cacheteria start` and `cacheteria start --daemon` include a
+**live dashboard**. Try it with the same temporary store and extension
+from the quick start:
 
 ```sh
+"$CACHETERIA_BIN" --dir "$demo/cache" start --daemon
+# Open the printed Dashboard link, then run:
+cached_mvn -f maven-extension/pom.xml clean verify
+```
+
+Select a worktree to follow its build. Click a bar in the module timeline
+to see which goal ran, how long it took and why Cacheteria reused it or
+ran it again. **Slowest first** helps you find expensive misses and
+unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
+
+```sh
+"$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again
+"$CACHETERIA_BIN" --dir "$demo/cache" stop    # Discard live history, keep the cache
+```
+
+The [dashboard](docs/reference.md#live-dashboard) is read-only and listens
+only on this machine. Use `start --no-dashboard` to disable it. Ordinary
+Maven builds don't start a web server.
+
+## Analyze your build
+
+For a report you can keep after the shared instance stops, use
+`-Dcacheteria.analyze=true`. The second quick-start build recorded one.
+If you ran `clean` since then, run that build again before reading it:
+
+```sh
+cached_mvn -f maven-extension/pom.xml -Dcacheteria.analyze=true clean verify
 "$CACHETERIA_BIN" analyze maven-extension/target/cacheteria-analysis.json --html "$demo/build.html"
 ```
 

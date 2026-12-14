@@ -8,6 +8,7 @@ and [enable the extension](#enable-the-extension).
 |---|---|
 | See what gets copied into `target/` | [Classes, reports and JARs](#what-files-does-cacheteria-restore) |
 | Give each AI agent its own checkout and Maven installs | [Agents and Git worktrees](worktrees.md) |
+| Watch concurrent builds and inspect individual goals | [Live dashboard](reference.md#live-dashboard) |
 | Find slow goals, misses and bypasses | [Analyze a local build](performance.md#analyze-a-local-build) |
 | Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) |
 | Inspect the store, estimate overhead or reclaim space | [Disk usage](storage.md) |
