@@ -112,6 +112,13 @@ Ruled lanes show which modules ran together. The searchable ledger beneath them 
 - One elapsed-time scale across modules.
 - Labeled outcomes and inline decisions.
 
+## Logo
+
+The open C is the handle of a smiling mug. Use [teal and navy](engine/assets/cacheteria.svg)
+on light backgrounds and [mint and white](engine/assets/cacheteria-dark.svg) on dark
+backgrounds. Keep the same silhouette and smile in both. The face is part of the
+logo, not a build status indicator.
+
 ## Colors
 
 ### Primary

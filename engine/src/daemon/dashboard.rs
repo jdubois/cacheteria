@@ -324,6 +324,16 @@ fn respond(mut stream: TcpStream, host: &str, token: &str, history: &Mutex<Histo
             ("403 Forbidden", "text/plain", "Forbidden")
         }
         Some("/") => ("200 OK", "text/html", include_str!("dashboard.html")),
+        Some("/cacheteria.svg") => (
+            "200 OK",
+            "image/svg+xml",
+            include_str!("../../assets/cacheteria.svg"),
+        ),
+        Some("/cacheteria-dark.svg") => (
+            "200 OK",
+            "image/svg+xml",
+            include_str!("../../assets/cacheteria-dark.svg"),
+        ),
         Some("/dashboard.css") => ("200 OK", "text/css", include_str!("dashboard.css")),
         Some("/dashboard.js") => ("200 OK", "text/javascript", include_str!("dashboard.js")),
         Some(path)

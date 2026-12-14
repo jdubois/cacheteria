@@ -104,7 +104,8 @@ impl Report {
 <title>Cacheteria build analysis</title>
 <style>
 body{{margin:clamp(1rem,5vw,4rem) auto;padding:0 1rem;max-width:72rem;color:#182b42;font:1rem/1.5 system-ui,sans-serif}}
-h1{{font-size:clamp(1.5rem,4vw,2.3rem);margin:0;letter-spacing:-.03em}}
+h1{{display:flex;align-items:center;gap:.45em;font-size:clamp(1.5rem,4vw,2.3rem);margin:0;letter-spacing:-.03em}}
+h1 svg{{width:1.5em;flex:none}}
 p{{max-width:72ch;color:#465a70}}strong{{color:#006b60}}
 table{{width:100%;border-collapse:collapse;text-align:left;font-size:.93rem}}
 caption{{text-align:left;font-weight:650;padding:1rem 0 .5rem}}
@@ -121,9 +122,10 @@ td:nth-child(3),td:last-child{{grid-column:1/-1}}
 }}
 @media print{{tr{{break-inside:avoid}}th{{color:#182b42}}}}
 </style>
-<h1>Cacheteria build analysis</h1><p><strong>{}</strong></p><p>{}</p><p>{NOTE}</p>
+<h1>{}Cacheteria build analysis</h1><p><strong>{}</strong></p><p>{}</p><p>{NOTE}</p>
 <table><caption>Goals by duration, slowest first</caption>
 <thead><tr><th>Time</th><th>Module and goal</th><th>Outcome</th><th>Why</th></tr></thead><tbody>"#,
+            include_str!("../assets/cacheteria.svg"),
             self.summary(),
             self.breakdown()
         );

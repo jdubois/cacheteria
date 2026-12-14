@@ -175,7 +175,15 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
         .unwrap()
         .split_once("/#")
         .unwrap();
-    assert!(get(host, "/", "").1.contains("Module timeline"));
+    let page = get(host, "/", "").1;
+    assert!(page.contains("Module timeline"));
+    for path in ["/cacheteria.svg", "/cacheteria-dark.svg"] {
+        assert!(page.contains(path));
+        let (headers, logo) = get(host, path, "");
+        assert!(headers.contains("200 OK"));
+        assert!(headers.contains("Content-Type: image/svg+xml"));
+        assert!(logo.starts_with("<svg"));
+    }
     assert!(get(host, "/builds/0", "").0.contains("404"));
     let snapshot = || -> Value { serde_json::from_str(&get(host, "/builds/1", key).1).unwrap() };
     let open = |worktree: &str| {

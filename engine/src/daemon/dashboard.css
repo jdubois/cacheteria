@@ -24,7 +24,7 @@ header, .heading, .title, .subtitle, .identity, .build-line, #legend, .status, #
 }
 header { padding: .95rem 1.5rem; background: var(--ink); color: white }
 header strong { font-size: 1.22rem; letter-spacing: -.035em }
-.brand { width: 2rem; height: 2rem; color: #6ce0c4; stroke-width: 3.4; stroke-linecap: square }
+.brand { width: 2.4rem; aspect-ratio: 96 / 80; flex: none }
 #connection { margin-left: auto; font-size: .84rem; gap: .45rem }
 #connection::before, .key::before, .status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--mark, #8394a5); flex: none }
 #connection.live { --mark: #6ce0c4 }
@@ -138,7 +138,7 @@ select:hover, input:hover { border-color: var(--muted) }
   :root { --label: 5.8rem }
   header { padding: .75rem; gap: .35rem; flex-wrap: wrap }
   header strong { font-size: 1rem }
-  .brand { width: 1.6rem }
+  .brand { width: 2rem }
   #pause, #connection { font-size: .75rem }
   #pause { padding: .45rem; margin-left: .15rem }
   h1, .clock strong { font-size: 1.3rem }
