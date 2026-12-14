@@ -163,6 +163,73 @@ fn get(host: &str, path: &str, key: &str) -> (String, String) {
 }
 
 #[test]
+fn dashboard_lists_saved_outputs_without_counting_shared_blobs_twice_or_touching_entries() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let _fg = Foreground::start(dir, &[]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let (host, token) = status["dashboard"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    assert!(get(host, "/cache", "").0.contains("404"));
+    let scan = || -> Value {
+        let (headers, body) = get(host, "/cache", token);
+        assert!(headers.contains("200 OK") && headers.contains("Cache-Control: no-store"));
+        serde_json::from_str(&body).unwrap()
+    };
+    assert_eq!(scan()["entries"], json!([]));
+
+    let mut client = Client::connect(dir);
+    let a = worktree();
+    let b = worktree();
+    fs::write(b.path().join("src/A.java"), "class A { /* changed */ }").unwrap();
+    let first = client.build(a.path(), "same");
+    let second = client.build(b.path(), "same");
+    assert_ne!(first["key"], second["key"]);
+    let key = first["key"].as_str().unwrap();
+    let manifest = dir.join(format!("ac/{}/{key}.json", &key[..2]));
+    fs::File::open(&manifest)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let before = manifest.metadata().unwrap().modified().unwrap();
+    fs::create_dir_all(dir.join("m2")).unwrap();
+    fs::write(dir.join("m2/shared.jar"), "shared").unwrap();
+    fs::create_dir_all(dir.join("worktrees/tree/m2")).unwrap();
+    fs::write(dir.join("worktrees/tree/m2/local.jar"), "local").unwrap();
+    fs::write(dir.join("ac/broken.json"), "{").unwrap();
+    let data = scan();
+    assert_eq!(data["skipped"], 1);
+    assert_eq!(data["blobs"], 1);
+    assert_eq!(data["pool_bytes"], 6);
+    assert_eq!(data["overlays"], 1);
+    assert_eq!(data["worktree_bytes"], 5);
+    let store = cacheteria::store::Store::open(dir.into()).unwrap();
+    assert_eq!(
+        data["output_bytes"],
+        cacheteria::store::dir_size(&dir.join("cas"))
+    );
+    assert_eq!(
+        data["output_bytes"].as_u64().unwrap() + data["metadata_bytes"].as_u64().unwrap(),
+        store.stats().unwrap().2
+    );
+    let entries = data["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.contains(&json!({"key":key, "id":ID, "files":1, "bytes":4})));
+    let path = format!("/cache/{key}");
+    assert!(get(host, &path, "").0.contains("404"));
+    let files: Value = serde_json::from_str(&get(host, &path, token).1).unwrap();
+    assert_eq!(files, json!([{"path":"target/classes/A.class","size":4}]));
+    assert_eq!(manifest.metadata().unwrap().modified().unwrap(), before);
+    fs::remove_file(manifest).unwrap();
+    assert!(get(host, &path, token).0.contains("404"));
+}
+
+#[test]
 fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path();

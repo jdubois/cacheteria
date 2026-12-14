@@ -172,8 +172,8 @@ each Maven request resets connections, worktree state and counters.
 
 Both `start` and `start --daemon` print a private **Dashboard** link.
 Open the entire link, including the part after `#`. `status` shows it
-again. The read-only page uses an available port on `127.0.0.1` and
-refreshes once a second while visible. No separate web app is needed.
+again. The read-only page uses an available port on `127.0.0.1`. No
+separate web app is needed. **Builds** refreshes once a second while visible.
 
 With the current extension enabled, builds appear after Maven reads the
 projects. **Follow latest** follows the newest running build, or the most
@@ -189,6 +189,21 @@ keeps up to 50 builds in memory, evicting finished builds first, and the
 latest 2,000 goals per build. Counts include earlier goals. Stopping the
 instance discards this history and expires the link. To keep a report,
 enable `-Dcacheteria.analyze=true` separately.
+
+**Cache** reads the local store when you open it or select **Refresh**.
+It includes results from earlier sessions and other worktrees, not just
+the selected build. Search by module, goal, execution or key. Each entry
+is one saved result for a particular set of inputs. Expand it to see
+the key, module-relative paths and original file sizes. Some checks save
+a result without output files.
+
+**Storage** counts each stored output once, after compression where used.
+It also shows metadata and indexes, shared Maven dependencies and private
+worktree repositories. These are file lengths, not allocated disk blocks.
+Logs, temporary files and checkout `target/` directories are excluded.
+Entry sizes can add up to more than stored outputs because multiple
+entries can use the same files. The snapshot does not verify that files
+can still be restored. Refresh if a build or cleanup changed the store.
 
 Use `start --no-dashboard` (also works with `--daemon`) to run without the
 web listener or event stream. Restart to change this setting. A private

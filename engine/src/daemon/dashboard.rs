@@ -1,5 +1,6 @@
 //! Read-only browser view. Neither listener shares a lock or transport with cache operations.
 use super::run_dir;
+use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -7,10 +8,12 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod inventory;
 
 const BUILDS: usize = 50;
 const GOALS: usize = 2000;
@@ -235,8 +238,8 @@ fn observe(stream: UnixStream, history: &Mutex<History>) -> Result<()> {
     }
 }
 
-pub(super) fn start(root: &Path, disabled: bool) -> Result<Option<Dashboard>> {
-    let socket = run_dir(root).join("live.sock");
+pub(super) fn start(store: &Store, disabled: bool) -> Result<Option<Dashboard>> {
+    let socket = run_dir(&store.root).join("live.sock");
     match fs::remove_file(&socket) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -257,14 +260,16 @@ pub(super) fn start(root: &Path, disabled: bool) -> Result<Option<Dashboard>> {
     };
     let history = Arc::new(Mutex::new(History::default()));
     let view = history.clone();
+    let store = store.clone();
     thread::Builder::new()
         .name("dashboard-http".into())
         .spawn(move || {
+            let mut scan = None;
             for stream in http.incoming() {
                 match stream {
                     Ok(stream) => {
                         // A browser may cancel requests during navigation.
-                        let _ = respond(stream, &host, &token, &view);
+                        let _ = respond(stream, &host, &token, &view, &store, &mut scan);
                     }
                     Err(e) => eprintln!("cacheteria: dashboard accept failed: {e}"),
                 }
@@ -292,7 +297,14 @@ pub(super) fn start(root: &Path, disabled: bool) -> Result<Option<Dashboard>> {
     Ok(Some(dashboard))
 }
 
-fn respond(mut stream: TcpStream, host: &str, token: &str, history: &Mutex<History>) -> Result<()> {
+fn respond(
+    mut stream: TcpStream,
+    host: &str,
+    token: &str,
+    history: &Mutex<History>,
+    store: &Store,
+    scan: &mut Option<thread::JoinHandle<()>>,
+) -> Result<()> {
     let timeout = Duration::from_secs(2);
     stream.set_write_timeout(Some(timeout))?;
     let deadline = Instant::now() + timeout;
@@ -326,11 +338,53 @@ fn respond(mut stream: TcpStream, host: &str, token: &str, history: &Mutex<Histo
         Some("/") => ("200 OK", "text/html", include_str!("dashboard.html")),
         Some("/dashboard.css") => ("200 OK", "text/css", include_str!("dashboard.css")),
         Some("/dashboard.js") => ("200 OK", "text/javascript", include_str!("dashboard.js")),
+        _ if header("x-cacheteria") != Some(token.as_bytes()) => {
+            ("404 Not Found", "text/plain", "Not found")
+        }
+        Some("/cache") => {
+            // Only one disk walk at a time, off the listener so live traces stay responsive.
+            if scan.as_ref().is_some_and(|worker| !worker.is_finished()) {
+                return send(
+                    stream,
+                    "503 Service Unavailable",
+                    "text/plain",
+                    "Scan in progress",
+                );
+            }
+            let store = store.clone();
+            *scan = Some(
+                thread::Builder::new()
+                    .name("dashboard-cache".into())
+                    .spawn(move || match inventory::scan(&store) {
+                        Ok(body) => {
+                            let _ = send(stream, "200 OK", "application/json", &body);
+                        }
+                        Err(e) => {
+                            eprintln!("cacheteria: dashboard scan failed: {e:#}");
+                            let _ = send(
+                                stream,
+                                "500 Internal Server Error",
+                                "text/plain",
+                                "Scan failed",
+                            );
+                        }
+                    })?,
+            );
+            return Ok(());
+        }
+        Some(path) if let Some(key) = path.strip_prefix("/cache/") => {
+            match inventory::outputs(store, key) {
+                Ok(files) => {
+                    data = files;
+                    ("200 OK", "application/json", data.as_str())
+                }
+                Err(_) => ("404 Not Found", "text/plain", "Entry unavailable"),
+            }
+        }
         Some(path)
             if let Some(id) = path
                 .strip_prefix("/builds/")
-                .and_then(|s| s.parse::<u64>().ok())
-                && header("x-cacheteria") == Some(token.as_bytes()) =>
+                .and_then(|s| s.parse::<u64>().ok()) =>
         {
             let completed =
                 header("x-cacheteria-completed").and_then(|v| str::from_utf8(v).ok()?.parse().ok());
@@ -340,6 +394,10 @@ fn respond(mut stream: TcpStream, host: &str, token: &str, history: &Mutex<Histo
         }
         _ => ("404 Not Found", "text/plain", "Not found"),
     };
+    send(stream, status, mime, body)
+}
+
+fn send(mut stream: TcpStream, status: &str, mime: &str, body: &str) -> Result<()> {
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {mime}; charset=utf-8\r\nContent-Length: {}\r\n\

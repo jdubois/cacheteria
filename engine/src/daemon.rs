@@ -289,7 +289,7 @@ pub fn run(
     })?;
     let console = Console::new(&root, verbose, detached);
     let live = console.live;
-    let dashboard = dashboard::start(&root, no_dashboard).unwrap_or_else(|e| {
+    let dashboard = dashboard::start(&store, no_dashboard).unwrap_or_else(|e| {
         eprintln!("cacheteria: dashboard unavailable: {e:#}; continuing without it");
         None
     });
