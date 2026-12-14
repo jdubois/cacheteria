@@ -19,9 +19,9 @@ mvn clean verify
 
 Live updates don't require `-Dcacheteria.analyze=true`. The link is
 private: it contains a temporary access token. Run
-`"$CACHETERIA_BIN" status` to see it again. If you're using the
-[README trial](../README.md#watch-live-builds), use its commands instead
-so the dashboard reads the trial store.
+`"$CACHETERIA_BIN" status` to see it again. If Maven uses
+`-Dcacheteria.dir=/path/to/store`, pass `--dir /path/to/store` to
+`start`, `status` and `stop` too.
 
 ## Why did this build take longer?
 

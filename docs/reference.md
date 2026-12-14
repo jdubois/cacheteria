@@ -167,7 +167,9 @@ disabled JMX, class filters and session IDs are supported.
 Explicit `append=true`, multiple agents or forks, TCP output, class dumps,
 ambiguous arguments, agent property overrides, `systemPropertiesFile` and
 legacy `systemProperties` make Maven run the tests normally. Don't depend
-on untracked inputs or share coverage files between test executions.
+on untracked inputs. Use separate coverage files to cache both test suites.
+If Failsafe caching is off, Failsafe can still append fresh data to a
+restored Surefire file, just as it would after a fresh unit test run.
 
 A hit restores the **original** execution data, including session information.
 JaCoCo's `report`, `merge` and `check` goals still run when configured. To

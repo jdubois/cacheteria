@@ -102,8 +102,8 @@ It tracks agent property assignments in plan order because
 nested outputs prevent conflicting restores. Failsafe with `skipITs` writes
 no test outputs. With Failsafe caching off, Maven can append fresh integration
 coverage to restored unit data without restoring a second coverage file.
-If separation cannot be established,
-the test plan runs uncached. This leaves duplicate detection to the plugin:
+If separation cannot be established, the test plan runs uncached.
+This leaves duplicate detection to the plugin:
 a hit cannot replay its in-memory record of executions already run.
 
 For [supported JaCoCo configurations](reference.md#jacoco-coverage), Surefire

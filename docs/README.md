@@ -66,6 +66,7 @@ hit puts real files back where the plugin would have written them:
 | `compiler:testCompile` | `target/test-classes/com/example/AppTest.class` and test compiler tracking files | Compiling the Java tests |
 | `kotlin:compile` or `kotlin:test-compile` | Kotlin classes and `META-INF/*.kotlin_module` in the main or test output directory | Compiling Kotlin sources or test fixtures |
 | `surefire:test` | XML and text reports in `target/surefire-reports/` and, for [supported JaCoCo configurations](reference.md#jacoco-coverage), `target/jacoco.exec` or the configured data file | Executing that test suite |
+| [`failsafe:integration-test`](reference.md#optional-goals) (opt-in) | Reports and `failsafe-summary.xml` in `target/failsafe-reports/`, plus supported JaCoCo data | Running integration tests, not `failsafe:verify` |
 | `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
 | `shade:shade` or `spring-boot:repackage` | A separate JAR such as `target/app-1.0-boot.jar`, attached to the Maven project | Bundling dependencies without replacing the main JAR |
 
@@ -170,8 +171,8 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 mvn -B -ntp -f maven-extension/pom.xml install
 ```
 
-Use the version in the source POM in
-`.mvn/extensions.xml`. Every developer and CI job using that configuration
+Copy the source POM's version into `.mvn/extensions.xml`.
+Every developer and CI job using that configuration
 must install the source-built extension first.
 
 When available, `edge` is a rolling GitHub prerelease from successful `main`

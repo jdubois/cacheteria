@@ -29,8 +29,8 @@ Use a trusted project with the [extension installed](README.md#enable-the-extens
 and `.mvn/extensions.xml` **tracked in the base commit**. A local, untracked
 file won't appear in new worktrees. Alternatively, pass the same absolute
 `-Dmaven.ext.class.path=/path/to/extension.jar` to every invocation instead
-of using XML. The README trial function deliberately turns isolation **off**;
-don't use it for concurrent installs.
+of using XML. Don't use `-Dcacheteria.repo=false` for concurrent installs
+unless you already give each checkout a separate writable repository.
 
 From the project root, set an absolute store path outside the worktrees.
 Make the same `CACHETERIA_BIN`, `CACHETERIA_DIR` and `CACHETERIA_REPO`
