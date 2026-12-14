@@ -113,22 +113,25 @@ comparison. See the [real-project timings](performance.md) for elapsed time.
 
 ## Install the tools
 
-Use the engine and extension from the **same release**. Maven resolves the
-published extension from Maven Central; download the matching Rust engine
-from GitHub Releases. There is no stable cross-version protocol. The extension
+Use the engine and extension from the **same revision**. For the latest
+development changes, [build from source](#from-source). There is no stable
+cross-version protocol. The extension
 targets Java 17. CI uses JDK 21 with Maven 3.10.3 and also runs scenarios on
 Maven 4.0.0-rc-7. The extension uses Maven internals, so other releases may
 behave differently.
 
 ### Prebuilt tools
 
-Use a versioned [GitHub Release](https://github.com/jdubois/cacheteria/releases)
-matching the Maven extension version. No Rust toolchain is needed.
-The example uses release `0.1.0`, the GitHub CLI with read access and a POSIX
-shell. Download into an empty directory **outside** the consumer project:
+Use this option only when the same version is available on both
+[GitHub Releases](https://github.com/jdubois/cacheteria/releases) and
+[Maven Central](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
+No Rust toolchain is needed. Otherwise, [build from source](#from-source).
+Set `VERSION` to the published version without the `v` prefix. With the
+GitHub CLI and a POSIX shell, download into an empty directory **outside**
+the consumer project:
 
 ```sh
-VERSION=0.1.0
+: "${VERSION:?Set VERSION to a published Cacheteria version}"
 ASSET=cacheteria-macos-arm64
 tools="$HOME/.local/share/cacheteria/$VERSION"
 mkdir -p "$tools"
@@ -167,11 +170,11 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 mvn -B -ntp -f maven-extension/pom.xml install
 ```
 
-Use the version in the source POM (currently `0.1.0-SNAPSHOT`) in
+Use the version in the source POM in
 `.mvn/extensions.xml`. Every developer and CI job using that configuration
 must install the source-built extension first.
 
-The `edge` GitHub release is a rolling prerelease from successful `main`
+When available, `edge` is a rolling GitHub prerelease from successful `main`
 builds, not a versioned Maven Central release. To use it without building
 from source, download its engine, `cacheteria-maven-extension.jar`,
 `cacheteria-maven-extension.pom` and `SHA256SUMS` together into an empty
@@ -196,14 +199,16 @@ or add just the `<extension>` element to the existing `<extensions>` list:
   <extension>
     <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.0-SNAPSHOT</version>
   </extension>
 </extensions>
 ```
 
-Commit this file for project-wide setup. Maven downloads the published
-extension from Maven Central; each developer and CI job needs the matching
-Rust engine. There is no Maven `setup` or `init` goal: resolving the JAR
+This example matches the source checkout. For prebuilt tools, replace the
+version with the one you downloaded. Commit this file for project-wide
+setup only after the extension is available to everyone. Maven resolves
+published releases from Maven Central; each developer and CI job needs
+the matching Rust engine. There is no Maven `setup` or `init` goal: resolving the JAR
 alone does not create this configuration or install the engine. **Maven
 resolves the extension at startup**, even when caching is disabled. A missing Java extension stops
 Maven. A missing Rust engine produces a warning and Maven proceeds without

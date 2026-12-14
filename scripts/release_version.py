@@ -21,7 +21,7 @@ REFERENCES = {
     "scripts/scenarios.sh": EXTENSION + "<version>{}</version>",
     "scripts/mvnd-scenarios.sh": JAR,
     "scripts/plugin-scenarios.sh": JAR,
-    "README.md": JAR,
+    "README.md": EXTENSION + "\n    <version>{}</version>",
     "docs/README.md": EXTENSION + "\n    <version>{}</version>",
 }
 

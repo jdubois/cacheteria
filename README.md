@@ -69,30 +69,26 @@ without opting out for the whole module.
 
 Add Cacheteria to an **existing Maven project**, without changing its POM.
 You need Java 17+ and Maven; JDK 21 with Maven 3.10.3 is the tested combination.
-No Rust toolchain or Cacheteria source checkout is needed. The examples below
-use release **0.1.0**: keep the Maven extension and Rust engine on the same
-release.
+Use the engine and extension from the **same revision**. The XML below
+matches this checkout. For a published version, use the matching
+[prebuilt engine and Maven Central extension](docs/README.md#prebuilt-tools)
+instead and change the XML version to that release.
 
-### 1. Install the prebuilt engine
+### 1. Install the tools
 
-Download the binary for your platform from
-[GitHub Releases](https://github.com/jdubois/cacheteria/releases).
-For example, on Apple Silicon with a POSIX shell and the GitHub CLI:
+For the current development version, use Git, Rust 1.100+ with Cargo,
+Maven and JDK 21. In a POSIX shell, build both tools once:
 
 ```sh
-tools="$HOME/.local/share/cacheteria/0.1.0"
-mkdir -p "$tools"
-gh release download v0.1.0 --repo jdubois/cacheteria --dir "$tools" \
-  --pattern cacheteria-macos-arm64 --pattern SHA256SUMS &&
-  (cd "$tools" && shasum -a 256 --check --ignore-missing SHA256SUMS) &&
-  chmod +x "$tools/cacheteria-macos-arm64"
-export CACHETERIA_BIN="$tools/cacheteria-macos-arm64"
+git clone https://github.com/jdubois/cacheteria.git
+cd cacheteria
+cargo build --locked --release --manifest-path engine/Cargo.toml
+mvn -B -ntp -f maven-extension/pom.xml install
+export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
-Check that the binary reports `OK` before using it. Keep `CACHETERIA_BIN`
-set in new shells, or put the binary on `PATH` as `cacheteria`.
-See [prebuilt tools](docs/README.md#prebuilt-tools) for Linux, Intel Mac,
-Windows and verification details.
+Keep `CACHETERIA_BIN` set in new shells, or put the binary on `PATH` as
+`cacheteria`. Switch to the Maven project you want to build.
 
 ### 2. Enable it in your project
 
@@ -105,14 +101,15 @@ element to its existing `<extensions>` list:
   <extension>
     <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.0-SNAPSHOT</version>
   </extension>
 </extensions>
 ```
 
-Maven downloads the extension from Maven Central at startup. Commit this
-file to enable Cacheteria for the project; developers and CI also need the
-matching engine. `./mvnw` uses the same configuration.
+Maven loads the extension at startup. `./mvnw` uses the same configuration.
+Before committing this file, make sure every developer and CI runner has
+both the matching engine and the locally installed snapshot, or use a
+version published on Maven Central.
 
 There is **no Maven `setup` or `init` goal** today. Downloading the Maven
 artifact alone does not enable a core extension or install the Rust engine.
