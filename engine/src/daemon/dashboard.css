@@ -178,15 +178,15 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 #settings-view { max-width: 78rem }
 .draft, #test-scope { margin-top: 1.35rem; font-size: .85rem }
 .draft p, .setting small, #test-policy { color: var(--muted); font-size: .84rem }
-.draft p { max-width: 72ch }
+.draft p { max-width: 72ch; overflow-wrap: anywhere }
 .draft .more, #inspect-tests { margin: 0; padding-block: .35rem }
 .presets, .command, #copy-flags, #test-policy { display: flex; align-items: center; gap: .6rem }
 .presets { flex-wrap: wrap; margin-top: .85rem }
-.presets button, #copy-flags { padding: .45rem .8rem; border-radius: 6px; font-size: .85rem; font-weight: 600 }
+.presets button, .command button { padding: .45rem .8rem; border-radius: 6px; font-size: .85rem; font-weight: 600 }
 .presets button { border: 1px solid #b7c5d2 }
 .presets button:hover { background: var(--paper); border-color: var(--muted) }
 .preview { background: white; padding-block: .85rem; font-size: .85rem }
-@media (min-height: 38rem) {
+@media (min-height: 38rem) and (width > 46rem) {
   .preview { position: sticky; top: 0; z-index: 1; max-height: 38vh; overflow: auto }
   .choices input, #test-execution { scroll-margin-top: 40vh }
 }
@@ -194,11 +194,17 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 #flags { flex: 1; overflow-wrap: anywhere; padding: .35rem; font: .85rem/1.6 ui-monospace, monospace; user-select: all }
 #flags span { display: inline-block; max-width: 100% }
 #flags:has(+ :disabled) { color: var(--muted); font: inherit }
-#copy-flags { color: white; background: var(--teal); min-height: 2.4rem; justify-content: center; outline-color: white; outline-offset: -4px }
-#copy-flags:hover:enabled { background: var(--ink) }
-#copy-flags:disabled { opacity: 1; background: var(--muted) }
-#copy-status:not(:empty), #flag-warning { margin-top: .6rem }
-#copy-status { color: var(--teal) }
+.command button { color: white; background: var(--teal); min-height: 2.4rem; justify-content: center; outline-color: white; outline-offset: -4px }
+.command button:hover:enabled { background: var(--ink) }
+.command button:disabled { opacity: 1; background: var(--muted) }
+.command:has(#apply-flags:not([hidden])) #copy-flags { background: white; color: var(--teal); border: 1px solid var(--line); outline-color: currentColor }
+.command:has(#apply-flags:not([hidden])) #copy-flags:hover:enabled { background: var(--selected) }
+.command:has(#apply-flags:not([hidden])) #copy-flags:disabled { color: var(--muted) }
+#queued { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .5rem .8rem; background: var(--selected); overflow-wrap: anywhere }
+#queued .more { margin: 0 0 0 auto }
+#copy-status:not(:empty), #apply-status:not(:empty), #queued, #flag-warning { margin-top: .6rem }
+#copy-status, #apply-status { color: var(--teal) }
+#apply-status.error { color: #a12b30 }
 #flag-warning { color: #814100; background: #fff4df; padding: .7rem 1rem }
 .setting-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 20%) 13rem; align-items: center; gap: 1rem; padding: .9rem .7rem; border-bottom: 1px solid var(--line) }
 .setting-head { background: var(--paper); color: var(--muted); font-size: .8rem; font-weight: 600; border-top: 1px solid var(--line); padding-block: .65rem }

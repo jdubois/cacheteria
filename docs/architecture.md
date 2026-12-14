@@ -358,7 +358,7 @@ without starting builds.
 ### Dashboard events
 
 Unless `--no-dashboard` is set, the shared instance serves embedded assets
-and a read-only view on an OS-assigned IPv4 loopback port by default.
+and a dashboard on an OS-assigned IPv4 loopback port, read-only by default.
 The [Docker image](docker.md#open-the-dashboard) sets `CACHETERIA_DOCKER_DASHBOARD_PORT`
 to bind `0.0.0.0` inside the container on a fixed port. The advertised address
 and required HTTP Host remain `127.0.0.1:<port>` in both modes. The dashboard
@@ -367,7 +367,28 @@ in `X-Cacheteria` for build and cache data. `GET /builds/<id>` returns build sum
 the selected ID and that build's goals. ID `0` follows the latest active
 build. A browser that already has a completed trace sends its ID in
 `X-Cacheteria-Completed` to omit unchanged goals. Responses are not
-cacheable and there is no control API. `serve` starts neither listener.
+cacheable. `serve` starts neither listener.
+
+`start --live-settings` switches the dashboard socket from `run/live.sock`
+to `run/edit.sock`. Only this mode accepts `POST /settings/<build-id>`,
+requiring the same Host and token, the exact browser Origin and a JSON body
+of at most 512 bytes. `{"apply":["tests=false","analyze=true"]}` queues
+explicit switches for the selected checkout; `{"cancel":1}` withdraws the
+matching queue ID. A missing build, existing queue or stale cancellation
+returns 409. Snapshots expose `live_settings`, `can_apply` and `pending`
+(ID and overrides or null), not the checkout identifier. Queued overrides
+expire with the last retained build for that checkout or instance shutdown.
+
+Before repository selection, an enabled shared-mode extension checks for
+`edit.sock`. On a separate connection it sends `{"claim":"<checkout>"}`,
+where `checkout` is the SHA-256 hex digest of the canonical Maven root path.
+This distinguishes same-named directories even without repository isolation.
+The instance atomically removes and returns `{"overrides":[...]}` (empty
+if none) and closes the connection. Both sides validate switch names,
+values and uniqueness. A timeout (500 ms) or invalid response logs a warning
+and leaves the normal configuration in effect. Delivery is at most once,
+not retried. The request's data map holds the immutable policy for all Maven
+workers without injecting user properties into plugins or forked tests.
 
 `GET /cache` scans the local store on demand, separate from live polling.
 One scan worker at a time sums file lengths in `cas/`, `ac/` plus the
@@ -382,13 +403,14 @@ Neither read touches eviction timestamps, reads blob or artifact contents
 or contacts a remote. The scan does not lock out writers or GC, so an
 entry may disappear before inspection.
 
-After project discovery the extension checks for `run/live.sock` in the
+After project discovery the extension opens the dashboard socket in the
 private runtime directory. One nonblocking, one-way Unix connection covers
 the entire Maven session, independent of `hello` and worker sockets.
 The extension sends UTF-8 JSON lines in this order:
 
 1. `project` (top-level artifact ID), `worktree` (directory name) and
-   optional `settings` for the top-level project.
+   optional `settings` for the top-level project, plus `checkout` in live
+   settings mode.
 2. For each goal, a start with `id`, `module`, `goal`, `execution` and
    `start_ns` relative to session observation, then a completion with the
    same `id`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
@@ -404,8 +426,8 @@ normalized string `value` (`true`, `false`, `strict`, `off` or `invalid`)
 and a `source` label. The extension sends only these switches, not raw
 property maps, environment values or paths. `/builds/<id>` includes settings
 for the selected build only. Missing settings from older extensions are
-unknown, not defaults. Flag drafts are browser-only; no settings flow
-back to Maven. Neither cache keys nor the analysis file use this metadata.
+unknown, not defaults. Flag drafts stay in the browser until explicitly
+applied. Neither cache keys nor the analysis file use the observation metadata.
 
 Live elapsed times are estimates until the extension reports measured
 durations. A partial write or I/O error drops observation without retrying

@@ -2,7 +2,7 @@
 
 **Builds** answers “Why did Maven run this goal?” **Cache** answers
 “What did we save, and which worktrees can use it?” **Settings** shows
-the switches Maven used and prepares flags for another run. The screenshots follow
+the switches Maven used and lets you prepare or queue the next run. The screenshots follow
 a sample `storefront` project after a change to its `checkout` module.
 
 ## Open the dashboard
@@ -97,8 +97,26 @@ mvn -Dcacheteria.tests=false -Dcacheteria.analyze=true clean verify
 
 **Inherit** omits that flag; Maven resolves it again on the next run.
 The draft stays on the page as you switch builds and tabs, even if no
-build has reported settings yet. **Reset** clears it. Nothing is saved
-to your project, worktree or daemon.
+build has reported settings yet. **Reset** clears the draft only.
+
+### Apply settings without copying
+
+Start the shared instance with `cacheteria start --daemon --live-settings`.
+If it's already running, stop it first, then open the new private link.
+Use a matching extension and run Maven once so the dashboard knows which
+checkout to target.
+
+Select a build, choose **Fresh tests**, and click **Apply to next build**.
+Run `mvn clean verify` in that checkout. The next invocation takes the
+queued settings once, even if the browser is closed. Look for **Dashboard**
+as the source in the new build. Explicit Maven and JVM properties win.
+Other checkouts and builds already in progress are unaffected.
+
+Use **Cancel queued settings** before starting Maven to withdraw the change.
+The queue lives in memory only. Stopping the instance or losing the last
+build for that checkout from history clears it. To guarantee fresh tests
+for a specific invocation, especially with concurrent builds in the same
+checkout, use `-Dcacheteria.tests=false` directly.
 
 **Fully uncached** turns off **Build cache**, which also disables worktree
 repository isolation. Turning off either **Build cache** or **Shared engine**

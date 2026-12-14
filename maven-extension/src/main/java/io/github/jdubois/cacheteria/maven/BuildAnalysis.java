@@ -36,8 +36,9 @@ final class BuildAnalysis implements AutoCloseable {
         boolean record = Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.analyze", "false"));
         if (Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.enabled", "true"))
                 && Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.daemon", "true"))) {
+            String checkout = LiveSettings.from(session.getRequest()).checkout();
             Path socket = CacheteriaClient.runDirectory(session.getUserProperties(), session.getSystemProperties())
-                    .resolve("live.sock");
+                    .resolve(checkout == null ? "live.sock" : "edit.sock");
             if (Files.exists(socket)) {
                 BuildAnalysis analysis = new BuildAnalysis(record);
                 try {
@@ -49,6 +50,7 @@ final class BuildAnalysis implements AutoCloseable {
                     var root = session.getRequest().getMultiModuleProjectDirectory();
                     String worktree = (root == null ? project.getBasedir() : root).getName();
                     analysis.send("{\"project\":" + q(project.getArtifactId()) + ",\"worktree\":" + q(worktree)
+                            + (checkout == null ? "" : ",\"checkout\":" + q(checkout))
                             + ",\"settings\":" + CacheSetting.build(session, project, isolated) + "}");
                     return analysis;
                 } catch (IOException | UnsupportedOperationException e) {

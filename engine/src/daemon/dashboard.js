@@ -230,6 +230,7 @@ function render(data) {
   if (changed) {
     expanded = null;
     $("opportunities").open = false;
+    $("apply-status").textContent = "";
     resetFilters();
   }
   const idle = snapshot && !changed && snapshot.builds[0]?.id === data.builds[0]?.id &&
@@ -261,6 +262,7 @@ function connection(text, warning = "") {
   $("connection").classList.toggle("live", text === "Live");
   $("warning").textContent = warning;
   $("warning").hidden = !warning;
+  if (!$("settings-view").hidden) renderQueue();
 }
 
 function cancelRefresh() {
@@ -659,7 +661,7 @@ function settingRow(key) {
     input.name = key;
     input.value = value;
     input.checked = !value;
-    input.onchange = updateFlags;
+    input.onchange = editFlags;
     label.title = value ? `-Dcacheteria.${key}=${value}` : "Leave this flag out";
     label.append(input, node("span", "", values[value] || "Inherit"));
     choices.append(label);
@@ -668,13 +670,21 @@ function settingRow(key) {
   return row;
 }
 
+let saving = false, draft = [];
+function editFlags() {
+  if (snapshot?.can_apply && !selected) selectBuild(snapshot.selected);
+  updateFlags();
+}
+
 function updateFlags() {
-  const overrides = new Map(Array.from($("switches").querySelectorAll("input:checked"), el => [el.name, el.value]));
-  const flags = Array.from(overrides, ([key, value]) => value && `-Dcacheteria.${key}=${value}`).filter(Boolean);
+  const overrides = new Map(Array.from($("switches").querySelectorAll("input:checked:not([value=''])"), el => [el.name, el.value]));
+  draft = Array.from(overrides, ([key, value]) => `${key}=${value}`);
+  const flags = draft.map(flag => `-Dcacheteria.${flag}`);
   $("flags").replaceChildren(...flags.flatMap((flag, i) => [i ? " " : "", node("span", "", flag)]));
   if (!flags.length) $("flags").textContent = "No overrides selected";
   $("copy-flags").disabled = $("reset-flags").disabled = !flags.length;
   $("copy-status").textContent = "";
+  renderQueue();
   const warnings = [];
   if (overrides.get("enabled") === "false" || overrides.get("daemon") === "false") {
     warnings.push("The next build won’t appear on the dashboard.");
@@ -694,7 +704,59 @@ function preset(key, value) {
   for (const input of $("switches").querySelectorAll("input")) {
     input.checked = input.value === (input.name === key ? value : "");
   }
-  updateFlags();
+  editFlags();
+}
+
+function renderQueue() {
+  const pending = snapshot?.pending;
+  const live = $("connection").classList.contains("live");
+  const build = snapshot?.current;
+  $("apply-hint").textContent = !snapshot?.live_settings
+    ? "To apply settings directly, restart with cacheteria start --live-settings."
+    : !build ? "Run Maven once to select a checkout for live settings."
+    : !snapshot.can_apply ? "This build didn’t report a checkout. You can still copy flags."
+    : !live ? "Live settings require a connected dashboard with updates running."
+    : `Apply once in ${build.worktree}, the checkout from build #${build.id}. Maven and JVM properties take priority.`;
+  $("apply-flags").hidden = !snapshot?.can_apply;
+  $("apply-flags").disabled = !live || saving || !!pending || !draft.length;
+  $("queued").hidden = !pending;
+  $("cancel-flags").disabled = !live || saving;
+  const message = pending ? `Queued for ${build.worktree}: ${pending.overrides.join(", ")}` : "";
+  if ($("queued-flags").textContent !== message) $("queued-flags").textContent = message;
+}
+
+async function changeQueue(cancel) {
+  const id = snapshot.selected;
+  const change = cancel ? { cancel: snapshot.pending.id } : { apply: draft };
+  if (!selected) selectBuild(id);
+  saving = true;
+  renderQueue();
+  const status = $("apply-status");
+  status.classList.remove("error");
+  status.textContent = cancel ? "Canceling…" : "Queuing settings…";
+  try {
+    const response = await fetch(`/settings/${id}`, {
+      method: "POST", headers: { "X-Cacheteria": token, "Content-Type": "application/json" },
+      body: JSON.stringify(change), signal: AbortSignal.timeout(5000)
+    });
+    if (snapshot.selected !== id) return;
+    if (!response.ok) {
+      status.classList.add("error");
+      status.textContent = response.status === 409 ? "The build or queue changed. Check the current settings."
+        : "Settings rejected. Check the dashboard link and try again.";
+    } else {
+      status.textContent = cancel ? "Queued settings canceled." : "";
+    }
+  } catch {
+    if (snapshot.selected === id) {
+      status.classList.add("error");
+      status.textContent = "Couldn’t confirm the change. Check the queue before trying again.";
+    }
+  } finally {
+    if (!paused && !$("build-view").hidden) await refresh();
+    saving = false;
+    renderQueue();
+  }
 }
 
 async function copyFlags() {
@@ -725,6 +787,7 @@ function renderExecution() {
 }
 
 function renderSettings() {
+  renderQueue();
   const build = snapshot?.current;
   const settings = snapshot?.settings;
   $("settings-build").textContent = !build ? "No build selected. You can still prepare Maven flags."
@@ -778,6 +841,8 @@ $("fresh-tests").onclick = () => preset("tests", "false");
 $("uncached").onclick = () => preset("enabled", "false");
 $("record-analysis").onclick = () => preset("analyze", "true");
 $("copy-flags").onclick = copyFlags;
+$("apply-flags").onclick = () => changeQueue(false);
+$("cancel-flags").onclick = () => changeQueue(true);
 $("inspect-tests").onclick = () => {
   $("test-execution").focus();
   $("test-scope").scrollIntoView({ block: "center" });

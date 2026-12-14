@@ -165,9 +165,12 @@ and their sizes.
 
 Open [**Settings**](docs/dashboard.md#prepare-the-next-build) to see
 which cache switches the selected build used.
-Choose **Fresh tests** and **Copy Maven flags** to prepare a run that
-reuses compiled classes but not test results. Paste the flags after `mvn`;
-the dashboard never changes a build or writes configuration.
+Choose **Fresh tests** and **Copy Maven flags** to reuse compiled classes
+but not test results. Paste the flags after `mvn`, or start the instance
+with `cacheteria start --daemon --live-settings` to skip copying. After
+one build, select its checkout and choose **Apply to next build**.
+Run Maven as usual. The overrides apply once, without editing your project
+or changing any running build.
 
 The [illustrated tour](docs/dashboard.md) also shows how to find slow
 goals, follow concurrent builds and browse shared dependencies and private
@@ -179,7 +182,7 @@ If repository isolation is disabled, both Maven lists can be empty.
 "$CACHETERIA_BIN" stop    # Discard live history, keep the cache
 ```
 
-The [dashboard](docs/reference.md#live-dashboard) is read-only and listens
+The [dashboard](docs/reference.md#live-dashboard) is read-only by default and listens
 only on this machine. Keep the full link private. Maven doesn't start a
 web server. Use `start --no-dashboard` to share an engine without the
 dashboard.

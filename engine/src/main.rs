@@ -26,9 +26,12 @@ struct Cli {
 enum Cmd {
     /// Run the shared instance that Maven builds connect to (foreground, live console output)
     Start {
-        /// Disable the read-only build dashboard
+        /// Disable the build dashboard
         #[arg(long)]
         no_dashboard: bool,
+        /// Allow the private dashboard to set one-shot overrides for a checkout's next build
+        #[arg(long, conflicts_with = "no_dashboard")]
+        live_settings: bool,
         /// Detach and run in the background, logging to <dir>/run/daemon.log
         #[arg(long)]
         daemon: bool,
@@ -114,11 +117,18 @@ fn start(
     status_interval: u64,
     daemon_child: bool,
     no_dashboard: bool,
+    live_settings: bool,
 ) -> Result<()> {
     // Absolute, so the instance keeps working regardless of its working directory.
     let root = std::path::absolute(root)?;
     if daemon {
-        cacheteria::daemon::spawn_detached(&root, status_interval, verbose, no_dashboard)
+        cacheteria::daemon::spawn_detached(
+            &root,
+            status_interval,
+            verbose,
+            no_dashboard,
+            live_settings,
+        )
     } else {
         cacheteria::daemon::run(
             root,
@@ -126,6 +136,7 @@ fn start(
             verbose,
             daemon_child,
             no_dashboard,
+            live_settings,
         )
     }
 }
@@ -145,7 +156,7 @@ fn status(root: PathBuf) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn start(_: PathBuf, _: bool, _: bool, _: u64, _: bool, _: bool) -> Result<()> {
+fn start(_: PathBuf, _: bool, _: bool, _: u64, _: bool, _: bool, _: bool) -> Result<()> {
     bail!("start requires a Unix platform; Maven falls back to a private `serve` process")
 }
 
@@ -166,6 +177,7 @@ fn main() -> Result<()> {
         Cmd::Start {
             daemon,
             no_dashboard,
+            live_settings,
             verbose,
             status_interval,
             daemon_child,
@@ -176,6 +188,7 @@ fn main() -> Result<()> {
             status_interval.unwrap_or(if verbose { 10 } else { 0 }),
             daemon_child,
             no_dashboard,
+            live_settings,
         ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),

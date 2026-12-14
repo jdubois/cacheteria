@@ -278,7 +278,7 @@ details and storage browser.
 Both `start` and `start --daemon` print a private **Dashboard** link.
 Open the entire link. The random text after `#` is a temporary access
 token that lets the page read build and cache data. Keep the link private;
-`status` shows it again. By default the read-only page uses an available
+`status` shows it again. By default the dashboard is read-only and uses an available
 port on `127.0.0.1`. The [Docker image](docker.md#open-the-dashboard) sets
 `CACHETERIA_DOCKER_DASHBOARD_PORT=7878` to listen on all container interfaces
 for port forwarding. Leave this unset on the host. **Builds** refreshes once
@@ -331,7 +331,18 @@ empty when [repository isolation](#repository-selection) is off.
 `testcontainers` switches. `repo` reflects whether isolation was used.
 Inspect individual test executions for module and execution overrides.
 The [flag builder](dashboard.md#prepare-the-next-build) copies explicit
-Maven overrides only; it cannot change the daemon or a running build.
+Maven overrides only. Editing the draft never changes a build.
+
+`start --live-settings` (also with `--daemon`) additionally allows anyone
+with the private link to [queue or cancel](dashboard.md#apply-settings-without-copying)
+one set of these nine switches per observed checkout. Restart to change
+this mode. No project files are edited. The first matching Maven request
+claims the settings at startup, even if the build later fails. Explicit
+`-Dcacheteria.enabled=false` or `-Dcacheteria.daemon=false` skips the queue
+entirely. Other Maven user or JVM properties override individual queued
+values, which in turn precede POM, environment and automatic defaults.
+`maven.repo.local` still wins. The extension logs the requested overrides;
+if the exchange fails, it warns and uses the normal configuration.
 
 **Storage** counts each stored output once, after compression where used.
 It also shows metadata and indexes, shared Maven dependencies and private

@@ -5,7 +5,7 @@ OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a 
 STORY: Inspect a goal's cache decision or trace storage from saved goals to individual files.
 FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
 Cache pairs a storage breakdown with searchable goals, shared releases and private repositories.
-Settings aligns observed switches with a separate, copy-only Maven flag draft.
+Settings keeps observed switches separate from a draft for the next invocation.
 FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
 -->
 <html lang="en">
@@ -100,7 +100,8 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
           <h2 id="draft-title">Next build</h2>
           <button class="more" id="reset-flags" disabled>Reset</button>
         </div>
-        <p>Start with a preset or choose individual flags. Inherit leaves a flag out. Nothing changes until you run Maven.</p>
+        <p>Start with a preset or choose individual flags. Inherit leaves a flag out.</p>
+        <p id="apply-hint"></p>
         <div class="presets">
           <button id="fresh-tests">Fresh tests</button>
           <button id="uncached">Fully uncached</button>
@@ -111,7 +112,13 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         <div class="command">
           <code id="flags" tabindex="0"></code>
           <button id="copy-flags" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>Copy Maven flags</button>
+          <button id="apply-flags" hidden disabled>Apply to next build</button>
         </div>
+        <div id="queued" hidden>
+          <span id="queued-flags" role="status"></span>
+          <button class="more" id="cancel-flags">Cancel queued settings</button>
+        </div>
+        <p id="apply-status" role="status"></p>
         <p id="copy-status" role="status"></p>
         <p id="flag-warning" role="status" hidden></p>
       </div>

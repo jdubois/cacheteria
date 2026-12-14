@@ -678,7 +678,7 @@ if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted g
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
-"$CACHETERIA_BIN" start --daemon | grep -v '^Dashboard:'
+"$CACHETERIA_BIN" start --daemon --live-settings | grep -v '^Dashboard:'
 trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
 build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
 status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
@@ -706,11 +706,16 @@ assert all(g["original_execution_ns"] > 0 for g in data["goals"] if g["outcome"]
 assert any(g.get("advice") for g in data["goals"])
 assert any(g["outcome"] == "unsupported" and g["goal"] == "clean:clean" for g in data["goals"])
 assert all(g["start_ns"] + g["duration_ns"] <= latest["elapsed_ns"] for g in data["goals"])
+assert data["can_apply"] and data["pending"] is None
+change = urllib.request.Request(base + "settings/" + str(latest["id"]),
+    data=json.dumps({"apply": ["tests=false", "analyze=true"]}).encode(),
+    headers={"X-Cacheteria": key, "Origin": base.rstrip("/"), "Content-Type": "application/json"})
+with urllib.request.urlopen(change, timeout=5) as response:
+    assert response.status == 204
 PY
 test ! -e "$WORK/wt2/target/cacheteria-analysis.json"
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
-"$CACHETERIA_BIN" stop
 log="$CACHETERIA_DIR/run/daemon.log"
 status=0
 [ "$(grep -c 'build #[0-9]* parent |' "$log")" = 3 ] || status=1
@@ -718,6 +723,20 @@ status=0
 grep -q "$TOTAL steps | 19 hits (79%), 5 misses" "$log" || status=1
 grep -Eq ' HIT | MISS | SAVE | connected | disconnected ' "$log" && status=1
 check "one compact summary per Maven build, including -T 2" $status
+
+# The next invocation, not the observed build, receives the queued policy before any workers start.
+build "$WORK/wt2" 18 "dashboard forces fresh tests for the next build" -T 2
+python3 - "$WORK/wt2/target/cacheteria-analysis.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as report:
+    goals = json.load(report)["goals"]
+assert sum(g["goal"] == "surefire:test" and g["outcome"] == "disabled" for g in goals) == 6
+assert sum(g["goal"] == "compiler:compile" and g["outcome"] == "hit" for g in goals) == 6
+PY
+grep -Fq 'Tests run: 40, Failures: 0' "$WORK/wt2.build.log"
+build "$WORK/wt2" $TOTAL "dashboard overrides are consumed once" -T 2
+test ! -e "$WORK/wt2/target/cacheteria-analysis.json"
+"$CACHETERIA_BIN" stop
 
 "$CACHETERIA_BIN" stats
 [ $FAILED = 0 ] && echo "ALL SCENARIOS PASSED" || echo "SOME SCENARIOS FAILED"

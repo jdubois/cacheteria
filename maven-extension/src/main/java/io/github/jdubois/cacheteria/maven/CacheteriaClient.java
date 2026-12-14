@@ -179,10 +179,15 @@ public class CacheteriaClient {
 
     /** Starts the engine on first use; returns false (and disables caching) if it cannot. */
     public boolean enabled(MavenSession session) {
-        return enabled(session.getUserProperties(), session.getSystemProperties());
+        return enabled(
+                session.getUserProperties(), session.getSystemProperties(), LiveSettings.from(session.getRequest()));
     }
 
     public boolean enabled(Properties user, Properties sys) {
+        return enabled(user, sys, LiveSettings.NONE);
+    }
+
+    private boolean enabled(Properties user, Properties sys, LiveSettings live) {
         Boolean current = enabled;
         if (current != null) {
             return current;
@@ -192,7 +197,7 @@ public class CacheteriaClient {
                 return enabled;
             }
             finished.set(false);
-            if (!configured(user, sys)) {
+            if (!configured(user, sys, live)) {
                 enabled = false;
                 return false;
             }
@@ -211,7 +216,7 @@ public class CacheteriaClient {
                 thread.setDaemon(true);
                 return thread;
             });
-            if (Boolean.parseBoolean(prop(user, sys, "cacheteria.daemon", "true")) && connect(user, sys)) {
+            if (Boolean.parseBoolean(live.prop(user, sys, "cacheteria.daemon", "true")) && connect(user, sys)) {
                 enabled = true;
                 return true;
             }
@@ -245,8 +250,8 @@ public class CacheteriaClient {
         }
     }
 
-    private static boolean configured(Properties user, Properties sys) {
-        return Boolean.parseBoolean(prop(user, sys, "cacheteria.enabled", "true"));
+    private static boolean configured(Properties user, Properties sys, LiveSettings live) {
+        return Boolean.parseBoolean(live.prop(user, sys, "cacheteria.enabled", "true"));
     }
 
     /**
@@ -256,12 +261,13 @@ public class CacheteriaClient {
     public synchronized Response openRepo(MavenExecutionRequest request, File worktreeRoot) throws IOException {
         Properties user = request.getUserProperties();
         Properties sys = request.getSystemProperties();
+        LiveSettings live = LiveSettings.from(request);
         // A plan with no eligible goals may never call enabled() to initialize the session.
-        if (!configured(user, sys)) {
+        if (!configured(user, sys, live)) {
             enabled = false;
             return null;
         }
-        String explicit = prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
+        String explicit = live.prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
         boolean onCi = System.getenv("GITHUB_ACTIONS") != null || System.getenv("CI") != null;
         boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi && !request.isOffline();
         if (!wantRepo) {
@@ -279,7 +285,7 @@ public class CacheteriaClient {
             }
         }
         projectName = worktreeRoot.getName();
-        if (!enabled(user, sys)) {
+        if (!enabled(user, sys, live)) {
             return null;
         }
         String reqJson = "{\"op\":\"repo_open\",\"worktree\":" + q(worktreeRoot.getAbsolutePath()) + "}";
@@ -332,7 +338,7 @@ public class CacheteriaClient {
     }
 
     static String prop(MavenSession s, String key, String def) {
-        return prop(s.getUserProperties(), s.getSystemProperties(), key, def);
+        return LiveSettings.from(s.getRequest()).prop(s.getUserProperties(), s.getSystemProperties(), key, def);
     }
 
     void recordRemoteRepos(List<RemoteRepository> repos) {
