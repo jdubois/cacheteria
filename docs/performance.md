@@ -205,8 +205,8 @@ workload is not a Spring Petclinic measurement.
 
 ### Other reproducible benchmarks
 
-The repository's [benchmark harness](../scripts/benchmark.py) is **separate
-from BootUI**. It builds local tools without installing a snapshot, uses
+The repository's [benchmark harness](../scripts/benchmark.py) is separate
+from the historical study above. It builds local tools without installing a snapshot, uses
 temporary stores and keeps Maven's normal dependency repository. From the
 Cacheteria root with Python 3, Git and the [source prerequisites](README.md#from-source):
 
@@ -219,11 +219,34 @@ python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
 
 # Include pinned jsoup, druid-core, hutool-t4 and feign projects
 python3 scripts/benchmark.py --suite all --trials 2 --html /tmp/cacheteria-audit.html
+
+# Opt in to either or both larger projects (not included by default)
+python3 scripts/benchmark.py --suite oss --projects boot-ui,petclinic --trials 1
 ```
 
-The harness checks SHA-256 fingerprints of classes, normalized JAR entries
-and Surefire outcomes against uncached reference builds. It also exercises
-edits, 1/2/4/6 concurrent worktrees and simulated CI restores. Use `--pdf`
+`boot-ui` runs `-pl bootui-cli -am clean test`, not the full repository.
+`petclinic` runs `clean verify`, including executable JAR packaging. Use
+`JAVA_HOME_25` to select JDK 25 for these projects and start Docker to run
+Petclinic's database tests; the project can skip them without Docker. For
+each trial the harness also restores in a fresh detached Git worktree
+(`relocated`), then changes the CLI response buffer or Petclinic's pet list
+capacity (`leaf_edit`) and checks that the edit actually changed bytecode.
+
+The harness compares SHA-256 fingerprints of classes, normalized JAR entries
+and Surefire outcomes **after each trial**, including `-T 4` and every
+parallel worker. Edits use uncached controls with the same source changes.
+Control builds and hashing are outside the cached build timer but can
+substantially increase total audit time.
+
+In schema 2, `goals` includes unsupported, disabled and bypassed executions;
+`hit_pct` still counts only hits and misses. Missing timings are `null`
+(`—` in reports), not zero. Private-engine `lookup_ms` includes restoring
+files to staging; there is no separate `restore_ms` for staged lookups.
+Shared-instance engine timings aren't available from Maven's trace.
+`publish_ms` sums Java's staged file validation and publication time.
+The harness also exercises edits, 1/2/4/6 concurrent worktrees and simulated
+CI restores. `mean_agent_s` averages each worker's own elapsed time, while
+`wall_s` measures the group from start to last completion. Use `--pdf`
 with a path and Chrome/Chromium for a PDF, or `MVN=mvnd` for a warm Maven
 JVM. Treat [baseline.json](../benchmarks/baseline.json) as a historical
 reference, not a hardware-independent threshold.

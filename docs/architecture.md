@@ -43,13 +43,22 @@ from the whole execution plan and apply the current mojo's artifact filter.
 Thus a compile-only plan need not resolve test artifacts; a verify plan still
 prepares the dependencies required by later goals. Adjacent cache hits reuse
 the plan's dependency context, but still evaluate configuration and fingerprint
-the current classpath and files. Running any mojo discards this context.
+the current classpath and files. Running a mojo discards this context except
+for the Maven Resources Plugin. Before lookup, the extension asks Maven to
+load the plugin realm so the first execution also fingerprints the resolved
+plugin artifacts. An empty or incomplete plugin classpath causes a bypass.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
-per eligible lookup, separately from the Rust engine timings.
+per eligible lookup and publication time per hit, separately from the Rust
+engine timings. The Maven summary counts all intercepted goals, even without
+analysis enabled. The hit rate uses only hits and misses; the reuse fraction
+also includes unsupported, disabled, bypassed and failed executions in its total.
 
 Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
 separate JARs attached by Shade and Spring Boot, and selected verification
 checks. Only Quarkus and Failsafe require `-Dcacheteria.extended=true`.
+`-Dcacheteria.tests=false` routes Surefire `test` and Failsafe `integration-test`
+directly to Maven before cache lookup, even when extended rules are on.
+It does not disable Java or Kotlin test compilation caching.
 See [supported goals](reference.md#supported-goals) for versions and constraints.
 
 Java compilation evaluates the mojo's effective source roots,
@@ -71,7 +80,8 @@ JAR goals bypass caching if path normalization would change an evaluated
 The `jar-metadata-v2` component retires previously normalized entries.
 Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when
 offline JaCoCo instrumentation (`target/generated-classes/jacoco`)
-or an unsupported `-javaagent` is active, when `testFailureIgnore=true`
+or an unsupported `-javaagent` is active, when the fork uses an `@argfile`
+whose contents are not tracked, when `testFailureIgnore=true`
 or `forkCount=0`, or when `additionalClasspathDependencies`, `dependenciesToScan`
 or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
@@ -121,13 +131,14 @@ Test policy applies before lookup and save. A disabled execution runs through
 the normal Maven runner. Declared test files add `test-input-names-v1` and
 an `ordered` raw-content component `test-inputs-v1`. `test-env-v1` contains
 SHA-256 of serialized name/value pairs, never the literal values. Scoped
-components append the execution ID. With no declarations keys are unchanged.
+components append the execution ID. With no declarations the policy adds no components.
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
 
 - Plugin coordinates, version, goal and resolved plugin classpath.
-- Dependency preparation mode (`maven-plan-v2`).
+- Dependency preparation mode (`maven-plan-v3`). This invalidates entries
+  created without a resolved plugin classpath or with unordered source inputs.
 - JVM vendor/version, OS/architecture, locale, timezone and default charset, or
   the resolved Maven JDK toolchain's `release` metadata (using `MojoExecutionScope`
   for build-context toolchains across Maven 3.10 and 4.x).
@@ -140,8 +151,11 @@ execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components
   `session.topDirectory` when equal to the reactor root are relocatable here.
   In mojo configuration, known module, reactor root, Maven repository and home
   paths become boundary-checked placeholders.
-- Source-root content (including `lombok.config` and Surefire filter/property
-  files), plus pre-existing output resources unless `-proc:none` is set.
+- Ordered source-root content (including `lombok.config` and Surefire
+  filter/property files). Swapping the contents of the include and exclude
+  files must change the key. Pre-existing compiler output resources are
+  keyed by module-relative name and content unless `-proc:none` is set;
+  preceding Kotlin outputs are always included.
 - Resolved `annotationProcessorPaths` artifacts when configured.
 - Ordered classpath content (including Surefire `additionalClasspathElements`
   and option-free `-javaagent` JARs). JAR entries (including directory entries
@@ -411,9 +425,9 @@ for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
 
-Kotlin, Shade, Spring Boot, Quarkus and Failsafe send `ordered` components
-(`name`, `paths`) for raw
-input trees and classpaths. Unlike `files`, positions including missing roots
+The extension sends `ordered` components (`name`, `paths`) for source inputs,
+compiler output resources and the binary inputs of Kotlin, Shade, Spring Boot,
+Quarkus and Failsafe. Unlike `files`, positions including missing roots
 are significant; unlike `classpath`, archives are not normalized. This covers
 Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
 records the produced class paths in project context; only a matching set can
@@ -434,6 +448,10 @@ client disables caching for the session, interrupts the socket operation or
 terminates its private process, and lets Maven proceed. A late daemon restore
 can only write to that request's private staging directory. Maven checks the
 response, file count and output locations before publishing by atomic rename.
+After validating every staged file, Maven can rename a missing directory
+inside a declared output in one operation. Existing directories (including
+resources or Kotlin classes) are merged file by file. Cross-filesystem
+publication uses temporary siblings and atomic file renames.
 
 The Java reader accepts only a complete flat object matching the outstanding
 operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative

@@ -3,10 +3,13 @@ package io.github.jdubois.cacheteria.maven;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -23,30 +26,51 @@ final class RestoreStage implements AutoCloseable {
     }
 
     void publish(Path base, List<File> outputs, int expected, boolean archive) throws IOException {
-        base = base.toAbsolutePath().normalize();
-        List<Path> files;
-        try (var paths = Files.walk(directory)) {
-            files = paths.filter(path -> !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
-                    .toList();
-        }
-        if (files.size() != expected || (archive && expected != 1)) {
-            throw new IOException("incomplete staged restore");
-        }
+        Path module = base.toAbsolutePath().normalize();
         List<Path> roots = outputs.stream()
                 .map(file -> file.toPath().toAbsolutePath().normalize())
                 .toList();
-        for (Path file : files) {
-            Path dest = base.resolve(directory.relativize(file));
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                    || (archive ? !dest.equals(roots.get(0)) : roots.stream().noneMatch(dest::startsWith))) {
-                throw new IOException("unexpected staged output " + file);
+        List<Path> files = new ArrayList<>();
+        Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                Path dest = module.resolve(directory.relativize(file));
+                if (!attrs.isRegularFile()
+                        || (archive
+                                ? !dest.equals(roots.get(0))
+                                : roots.stream().noneMatch(dest::startsWith))) {
+                    throw new IOException("unexpected staged output " + file);
+                }
+                files.add(dest);
+                return FileVisitResult.CONTINUE;
             }
+        });
+        if (files.size() != expected || (archive && expected != 1)) {
+            throw new IOException("incomplete staged restore");
         }
         List<Path> created = new ArrayList<>();
+        Path prepared = null;
+        Path moved = null;
         try {
-            for (Path file : files) {
-                Path dest = base.resolve(directory.relativize(file));
-                Files.createDirectories(dest.getParent());
+            for (Path dest : files) {
+                // The walk is depth-first: a renamed subtree's remaining files are contiguous.
+                if (moved != null && dest.startsWith(moved)) {
+                    created.add(dest);
+                    continue;
+                }
+                Path parent = dest.getParent();
+                Path file = directory.resolve(module.relativize(dest));
+                if (!parent.equals(prepared)) {
+                    if (!archive
+                            && roots.stream().anyMatch(parent::startsWith)
+                            && publishNewDirectory(file.getParent(), parent)) {
+                        moved = parent;
+                        created.add(dest);
+                        continue;
+                    }
+                    Files.createDirectories(parent);
+                    prepared = parent;
+                }
                 boolean fresh = Files.notExists(dest, LinkOption.NOFOLLOW_LINKS);
                 publishFile(file, dest);
                 if (fresh) {
@@ -58,6 +82,20 @@ final class RestoreStage implements AutoCloseable {
                 Files.deleteIfExists(file);
             }
             throw e;
+        }
+    }
+
+    private static boolean publishNewDirectory(Path source, Path dest) throws IOException {
+        if (!Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        Files.createDirectories(dest.getParent());
+        try {
+            Files.move(source, dest, StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (AtomicMoveNotSupportedException e) {
+            // Different filesystems: publish individual files via sibling temporaries.
+            return false;
         }
     }
 

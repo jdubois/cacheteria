@@ -121,8 +121,13 @@ cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
 cmp "$work/jacoco-it.exec" target/jacoco-it.exec
 run "${mixed[@]}" -Dcacheteria.tests=false > fresh.log 2>&1
 grep -F 'failsafe-plugin:integration-test (default): Test result caching disabled' fresh.log
+grep -Fq 'Running demo.MainIT' fresh.log
 grep -F 'Tests run: 1, Failures: 0, Errors: 0' fresh.log
 grep -F '[cacheteria] HIT  mixed compiler:testCompile' fresh.log
+grep -Fq '[cacheteria] HIT  mixed kotlin:test-compile' fresh.log
+grep -Fq '[cacheteria] HIT  mixed spring-boot:repackage' fresh.log
+if grep -E '\[cacheteria\].*mixed failsafe:integration-test' fresh.log; then exit 1; fi
+test -s target/jacoco-it.exec
 printf 'package demo\nclass K { fun n() = 8 }\n' > src/main/java/demo/K.kt
 for attempt in 1 2; do
   if run "${mixed[@]}" > "fail-$attempt.log" 2>&1; then exit 1; fi
