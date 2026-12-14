@@ -12,7 +12,7 @@ copying, `clean`, `install` and `deploy`, run normally.
 |---|---|---|
 | Maven Compiler 3.x | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
 | Kotlin Maven 2.x | `compile`, `test-compile` | Restores Kotlin classes and module metadata. A following `javac` fingerprints the Kotlin outputs. |
-| Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. |
+| Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. [Testcontainers modules](#testcontainers) run normally by default. |
 | Maven JAR 3.x | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
 | Maven Shade 3.x | `shade` | Restores and attaches a separate shaded JAR. Requires `shadedArtifactAttached=true`, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
 | Spring Boot 3.x/4.x | `repackage` | Restores and attaches a separate repackaged JAR. Requires a classifier, no custom layout factory, layers or launch script. |
@@ -69,7 +69,7 @@ entries stay intact. Maven still decides which tests to run. This does not overr
 JUnit conditions or Docker availability. Other rules, including `testCompile`,
 stay enabled.
 
-Separate deterministic tests from container tests using distinct plugin
+Separate deterministic tests from tests with external inputs using distinct plugin
 executions with **different report and coverage destinations**. For example,
 set these properties in the module POM or on the Maven command line:
 
@@ -89,75 +89,26 @@ directories (module-relative or absolute) and required environment variable
 names. Missing inputs bypass reuse. Names and order matter; use relative
 paths for portable keys. Only an environment digest goes to the engine,
 but test reports themselves may contain sensitive data. Don't use secrets.
-Declarations affect test results, **not** database snapshots.
 
-`-Dcacheteria.testcontainers=strict` bypasses test-result caching when
-`org.testcontainers` is in the resolved dependencies. This includes mixed
-suites: Maven cannot prove Docker availability, image selection or skip
-conditions in a test JVM. Neither a pass nor a Docker-related skip is reused
-in this mode. Use `tests=false` for Docker Compose or custom clients without
-that dependency. Failsafe caching still requires opt-in.
+### Testcontainers
 
-### Testcontainers fixtures
+By default (`cacheteria.testcontainers=strict`), a direct or transitive
+`org.testcontainers` dependency makes **all Surefire and Failsafe executions
+in that module** run normally. This includes mixed suites, even with
+`cacheteria.tests.<id>=true`. Cacheteria neither restores nor saves their
+reports or coverage data. Compilation and packaging remain eligible for reuse.
 
-For fresh, disposable databases with deterministic SQL migrations, install
-the optional Java 17 library with `mvn -f testcontainers/pom.xml install`.
-Add this dependency alongside your JDBC driver and either Flyway (core
-and database module) or Liquibase:
+Maven cannot predict Docker availability, image selection or skip conditions
+in a test JVM. A previous pass or skip could hide a failure today. Use
+`-Dcacheteria.testcontainers=off` only if those inputs don't affect the tests
+you cache. Other safeguards still apply, and Failsafe caching still requires
+opt-in. For Docker Compose or custom clients without that dependency, use
+`-Dcacheteria.tests=false`.
 
-```xml
-<dependency>
-  <groupId>com.julien-dubois.cacheteria</groupId>
-  <artifactId>cacheteria-testcontainers</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
-  <scope>test</scope>
-</dependency>
-```
-
-The helper uses Testcontainers Java 2.x. Use the returned, already started
-container's JDBC URL and credentials, then close it:
-
-```java
-import io.github.jdubois.cacheteria.testcontainers.DatabaseFixture;
-import java.nio.file.Path;
-
-// Inside a test or suite setup:
-try (var db = DatabaseFixture.flyway(Path.of("src/main/resources/db/migration"))
-        .postgres("postgres:17");
-     var connection = db.createConnection("")) {
-    // Exercise the migrated database here.
-}
-```
-
-For Liquibase, use `DatabaseFixture.liquibase(Path.of("src/test/db"), "changes.sql")`.
-Both plans support `.postgres("postgres:17")` and `.mysql("mysql:8.4.6")`.
-Use the official images with default database settings. Don't also start
-this container with JUnit or run a second initializer in Spring.
-
-If you installed the snapshot in `~/.m2/repository`, run
-`mvn -Dcacheteria.repo=false -Dcacheteria.fixtures=true clean verify` with
-`CACHETERIA_BIN` pointing to the release engine. This lets Maven see the
-local install. The helper reads settings in the test JVM;
-keep Maven user property promotion enabled or pass settings to that JVM
-explicitly. Without the flag, or with `-Dcacheteria.enabled=false`, the
-helper migrates normally. A direct library dependency or `fixtures=true`
-makes test goals run fresh by default. Set `cacheteria.tests.<id>=true`
-only for a separate, self-contained execution that does not use fixtures.
-
-On a miss the helper migrates and saves a logical dump before returning
-the database. On a hit it restores into a new container. No volumes, ports
-or running databases are shared. Lookup failures run migrations; failed
-restores discard the container before retrying from scratch. Startup and
-migration failures still fail the test. Disable snapshots when testing
-migrations themselves.
-
-Keep all scripts, changelogs and seed data in one directory. Don't enable
-snapshots for external includes, custom callbacks, runtime placeholders,
-time-dependent data, server-wide objects such as roles, or external side
-effects. Dumps contain data and execute SQL on restore. Use only trusted,
-non-sensitive test data and trusted local writers. The separate `fixtures/`
-store is not included in the normal remote index or setup action. Use
-`cacheteria --dir /absolute/store/fixtures gc` for its own disk budget.
+No extra library or test changes are needed. If you used the former
+`cacheteria-testcontainers` helper, switch back to your usual container and
+migration setup and remove the helper dependency. Cacheteria no longer
+creates or restores database snapshots.
 
 To prefetch images, pass `-Dcacheteria.prefetchImages=...` with comma-separated
 `repository@sha256:<64 lowercase hex digits>` references. The Maven process
@@ -224,8 +175,7 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.tests=false` | `true` | [Run Surefire and Failsafe normally](#fresh-tests-and-declared-inputs), without reading or saving results, even with `-Dcacheteria.extended=true`. |
 | `-Dcacheteria.tests.<id>=false` | Inherited | Disable test caching by execution ID. |
 | `-Dcacheteria.testInputs` / `-Dcacheteria.testEnv` | Unset | Declare extra files, directories or environment variables for test results. |
-| `-Dcacheteria.testcontainers=strict` | `off` | Run test goals with Testcontainers dependencies normally. |
-| `-Dcacheteria.fixtures=true` | `false` | Enable [database snapshots](#testcontainers-fixtures) in the optional helper. |
+| `-Dcacheteria.testcontainers=off` | `strict` | Opt out of the automatic [Testcontainers](#testcontainers) test-cache bypass. |
 | `-Dcacheteria.prefetchImages` | Unset | Prefetch explicitly pinned Docker images. |
 | `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
 | `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction, restored-file publication and private engine operation timings. |
@@ -297,12 +247,8 @@ Click a module to search for its goals, or a bar to see its
 [outcome and timing](performance.md#analyze-a-local-build). Parallel goals
 can overlap. **Pause updates** freezes the display, not Maven.
 
-Search for `fixture`, `PostgreSQL` or `MySQL`, then expand a test goal.
-**Cache off** refers to the test result. A **Hit** under the database name
-means the helper restored setup, not test reports. **Reports hit** on the
-goal itself means Maven did not rerun that goal. Only helper-managed
-containers report phases, including image resolution in startup. The
-dashboard shows up to 12 fixture attempts per goal after it completes.
+**Reports hit** means Maven did not rerun the test goal. Expand a bypassed
+goal to see why Maven ran it, for example because of a Testcontainers dependency.
 
 Passed and failed reflect Maven's session result. **Interrupted** means the
 connection closed without a verdict; check the Maven log. The instance
@@ -334,8 +280,7 @@ The Maven lists don't scan your usual `~/.m2/repository`. They can be
 empty when [repository isolation](#repository-selection) is off.
 
 **Storage** counts each stored output once, after compression where used.
-It also shows metadata and indexes, aggregate database fixture storage
-when present (including fixture metadata), shared Maven dependencies and private
+It also shows metadata and indexes, shared Maven dependencies and private
 worktree repositories. These are file lengths, not allocated disk blocks.
 Logs, temporary files and checkout `target/` directories are excluded.
 Entry sizes can add up to more than stored outputs because multiple

@@ -49,21 +49,23 @@ class CacheteriaClientTest {
         project.setFile(base.resolve("pom.xml").toFile());
         session.setCurrentProject(project);
         var mojo = new MojoExecution(new Plugin(), "test", "unit");
-        request.getUserProperties().setProperty("cacheteria.fixtures", "true");
-        assertTrue(TestPolicy.freshReason(session, mojo).contains("fixtures"));
         project.getProperties().setProperty("cacheteria.tests.unit", "true");
         assertNull(TestPolicy.freshReason(session, mojo));
         request.getUserProperties().setProperty("cacheteria.tests", "false");
         assertTrue(TestPolicy.freshReason(session, mojo).contains("cacheteria.tests"));
 
         request.getUserProperties().remove("cacheteria.tests");
-        request.getUserProperties().setProperty("cacheteria.testcontainers", "strict");
         TestPolicy.appendInputs(new StringBuilder(), session, mojo);
         project.setArtifacts(Set.of(new DefaultArtifact(
                 "org.testcontainers", "testcontainers", "2", "test", "jar", null, new DefaultArtifactHandler("jar"))));
         var bypass = assertThrows(
                 IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, mojo));
         assertTrue(bypass.getMessage().contains("strict mode"));
+
+        project.getProperties().setProperty("cacheteria.testcontainers", "off");
+        TestPolicy.appendInputs(new StringBuilder(), session, mojo);
+        request.getUserProperties().setProperty("cacheteria.testcontainers", "strict");
+        assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, mojo));
     }
 
     @Test

@@ -12,7 +12,6 @@ use walkdir::WalkDir;
 struct Inventory {
     output_bytes: u64,
     metadata_bytes: u64,
-    fixture_bytes: u64,
     pool_bytes: u64,
     worktree_bytes: u64,
     blobs: usize,
@@ -82,18 +81,9 @@ fn entry(store: &Store, path: &Path) -> Result<Entry> {
 
 pub(super) fn scan(store: &Store) -> Result<String> {
     let mut inventory = Inventory::default();
-    for dir in [
-        "cas",
-        "ac",
-        "idx",
-        "jar",
-        "stat",
-        "m2",
-        "worktrees",
-        "fixtures",
-    ] {
+    for dir in ["cas", "ac", "idx", "jar", "stat", "m2", "worktrees"] {
         let root = store.root.join(dir);
-        if matches!(dir, "m2" | "worktrees" | "fixtures") && !root.try_exists()? {
+        if matches!(dir, "m2" | "worktrees") && !root.try_exists()? {
             continue;
         }
         for item in WalkDir::new(&root).follow_root_links(false) {
@@ -119,18 +109,6 @@ pub(super) fn scan(store: &Store) -> Result<String> {
                 continue;
             };
             match dir {
-                "fixtures" => {
-                    if matches!(
-                        item.path()
-                            .strip_prefix(&root)?
-                            .iter()
-                            .next()
-                            .and_then(|s| s.to_str()),
-                        Some("cas" | "ac" | "idx" | "jar" | "stat")
-                    ) {
-                        inventory.fixture_bytes += meta.len();
-                    }
-                }
                 "cas" => {
                     inventory.output_bytes += meta.len();
                     inventory.blobs += 1;

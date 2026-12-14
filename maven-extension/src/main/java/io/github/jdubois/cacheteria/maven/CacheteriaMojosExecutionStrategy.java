@@ -96,11 +96,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (fresh != null) {
                     client.disabled.incrementAndGet();
                     LOG.info("[cacheteria] {}:{} ({}): {}", m.getArtifactId(), m.getGoal(), m.getExecutionId(), fresh);
-                    try (var profile = ContainerProfile.open(session, m, goal)) {
-                        runner.run(m);
-                        if (goal != null) {
-                            goal.result("disabled", fresh);
-                        }
+                    runner.run(m);
+                    if (goal != null) {
+                        goal.result("disabled", fresh);
                     }
                     context = null;
                 } else if (!active || !client.enabled(session)) {

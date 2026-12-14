@@ -120,10 +120,6 @@ select:hover, input:hover { border-color: var(--muted) }
 .row[aria-expanded=true] svg { transform: rotate(90deg) }
 .explain { padding: .25rem .7rem 1rem; font-size: .9rem; overflow-wrap: anywhere }
 .explain small { display: block; margin-top: .35rem; color: var(--muted); font-size: .81rem }
-.row strong small { display: block; color: var(--muted); font-size: .85rem; font-weight: 400 }
-.fixture { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .65rem; max-width: 28rem }
-.fixture dl { display: grid; grid-template-columns: 1fr auto; gap: .15rem 1rem; margin: .4rem 0; font-size: .85rem }
-.fixture dd { margin: 0; text-align: right }
 #cache-view { grid-template-columns: minmax(20rem, 25%) minmax(0, 1fr) }
 #cache-view aside { height: auto; min-height: calc(100vh - 4.25rem) }
 #storage { padding: 0 1.3rem 1rem }
@@ -132,7 +128,6 @@ select:hover, input:hover { border-color: var(--muted) }
 #distribution span + span { box-shadow: inset 1px 0 var(--paper) }
 .outputs { --mark: #008272 }
 .indexes { --mark: #8194a9 }
-.fixtures { --mark: #d6751e }
 .pool { --mark: #347bd0 }
 .overlays { --mark: var(--ink) }
 .storage-line, .files li { display: flex; justify-content: space-between; gap: .6rem; font-size: .85rem; padding: .35rem 0 }
