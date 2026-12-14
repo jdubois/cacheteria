@@ -4,8 +4,9 @@
 
 The original study ran on 12–13 December 2026 on one Apple M1 Pro (10 logical
 CPUs, 32 GiB RAM, macOS 27.2.1 arm64). It used 13 plain Maven and 14
-Cacheteria invocations. The commands below reconstruct the study; BootUI
-is **not** a project in `scripts/benchmark.py --suite all`.
+Cacheteria invocations. The commands below reconstruct the study. The
+[opt-in BootUI benchmark](performance.md#other-reproducible-benchmarks)
+uses a different revision and workload and is not part of the default suite.
 
 ## 1. Pin the sources and build the tools
 

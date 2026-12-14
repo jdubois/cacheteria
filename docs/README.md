@@ -69,6 +69,9 @@ hit puts real files back where the plugin would have written them:
 | `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
 | `shade:shade` or `spring-boot:repackage` | A separate JAR such as `target/app-1.0-boot.jar`, attached to the Maven project | Bundling dependencies without replacing the main JAR |
 
+Use `-Dcacheteria.tests=false` to run tests without reusing or saving their
+results. Compilation, including test compilation, can still hit the cache.
+
 Cacheteria also reuses [supported verification checks](reference.md#verification-checks)
 by default. A hit restores any reports or indexes without running the check.
 Use `-Dcacheteria.checks=false` to run the checks while still caching other goals.
@@ -199,7 +202,7 @@ XML entry to stop loading the extension entirely.
 | `MISS` | Read the changed inputs in parentheses. Repeat with the same source, JDK, profiles, Maven properties and store. A first lookup in an empty store should miss. |
 | `cache bypassed` | Read the reason. Existing `.class` files or [JaCoCo data](reference.md#jacoco-coverage) can prevent reuse; try `clean verify`. |
 | `compiler output already contains class files` after `clean` in a mixed Kotlin/Java module | Check the earlier Kotlin log for a bypass. `javac` can reuse [supported Kotlin outputs](reference.md#supported-goals) only if Cacheteria tracked them and the set of class files hasn't changed. |
-| 100% hit rate but Maven is still busy | The rate counts hits and misses, not bypasses, unsupported goals, dependency resolution or startup. [Analyze a local build](performance.md#analyze-a-local-build) to see where goal time goes. |
+| 100% hit rate but Maven is still busy | Compare `goals reused` with the total: the hit rate excludes bypassed, disabled and unsupported goals. [Analyze a local build](performance.md#analyze-a-local-build) to see where goal time goes. |
 | An installed dependency disappeared | Check the worktree repository in the log. Build upstream modules with `-pl ... -am`, install in this worktree or explicitly select Maven's usual repository. |
 | Results look stale | Run an uncached clean build. Check for undeclared inputs and use a separate store for each trust boundary. See [security guidance](../SECURITY.md). |
 

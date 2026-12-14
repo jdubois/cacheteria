@@ -14,6 +14,17 @@ import org.junit.jupiter.api.io.TempDir;
 
 class TestAgentsTest {
     @Test
+    void bypassesArgumentFilesEvenWithoutCoverage(@TempDir Path base) throws IOException {
+        for (String line : List.of("@args", "-ea '@args'", "\"@test options.txt\"", "@\"test options.txt\"")) {
+            assertThrows(IllegalStateException.class, () -> TestAgents.parse(line, base.toFile(), base.toFile()), line);
+        }
+        assertEquals(
+                List.of(),
+                TestAgents.parse("-Duser=dev@example.com", base.toFile(), base.toFile())
+                        .jars());
+    }
+
+    @Test
     void requiresAnUnambiguousPrivateCoverageOutput(@TempDir Path base) throws IOException {
         Path jar = base.resolve("org.jacoco.agent-0.8.16-runtime.jar");
         Manifest manifest = new Manifest();

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.jar.JarFile;
+import java.util.regex.Pattern;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
@@ -18,6 +19,8 @@ import org.codehaus.plexus.component.configurator.expression.ExpressionEvaluatio
 
 /** Agents in the effective test JVM command. Coverage is relative to the module, including in staging. */
 record TestAgents(List<File> jars, Path coverage, String options) {
+    private static final Pattern ARGUMENT_FILE = Pattern.compile("(?:^|\\s)[\"']?@");
+
     static TestAgents resolve(MojoExecution mojo, MavenSession session, MavenProject project)
             throws ExpressionEvaluationException, IOException {
         String line = ConfigNormalizer.interpolateSurefireArgLine(
@@ -25,8 +28,11 @@ record TestAgents(List<File> jars, Path coverage, String options) {
         var environment = ConfigNormalizer.evalStringMap(mojo, session, "environmentVariables");
         for (String name : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")) {
             String options = environment.getOrDefault(name, System.getenv(name));
-            if (options != null && (options.contains("-javaagent:") || options.contains("jacoco-agent."))) {
-                throw new IllegalStateException("unmodeled test agent settings in " + name);
+            if (options != null
+                    && (options.contains("-javaagent:")
+                            || options.contains("jacoco-agent.")
+                            || ARGUMENT_FILE.matcher(options).find())) {
+                throw new IllegalStateException("unmodeled test agent or argument file in " + name);
             }
         }
         TestAgents agents =
@@ -56,7 +62,9 @@ record TestAgents(List<File> jars, Path coverage, String options) {
         List<File> jars = new ArrayList<>();
         Path coverage = null;
         List<String> options = new ArrayList<>();
-        boolean argumentFile = false;
+        if (ARGUMENT_FILE.matcher(line).find()) {
+            throw new IllegalStateException("test JVM argument files are not fingerprinted");
+        }
         for (String token : line.split("\\s+")) {
             if (token.length() > 1
                     && ((token.startsWith("\"") && token.endsWith("\""))
@@ -64,7 +72,6 @@ record TestAgents(List<File> jars, Path coverage, String options) {
                 token = token.substring(1, token.length() - 1);
             }
             if (!token.startsWith("-javaagent:")) {
-                argumentFile |= token.startsWith("@");
                 String lower = token.toLowerCase(Locale.ROOT);
                 if (lower.contains("jacoco") || lower.contains("destfile=") || token.contains("-javaagent:")) {
                     throw new IllegalStateException("ambiguous test agent or JaCoCo property override");
@@ -96,8 +103,8 @@ record TestAgents(List<File> jars, Path coverage, String options) {
             }
             coverage = destination(spec[1], base.toPath(), target.toPath(), options);
         }
-        if (coverage != null && (jars.size() != 1 || argumentFile)) {
-            throw new IllegalStateException("JaCoCo with multiple agents or argument files");
+        if (coverage != null && jars.size() != 1) {
+            throw new IllegalStateException("JaCoCo with multiple agents");
         }
         return new TestAgents(jars, coverage, String.join(",", options));
     }

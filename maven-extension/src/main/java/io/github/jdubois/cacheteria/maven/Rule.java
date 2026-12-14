@@ -121,6 +121,10 @@ enum Rule {
         return this == COMPILE || this == TEST_COMPILE;
     }
 
+    boolean isTestExecution() {
+        return this == SUREFIRE || this == FAILSAFE;
+    }
+
     boolean isKotlin() {
         return this == KOTLIN || this == KOTLIN_TEST;
     }
@@ -460,7 +464,7 @@ enum Rule {
             tc = lookupBuildContextToolchain(mojo, session, p, toolchainManager, mojoScope);
         }
         if (tc != null) {
-            String tool = tc.findTool(this == SUREFIRE || this == FAILSAFE ? "java" : (isJar() ? "jar" : "javac"));
+            String tool = tc.findTool(isTestExecution() ? "java" : (isJar() ? "jar" : "javac"));
             if (tool == null) {
                 throw new IllegalStateException("JDK toolchain missing executable");
             }
@@ -742,13 +746,15 @@ enum Rule {
         List<Artifact> artifacts =
                 mojo.getMojoDescriptor().getPluginDescriptor().getArtifacts();
         if (artifacts == null || artifacts.isEmpty()) {
-            return List.of();
+            throw new IllegalStateException("unresolved plugin classpath");
         }
         List<File> files = new ArrayList<>(artifacts.size());
         for (Artifact a : artifacts) {
-            if (a.getFile() != null) {
-                files.add(a.getFile());
+            File file = a.getFile();
+            if (file == null || !file.isFile()) {
+                throw new IllegalStateException("unresolved plugin artifact: " + a.getId());
             }
+            files.add(file);
         }
         return files;
     }

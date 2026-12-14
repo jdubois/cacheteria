@@ -49,14 +49,21 @@ indexes containing local paths are only reused within the same checkout.
   no existing classes or Kotlin module metadata. Custom compiler plugins,
   arguments, scripts and JDK overrides run uncached.
 - **Tests:** bypasses include offline JaCoCo instrumentation, other agents
-  with options, agents injected via JVM environment settings, `forkCount=0`,
+  with options, agents injected via JVM environment settings, JVM argument
+  files (such as `-DargLine=@options.txt`), `forkCount=0`,
   `testFailureIgnore=true`, custom JVMs, `additionalClasspathDependencies`,
   `dependenciesToScan` and `classpathDependencyScopeExclude`.
 - **Packaging:** a manifest setting that would embed a normalized local path
   can prevent reuse. An external `manifestFile` is fingerprinted by content.
   Plugin side effects not covered by a rule cannot be inferred from files.
 
-For fresh evidence run `mvn -Dcacheteria.enabled=false clean verify`. See
+If tests depend on the current environment (for example, whether Docker is
+available), run `mvn -Dcacheteria.tests=false clean verify`. Surefire and
+Failsafe run normally without reading or writing cached reports or JaCoCo
+data. This leaves existing entries intact and doesn't override Maven's
+test selection or skip flags. Compilation and packaging remain cacheable.
+
+For fully uncached verification run `mvn -Dcacheteria.enabled=false clean verify`. See
 [how keys and restores work](architecture.md#keys-and-portability) and
 [security guidance](../SECURITY.md).
 
@@ -115,8 +122,9 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.daemon=false` | `true` | Ignore a running shared instance and use a private process. |
 | `-Dcacheteria.timeoutMillis` | `30000` | Positive timeout per connection or request. Timeout disables caching for the rest of the session. |
 | `-Dcacheteria.checks=false` | `true` | Disable caching for Enforcer, Spotless, Checkstyle and PMD. |
+| `-Dcacheteria.tests=false` | `true` | Disable caching for Surefire `test` and Failsafe `integration-test`, even with `-Dcacheteria.extended=true`. |
 | `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
-| `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction and engine operation timings. |
+| `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction, restored-file publication and private engine operation timings. |
 | `CACHETERIA_IMMUTABLE_M2` | Unset | Absolute root of a [sealed Maven repository](#immutable-maven-repositories). |
 | `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | Unset | Fetch missing objects from a [pinned snapshot](#read-only-remote-snapshots). |
 

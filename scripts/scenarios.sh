@@ -39,6 +39,15 @@ EOF
   </plugins></pluginManagement></build>
   <profiles>
     <profile>
+      <id>compiler-dependency</id>
+      <build><plugins><plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <dependencies><dependency>
+          <groupId>org.junit.platform</groupId><artifactId>junit-platform-commons</artifactId><version>1.11.4</version>
+        </dependency></dependencies>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
       <id>file-manifest</id>
       <build><plugins><plugin>
         <artifactId>maven-jar-plugin</artifactId>
@@ -132,6 +141,9 @@ generate "$WORK/main"
 git -C "$WORK/main" worktree add -q "$WORK/wt1" -b wt1
 git -C "$WORK/main" worktree add -q "$WORK/wt2" -b wt2
 M=$WORK/main W=$WORK/wt1
+
+(cd "$M" && "${MVN:-mvn}" -B -ntp -N clean -Dcacheteria.repo=false -Dcacheteria.enabled=false > "$WORK/disabled.log" 2>&1)
+if grep -Fq '[cacheteria]' "$WORK/disabled.log"; then exit 1; fi
 
 build "$M" 0      "cold build"
 test -d "$CACHETERIA_DIR/m2/org/junit"
@@ -257,6 +269,10 @@ build "$W" 18     "-DskipTests re-keys surefire only" -DskipTests
 build "$W" 12     "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
 build "$W" $TOTAL "back to original dependency version"
 
+build "$W" 2 "changing only the compiler plugin classpath re-keys javac" -pl core -Pcompiler-dependency
+grep -E 'MISS core compiler:compile .*plugin-classpath' "$W.build.log"
+cmp "$M/core/target/classes/demo/core/C1.class" "$W/core/target/classes/demo/core/C1.class"
+
 # Two agents building concurrently in two worktrees, sharing one cache.
 echo "// a" >> "$WORK/wt1/api/src/main/java/demo/api/C2.java"
 echo "// b" >> "$WORK/wt2/web/src/main/java/demo/web/C3.java"
@@ -314,6 +330,33 @@ grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
 grep -Fq 'hit: 18 ' "$WORK/analysis.html"
 grep -Eq 'unsupported +core resources:resources' "$WORK/analysis.txt"
 grep -Eq 'hit +app surefire:test' "$WORK/analysis.txt"
+python3 - "$WORK/parallel-test-2.log" "$W/target/cacheteria-analysis.json" <<'PY'
+import json, pathlib, sys
+log = pathlib.Path(sys.argv[1]).read_text()
+goals = json.loads(pathlib.Path(sys.argv[2]).read_text())["goals"]
+unsupported = sum(g["outcome"] == "unsupported" for g in goals)
+assert unsupported > 0 and f"{unsupported} unsupported, 18 of {len(goals)} goals reused" in log
+PY
+
+# An external input can change without invalidating a cached test result.
+cat > "$W/core/src/test/java/demo/core/ExternalInputTest.java" <<'EOF'
+package demo.core;
+class ExternalInputTest {
+    @org.junit.jupiter.api.Test void check() {
+        org.junit.jupiter.api.Assertions.assertFalse(new java.io.File("offline").exists(), "service offline");
+    }
+}
+EOF
+build "$W" 2 "uncached tests still produce reports" -pl core -Dcacheteria.tests=false
+test -s "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml"
+grep -Fq '1 disabled, 2 of ' "$W.build.log"
+build "$W" 3 "uncached tests did not populate the cache" -pl core
+grep -Fq 'MISS core surefire:test' "$W.build.log"
+touch "$W/core/offline"
+build "$W" fail "fresh tests ignore cached success" -pl core -Dcacheteria.tests=false
+grep -Fq 'service offline' "$W.build.log"
+grep -Fq 'HIT  core compiler:testCompile' "$W.build.log"
+rm "$W/core/offline" "$W/core/src/test/java/demo/core/ExternalInputTest.java"
 
 # Maven user properties promoted to Surefire system properties must participate in the key.
 build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
@@ -322,6 +365,25 @@ build "$W" fail "-Ddemo.mode=bad invalidates Surefire and fails" -pl core -Ddemo
 build "$W" 3 "one multiline property passes" -pl core $'-Ddemo.a=ok\ndemo.mode=bad'
 build "$W" fail "two distinct properties must not reuse a multiline value" -pl core -Ddemo.a=ok -Ddemo.mode=bad
 grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
+
+# The same pair of files in opposite roles must select different tests.
+filters=(-pl core -Dsurefire.includesFile=include.txt -Dsurefire.excludesFile=exclude.txt)
+for selected in 1 2; do
+  printf '**/C%sTest.java\n' "$selected" > "$W/core/include.txt"
+  printf '**/C%sTest.java\n' "$((3 - selected))" > "$W/core/exclude.txt"
+  build "$W" 3 "Surefire filter files select C${selected}Test" "${filters[@]}"
+  test -s "$W/core/target/surefire-reports/TEST-demo.core.C${selected}Test.xml"
+  test ! -e "$W/core/target/surefire-reports/TEST-demo.core.C$((3 - selected))Test.xml"
+done
+rm "$W/core/include.txt" "$W/core/exclude.txt"
+
+printf '%s\n' '-Ddemo.mode=good' > "$W/core/options.txt"
+build "$W" 3 "test JVM argument file bypasses Surefire" -pl core -DargLine=@options.txt
+grep -Fq 'test JVM argument files are not fingerprinted' "$W.build.log"
+printf '%s\n' '-Ddemo.mode=bad' > "$W/core/options.txt"
+build "$W" fail "edited JVM argument file exposes failing tests" -pl core -DargLine=@options.txt
+grep -Fq 'expected: not equal but was: <bad>' "$W.build.log"
+rm "$W/core/options.txt"
 
 # Ordinary user properties remain literal even when they match Maven 4's injected paths.
 for checkout in "$M" "$W"; do
@@ -415,6 +477,10 @@ printf 'build.time=1\n' > "$W/core/src/main/resources/build.properties"
 build "$W" 16 "resource-only edit in core preserves downstream compiles"
 printf 'build.time=2\n' > "$W/core/src/main/resources/build.properties"
 build "$W" 16 "changing resource timestamp preserves downstream compiles"
+mv "$W/core/src/main/resources/build.properties" "$W/core/src/main/resources/renamed.properties"
+build "$W" 1 "renaming a compiler resource invalidates javac" -pl core
+grep -Fq 'MISS core compiler:compile' "$W.build.log"
+cmp "$W/core/src/main/resources/renamed.properties" "$W/core/target/classes/renamed.properties"
 rm -rf "$W/core/src/main/resources"
 reset "$W"
 build "$W" $TOTAL "restoring clean tree hits all steps"

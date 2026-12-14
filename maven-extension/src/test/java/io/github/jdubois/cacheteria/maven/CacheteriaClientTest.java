@@ -117,6 +117,38 @@ class CacheteriaClientTest {
     }
 
     @Test
+    void publishesNewPackagesAndMergesExistingOutputs(@TempDir Path base) throws IOException {
+        Path classes = Files.createDirectories(base.resolve("classes"));
+        Files.writeString(classes.resolve("config.properties"), "existing");
+        try (var stage = new RestoreStage()) {
+            Path pkg = Files.createDirectories(stage.directory.resolve("classes/demo"));
+            Files.writeString(pkg.resolve("A.class"), "a");
+            Files.writeString(pkg.resolve("B.class"), "b");
+            Files.writeString(Files.createDirectory(pkg.resolve("nested")).resolve("C.class"), "c");
+            Files.writeString(pkg.getParent().resolve("Top.class"), "top");
+            stage.publish(base, List.of(classes.toFile()), 4, false);
+        }
+        assertEquals("existing", Files.readString(classes.resolve("config.properties")));
+        assertEquals("top", Files.readString(classes.resolve("Top.class")));
+        assertEquals("a", Files.readString(classes.resolve("demo/A.class")));
+        assertEquals("b", Files.readString(classes.resolve("demo/B.class")));
+        assertEquals("c", Files.readString(classes.resolve("demo/nested/C.class")));
+    }
+
+    @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void validatesWholeSubtreeBeforePublishingNewDirectories(@TempDir Path base) throws IOException {
+        Path classes = base.resolve("classes");
+        try (var stage = new RestoreStage()) {
+            Path pkg = Files.createDirectories(stage.directory.resolve("classes/demo"));
+            Files.writeString(pkg.resolve("A.class"), "a");
+            Files.createSymbolicLink(pkg.resolve("link"), base);
+            assertThrows(IOException.class, () -> stage.publish(base, List.of(classes.toFile()), 2, false));
+            assertFalse(Files.exists(classes));
+        }
+    }
+
+    @Test
     void rejectsPartialRestoresBeforeReplacingAnyFiles(@TempDir Path base) throws IOException {
         Path classes = Files.createDirectory(base.resolve("classes"));
         Path output = Files.writeString(classes.resolve("A.class"), "Maven");

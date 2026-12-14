@@ -14,7 +14,7 @@ Use `scripts/benchmark.py` from the repository root to measure whether engine or
 
 ## Recommended Workflows
 
-### 1. Fast Back-to-Back A/B Check on a Code Change (~1.5–2 min)
+### 1. Back-to-Back A/B Check on a Code Change
 
 Preferred when testing an optimization on the same machine—eliminates cross-day thermal and background-load drift by benchmarking `origin/main` and your current working tree back-to-back:
 
@@ -46,6 +46,14 @@ To run a subset of the OSS corpus (for example, single-module `jsoup` + multi-mo
 python3 scripts/benchmark.py --suite oss --projects jsoup,feign --trials 2 --ab origin/main
 ```
 
+For the opt-in BootUI CLI reactor and Spring Petclinic (fresh worktrees and
+bytecode-changing edits), set `JAVA_HOME_25` and start Docker for database
+tests. These longer builds are not part of the default corpus:
+
+```sh
+python3 scripts/benchmark.py --suite oss --projects boot-ui,petclinic --trials 1
+```
+
 ### 4. Refreshing `benchmarks/baseline.json`
 
 Only update `benchmarks/baseline.json` when intentionally recording a new reference milestone on a quiet machine:
@@ -56,5 +64,5 @@ python3 scripts/benchmark.py --suite synthetic --trials 3 --save-baseline benchm
 
 ## Interpreting Results
 
-- Prioritize **`cpu_s` (`user + sys` CPU-seconds)** and **`lookup_ms` / `restore_ms` / `save_ms`** alongside `wall_s`; CPU and trace timings are significantly less sensitive to transient OS scheduling noise than single-trial wall-clock time.
+- Compare `cpu_s`, `lookup_ms` (includes staging), `publish_ms` and `save_ms` alongside `wall_s`. A `null` timing was unavailable, not zero. Compare `hits` to `goals` to include unsupported, disabled and bypassed goals in the denominator.
 - Check **`hit_pct`** and **`bypassed`**: a drop in `wall_s` accompanied by a parity error is a bug, and a drop in `hit_pct` on `comment_root` or `resource_root` indicates a cache-key regression.

@@ -119,6 +119,12 @@ run "${mixed[@]}" > warm.log 2>&1
 grep -F '[cacheteria] HIT  mixed failsafe:integration-test' warm.log
 cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
 cmp "$work/jacoco-it.exec" target/jacoco-it.exec
+run "${mixed[@]}" -Dcacheteria.tests=false > fresh-tests.log 2>&1
+grep -Fq 'Running demo.MainIT' fresh-tests.log
+grep -Fq '[cacheteria] HIT  mixed kotlin:test-compile' fresh-tests.log
+grep -Fq '[cacheteria] HIT  mixed spring-boot:repackage' fresh-tests.log
+if grep -E '\[cacheteria\].*mixed failsafe:integration-test' fresh-tests.log; then exit 1; fi
+test -s target/jacoco-it.exec
 printf 'package demo\nclass K { fun n() = 8 }\n' > src/main/java/demo/K.kt
 for attempt in 1 2; do
   if run "${mixed[@]}" > "fail-$attempt.log" 2>&1; then exit 1; fi

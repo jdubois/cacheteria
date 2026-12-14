@@ -1,0 +1,56 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import benchmark
+
+
+class BenchmarkTest(unittest.TestCase):
+    def test_reuse_includes_goals_outside_the_hit_rate(self):
+        row = benchmark.goal_counts(
+            "[cacheteria] 5 hits, 0 misses, 2 bypassed (100% hit rate), 98 files restored, "
+            "8 unsupported, 1 disabled, 5 of 16 goals reused"
+        )
+        self.assertEqual(100, row["hit_pct"])
+        self.assertEqual("5/16", benchmark.reuse(row))
+        self.assertEqual((8, 1, 2), (row["unsupported"], row["disabled"], row["bypassed"]))
+        old = benchmark.goal_counts("[cacheteria] 0 hits, 0 misses, 3 bypassed")
+        self.assertEqual(3, old["bypassed"])
+        self.assertIsNone(old["goals"])
+
+    def test_historical_baseline_does_not_hide_new_scenarios(self):
+        row = {"wall_s": 2.0, "cpu_s": None, "hits": 5, "hit_pct": 100, "goals": 16}
+        current = {"oss": {"petclinic": {"relocated": row}}}
+        report = benchmark.format_comparison_markdown({"schema_version": 1}, current)
+        self.assertIn("`oss.petclinic.relocated` | — | 2.000s | — | — | — | 100% | 5/16", report)
+
+    def test_absent_trace_is_not_a_zero_duration(self):
+        row = benchmark.trace_timings(
+            "[cacheteria-trace] lookup_staged: 1 calls, 0ns\n"
+            "[cacheteria-trace] core compiler:compile: publication 1200 us\n"
+            "[cacheteria-trace] core jar:jar: publication 800 us\n"
+        )
+        self.assertEqual(2, row["publish_ms"])
+        self.assertEqual("0.0ms", benchmark.timing(row, "lookup_ms"))
+        self.assertIsNone(row["restore_ms"])
+        self.assertEqual("—", benchmark.timing(row, "restore_ms"))
+
+    def test_first_bad_trial_cannot_be_hidden_by_a_later_good_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            output = repo / "target/classes/Example.class"
+            output.parent.mkdir(parents=True)
+            output.write_bytes(b"correct")
+            expected = benchmark.fingerprint_outputs(repo)
+            runner = benchmark.Runner("mvn", repo / "engine", repo / "extension.jar", None)
+            contents = iter((b"wrong", b"correct"))
+
+            def build(cmd, **kwargs):
+                output.write_bytes(next(contents))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with patch.object(benchmark.subprocess, "run", side_effect=build):
+                with self.assertRaisesRegex(RuntimeError, "Example.class"):
+                    runner.run_median(2, lambda: runner.run_mvn(repo, ["clean", "test"], repo / "store", expected=expected))

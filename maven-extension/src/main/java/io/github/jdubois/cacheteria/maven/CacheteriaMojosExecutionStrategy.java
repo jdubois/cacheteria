@@ -85,6 +85,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         DependencyContext context = null;
         BuildAnalysis analysis = client.analysis;
         for (MojoExecution m : mojos) {
+            client.goals.incrementAndGet();
             Rule rule = Rule.of(m);
             BuildAnalysis.Goal goal = analysis == null
                     ? null
@@ -92,6 +93,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
                 if (!active || !client.enabled(session)) {
+                    if (rule == null) {
+                        client.unsupported.incrementAndGet();
+                    } else {
+                        client.disabled.incrementAndGet();
+                    }
                     runner.run(m);
                     if (goal != null) {
                         if (rule == null) {
@@ -115,6 +121,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     }
 
     private static boolean ruleEnabled(Rule rule, MavenSession session) {
+        if (rule.isTestExecution()
+                && !Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.tests", "true"))) {
+            return false;
+        }
         if (rule == Rule.QUARKUS || rule == Rule.FAILSAFE) {
             return Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.extended", "false"));
         }
@@ -169,20 +179,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> sources = rule.sources(m, session, p);
             List<File> outputResources = rule.outputResources(m, session, p);
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
-            if (rule.isCheck() || rule.extended()) {
-                plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
-            }
+            // Maven can leave the descriptor's artifact list empty until the first execution.
+            plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
             List<File> pluginCp = rule.pluginClasspath(m);
-            if ((rule.isCheck() || rule.extended())
-                    && (pluginCp.isEmpty() || !pluginCp.stream().allMatch(File::isFile))) {
-                throw new IllegalStateException("unresolved plugin classpath");
-            }
             List<File> cp = rule.classpath(m, session, p);
             boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
 
             StringBuilder components = new StringBuilder("[");
-            components.append(text("resolution", "maven-plan-v2"));
-            if (rule == Rule.SUREFIRE || rule == Rule.FAILSAFE) {
+            components.append(text("resolution", "maven-plan-v3"));
+            if (rule.isTestExecution()) {
                 TestAgents agents = TestAgents.resolve(m, session, p);
                 if (agents.coverage() != null) {
                     coverage = agents;
@@ -215,12 +220,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                                 toModuleRelative(p.getBasedir().toPath(), Rule.compilerStatus(m, p))));
             }
             components.append(',').append(text("plugin", plugin));
-            if (!pluginCp.isEmpty()) {
-                components
-                        .append(",{\"kind\":\"classpath\",\"name\":\"plugin-classpath\",\"entries\":")
-                        .append(paths(pluginCp))
-                        .append('}');
-            }
+            components
+                    .append(",{\"kind\":\"classpath\",\"name\":\"plugin-classpath\",\"entries\":")
+                    .append(paths(pluginCp))
+                    .append('}');
             components.append(',').append(text("jvm", jvm));
             if (rule.hasModuleInfo(sources)) {
                 components.append(',').append(text("project-version", String.valueOf(p.getVersion())));
@@ -248,24 +251,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             } else if (rule.isJar()) {
                 components.append(',').append(text("jar-metadata-v2", rule.jarMetadata(m, session, p)));
             }
+            // The same bytes in different roles (e.g. includesFile vs excludesFile) are not equivalent.
             components
-                    .append(rule.extended() ? ",{\"kind\":\"ordered\"" : ",{\"kind\":\"files\"")
-                    .append(",\"name\":\"sources\",\"paths\":")
+                    .append(",{\"kind\":\"ordered\",\"name\":\"sources\",\"paths\":")
                     .append(paths(sources))
                     .append('}');
             if (!outputResources.isEmpty()) {
-                boolean precompiled =
-                        rule.isKotlin() || Extended.followsKotlin(p, outs.get(0).toPath());
-                if (precompiled) {
-                    components
-                            .append(',')
-                            .append(text(
-                                    "precompiled-paths",
-                                    ConfigNormalizer.relativize(outputResources.toString(), session, p, client)));
-                }
+                List<String> resourcePaths = outputResources.stream()
+                        .map(file -> toModuleRelative(p.getBasedir().toPath(), file.toPath()))
+                        .toList();
                 components
-                        .append(precompiled ? ",{\"kind\":\"ordered\"" : ",{\"kind\":\"files\"")
-                        .append(",\"name\":\"output-resources\",\"paths\":")
+                        .append(',')
+                        .append(text("output-resource-paths", strings(resourcePaths)))
+                        .append(",{\"kind\":\"ordered\",\"name\":\"output-resources\",\"paths\":")
                         .append(paths(outputResources))
                         .append('}');
             }
@@ -307,7 +305,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     if (coverage != null) {
                         coverage.validate(stage.directory);
                     }
+                    long publishStart = TRACE ? System.nanoTime() : 0;
                     stage.publish(Path.of(base), outs, lookup.files, rule.isJar());
+                    if (TRACE) {
+                        LOG.info(
+                                "[cacheteria-trace] {}: publication {} us",
+                                label,
+                                (System.nanoTime() - publishStart) / 1000);
+                    }
                 }
             }
             if (lookup.hit) {

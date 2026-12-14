@@ -99,10 +99,11 @@ the read secret. Never expose it to PR code, run that code under
 Cache contents can include executable code, reports and project information.
 Don't cache secrets. See [security guidance](../SECURITY.md).
 
-Keep a fresh verification job when test execution matters. If the XML is
-present, bootstrap the extension first, then use
-`mvn -B -ntp -Dcacheteria.enabled=false clean verify`. A Surefire hit in
-the faster job restores old reports; it isn't a new test run.
+If the XML is present, bootstrap the extension first. To run tests in the
+current CI environment while reusing compilation and packaging, use
+`mvn -B -ntp -Dcacheteria.tests=false clean verify`. A Surefire hit restores
+old reports; it isn't a new test run. For release sign-off, keep a fully
+uncached job using `mvn -B -ntp -Dcacheteria.enabled=false clean verify`.
 
 Compare **whole job duration**, including setup, download and post-job
 upload. The [BootUI results](performance.md) measured local Maven time only.

@@ -52,6 +52,9 @@ public class CacheteriaClient {
     final AtomicInteger hits = new AtomicInteger();
     final AtomicInteger misses = new AtomicInteger();
     final AtomicInteger bypassed = new AtomicInteger();
+    final AtomicInteger goals = new AtomicInteger();
+    final AtomicInteger unsupported = new AtomicInteger();
+    final AtomicInteger disabled = new AtomicInteger();
     final AtomicInteger restoredFiles = new AtomicInteger();
     final Set<String> reactorGroups = ConcurrentHashMap.newKeySet();
     final Set<String> reactorGAs = ConcurrentHashMap.newKeySet();
@@ -165,6 +168,9 @@ public class CacheteriaClient {
         hits.set(0);
         misses.set(0);
         bypassed.set(0);
+        goals.set(0);
+        unsupported.set(0);
+        disabled.set(0);
         restoredFiles.set(0);
         finished.set(false);
     }
@@ -184,7 +190,7 @@ public class CacheteriaClient {
                 return enabled;
             }
             finished.set(false);
-            if (!Boolean.parseBoolean(prop(user, sys, "cacheteria.enabled", "true"))) {
+            if (!configured(user, sys)) {
                 enabled = false;
                 return false;
             }
@@ -237,6 +243,10 @@ public class CacheteriaClient {
         }
     }
 
+    private static boolean configured(Properties user, Properties sys) {
+        return Boolean.parseBoolean(prop(user, sys, "cacheteria.enabled", "true"));
+    }
+
     /**
      * Opens the per-worktree Maven repository overlay and shared release pool when enabled and no
      * explicit {@code -Dmaven.repo.local} or custom {@code settings.xml} repository override was supplied.
@@ -244,6 +254,11 @@ public class CacheteriaClient {
     public synchronized Response openRepo(MavenExecutionRequest request, File worktreeRoot) throws IOException {
         Properties user = request.getUserProperties();
         Properties sys = request.getSystemProperties();
+        // A plan with no eligible goals may never call enabled() to initialize the session.
+        if (!configured(user, sys)) {
+            enabled = false;
+            return null;
+        }
         String explicit = prop(user, sys, "cacheteria.repo", System.getenv("CACHETERIA_REPO"));
         boolean onCi = System.getenv("GITHUB_ACTIONS") != null || System.getenv("CI") != null;
         boolean wantRepo = explicit != null ? Boolean.parseBoolean(explicit) : !onCi && !request.isOffline();
@@ -349,14 +364,25 @@ public class CacheteriaClient {
         int h = hits.getAndSet(0);
         int m = misses.getAndSet(0);
         int b = bypassed.getAndSet(0);
+        int total = goals.getAndSet(0);
+        int u = unsupported.getAndSet(0);
+        int d = disabled.getAndSet(0);
         int rf = restoredFiles.getAndSet(0);
-        if (h + m > 0) {
-            String extra = b > 0 ? ", " + b + " bypassed" : "";
-            SUMMARY_LOG.info(
-                    "[cacheteria] {} hits, {} misses{} ({}% hit rate), {} files restored",
-                    h, m, extra, 100 * h / (h + m), rf);
-        } else if (b > 0) {
-            SUMMARY_LOG.info("[cacheteria] 0 hits, 0 misses, {} bypassed", b);
+        if (h + m + b > 0 || (total > 0 && !Boolean.FALSE.equals(enabled))) {
+            String summary = "[cacheteria] " + h + " hits, " + m + " misses";
+            if (b > 0) {
+                summary += ", " + b + " bypassed";
+            }
+            if (h + m > 0) {
+                summary += " (" + 100L * h / (h + m) + "% hit rate), " + rf + " files restored";
+            }
+            if (u > 0) {
+                summary += ", " + u + " unsupported";
+            }
+            if (d > 0) {
+                summary += ", " + d + " disabled";
+            }
+            SUMMARY_LOG.info("{}, {} of {} goals reused", summary, h, total);
         }
         if (downloaded && overlayDir != null && Boolean.TRUE.equals(enabled)) {
             String reqJson = "{\"op\":\"repo_promote\",\"reactor_groups\":"

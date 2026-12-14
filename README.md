@@ -45,9 +45,9 @@ two isolated repositories. If you already share one, the cache adds space.
 > [!NOTE]
 > Cacheteria is experimental. Use it with trusted projects and cache writers.
 > A test hit restores reports and any supported JaCoCo execution data
-> **without rerunning tests**. For a fresh
-> check, especially when tests rely on external services or environment
-> variables, run `mvn -Dcacheteria.enabled=false clean verify`.
+> **without rerunning tests**. To run tests against the current environment
+> while reusing compiled classes, run `mvn -Dcacheteria.tests=false clean verify`.
+> For a fully uncached release check, use `mvn -Dcacheteria.enabled=false clean verify`.
 
 ## Quick start
 
@@ -84,9 +84,12 @@ Look for `BUILD SUCCESS` both times. The first run saves results (`MISS`);
 the second restores them (`HIT`). The file count can vary:
 
 ```text
-[cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored
-[cacheteria] 4 hits, 0 misses (100% hit rate), 28 files restored
+[cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored, 3 unsupported, 0 of 7 goals reused
+[cacheteria] 4 hits, 0 misses (100% hit rate), 28 files restored, 3 unsupported, 4 of 7 goals reused
 ```
+
+The hit rate counts only hits and misses. The final fraction includes all
+goals Maven ran or reused, including `clean` and resource processing.
 
 ## Watch live builds
 
