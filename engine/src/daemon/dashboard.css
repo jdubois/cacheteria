@@ -49,7 +49,7 @@ h2 { font-size: 1.08rem; letter-spacing: -.02em }
 #builds p, #builds h3 { margin: 1rem 1.4rem .55rem; color: var(--muted); font-size: .84rem }
 #builds h3 { font-weight: 600 }
 .build { display: block; width: 100%; padding: .95rem 1.4rem; text-align: left; border-block: 1px solid transparent }
-.build:hover, .row:hover { background: #e9eff4 }
+.build:hover, .row:hover, button.storage-line:hover { background: #e9eff4 }
 .build[aria-current=true] { background: var(--selected); border-color: #b7e2d8 }
 .build-line, .heading, .identity { justify-content: space-between }
 .build-line + .build-line { margin-top: .25rem }
@@ -131,8 +131,13 @@ select:hover, input:hover { border-color: var(--muted) }
 .pool { --mark: #347bd0 }
 .overlays { --mark: var(--ink) }
 .storage-line, .files li { display: flex; justify-content: space-between; gap: .6rem; font-size: .85rem; padding: .35rem 0 }
+.storage-line { align-items: center; min-height: 2.35rem; padding-right: 1.25rem }
+button.storage-line { text-align: left; width: calc(100% + 1rem); margin-inline: -.5rem; padding-inline: .5rem; border-radius: 6px }
+button.storage-line[aria-pressed=true] { background: var(--selected); color: var(--teal); font-weight: 600 }
+button.storage-line > :last-child { display: flex; align-items: center; gap: .25rem }
+button.storage-line svg { width: 1rem; color: var(--teal) }
 .storage-line:not(:has(.key)) { font-weight: 650; margin-top: 1.15rem; border-bottom: 1px solid var(--line); margin-bottom: .35rem }
-.storage-line :last-child, .files li :last-child { white-space: nowrap }
+.storage-line > :last-child, .files li :last-child { white-space: nowrap }
 #storage p, .size-note, #scan-message, #no-entries { color: var(--muted); font-size: .85rem; max-width: 68ch }
 #storage p { margin-top: 1rem }
 .size-note, #scan-message:not(:empty) { margin: .5rem 0 1.75rem }
@@ -140,8 +145,10 @@ select:hover, input:hover { border-color: var(--muted) }
 .cache-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 4rem 7rem 1rem }
 .cache-row > :is(:nth-child(3), :nth-child(4)) { text-align: right }
 .cache-row small { display: block; font-size: .84rem; font-weight: 400; color: var(--muted) }
-.file-count span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
-.size-bar { display: block; height: .28rem; border-radius: 3px; background: #008272; margin: .3rem 0 0 auto }
+.file-count span, .detail-label { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
+.size-bar { display: block; height: .28rem; border-radius: 3px; background: var(--mark); margin: .3rem 0 0 auto }
+#cache-title { scroll-margin-top: 1rem }
+#cache-query { width: 16rem }
 #entries .explain p { margin-top: .85rem; font-weight: 600 }
 .files { padding: 0; margin: .5rem 0 0; list-style: none }
 .files li { border-top: 1px solid var(--line); padding-right: 1.7rem }
@@ -193,11 +200,14 @@ select:hover, input:hover { border-color: var(--muted) }
   .row svg { grid-area: 1 / 3 / 3 / 4 }
   .row span:first-child { font-size: .8rem; color: var(--muted) }
   #breakdown { display: block }
-  .storage-line { padding: .14rem 0 }
-  #inventory .controls label { flex: 1 1 12rem; min-width: 0 }
+  .storage-line { padding-block: .14rem }
+  button.storage-line { min-height: 2.75rem }
+  #cache-query { width: 100% }
+  #inventory .controls label { flex: 1 1 16rem; min-width: 0 }
   #cache-order { flex: 1 0 8rem }
   .cache-row .file-count { grid-area: 2 / 2; align-self: start; color: var(--muted); font-size: .8rem }
-  .file-count span { position: static; clip-path: none; width: auto }
+  .cache-row strong + span { color: var(--muted); font-size: .8rem }
+  .file-count span, .detail-label { position: static; clip-path: none; width: auto }
   .cache-row .output-size { grid-area: 1 / 2; align-self: start; min-width: 5rem }
   .files li { padding-right: 0 }
 }

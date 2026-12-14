@@ -105,10 +105,12 @@ to see which goal ran, how long it took and why Cacheteria reused it or
 ran it again. **Slowest first** helps you find expensive misses and
 unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
 
-Open **Cache** to see how much space build outputs, metadata, shared
-dependencies and private worktree repositories use. Search by module or
-goal and expand a saved result to see its files and sizes. **Refresh**
-rescans the store, including entries from earlier sessions.
+Open **Cache** and select **Stored outputs** to search saved goals by
+module or goal. Under **Maven repositories**, select **Shared dependencies**
+to find an artifact version or **Private worktrees** to inspect one checkout's
+repository. Expand a row to see files and sizes. **Refresh** rescans the
+store, including earlier sessions. The quick start disables repository
+isolation, so both Maven lists can be empty.
 
 ```sh
 "$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again

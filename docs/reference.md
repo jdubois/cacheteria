@@ -171,9 +171,11 @@ each Maven request resets connections, worktree state and counters.
 ### Live dashboard
 
 Both `start` and `start --daemon` print a private **Dashboard** link.
-Open the entire link, including the part after `#`. `status` shows it
-again. The read-only page uses an available port on `127.0.0.1`. No
-separate web app is needed. **Builds** refreshes once a second while visible.
+Open the entire link. The random text after `#` is a temporary access
+token that lets the page read build and cache data. Keep the link private;
+`status` shows it again. The read-only page uses an available port on
+`127.0.0.1`. No separate web app is needed. **Builds** refreshes once a
+second while visible.
 
 With the current extension enabled, builds appear after Maven reads the
 projects. **Follow latest** follows the newest running build, or the most
@@ -192,10 +194,22 @@ enable `-Dcacheteria.analyze=true` separately.
 
 **Cache** reads the local store when you open it or select **Refresh**.
 It includes results from earlier sessions and other worktrees, not just
-the selected build. Search by module, goal, execution or key. Each entry
-is one saved result for a particular set of inputs. Expand it to see
-the key, module-relative paths and original file sizes. Some checks save
-a result without output files.
+the selected build. Select a row in **Storage** to browse its contents:
+
+- **Stored outputs** lists saved goals. Search by module, goal, execution
+  or key. Expand a result to see its key, module-relative paths and original
+  file sizes. Some checks save a result without output files.
+- **Shared dependencies** groups files in the store's `m2/` by Maven
+  group, artifact and version. Search by coordinate or filename. Expand a
+  version to see its JARs, POMs, checksums and tracking files.
+- **Private worktrees** counts stored repositories, not active builds.
+  Search by checkout name, repository ID or file path. Expand a checkout
+  to see files under `worktrees/<id>/`, including `meta.json` and its own
+  `m2/` with local installs, snapshots and unverified downloads. The ID
+  distinguishes checkouts with the same name or missing metadata.
+
+The Maven lists don't scan your usual `~/.m2/repository`. They can be
+empty when [repository isolation](#repository-selection) is off.
 
 **Storage** counts each stored output once, after compression where used.
 It also shows metadata and indexes, shared Maven dependencies and private

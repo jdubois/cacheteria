@@ -324,9 +324,13 @@ cacheable and there is no control API. `serve` starts neither listener.
 `GET /cache` scans the local store on demand, separate from live polling.
 One scan worker at a time sums file lengths in `cas/`, `ac/` plus the
 three indexes, `m2/` and `worktrees/`. It returns action IDs, keys,
-output counts and uncompressed sizes, flagging skipped items. Expanding
-an entry calls `GET /cache/<key>` for relative output paths and sizes
-only. Neither read touches eviction timestamps, reads blob contents
+output counts and uncompressed sizes, flagging skipped items. The same
+snapshot groups repository file names and lengths by shared version
+directory or private worktree ID. Only the checkout directory name from
+`meta.json` is exposed, not its absolute path. Repository browsing and
+search use this snapshot locally. Expanding a saved goal calls
+`GET /cache/<key>` for relative output paths and sizes only.
+Neither read touches eviction timestamps, reads blob or artifact contents
 or contacts a remote. The scan does not lock out writers or GC, so an
 entry may disappear before inspection.
 

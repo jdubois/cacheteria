@@ -233,6 +233,69 @@ fn dashboard_lists_saved_outputs_without_counting_shared_blobs_twice_or_touching
 }
 
 #[test]
+fn dashboard_groups_shared_versions_and_keeps_private_files_with_their_checkout() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let _fg = Foreground::start(dir, &[]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let (host, token) = status["dashboard"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    let pool = dir.join("m2/org/example/lib");
+    for version in ["1", "2"] {
+        fs::create_dir_all(pool.join(version)).unwrap();
+        fs::write(pool.join(format!("{version}/lib-{version}.jar")), "shared").unwrap();
+    }
+    fs::write(pool.join("1/lib-1.pom"), "pom").unwrap();
+    let checkout = worktree();
+    let repo = cacheteria::pool::open_repo(dir, checkout.path()).unwrap();
+    fs::create_dir_all(repo.overlay.join("org/example/lib/1")).unwrap();
+    fs::write(repo.overlay.join("org/example/lib/1/lib-1.jar"), "local").unwrap();
+    let other = dir.join("worktrees/other");
+    fs::create_dir_all(other.join("m2")).unwrap();
+    fs::write(other.join("meta.json"), "{").unwrap();
+    std::os::unix::fs::symlink(&pool, other.join("m2/link")).unwrap();
+
+    let (headers, body) = get(host, "/cache", token);
+    assert!(headers.contains("200 OK"));
+    assert!(!body.contains(checkout.path().to_str().unwrap()));
+    let data: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(data["entries"], json!([]));
+    assert_eq!(data["pool_bytes"], 15);
+    let files = data["pool"]["org/example/lib/1"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files.contains(&json!({"path":"lib-1.jar","size":6})));
+    assert!(files.contains(&json!({"path":"lib-1.pom","size":3})));
+    assert_eq!(
+        data["pool"]["org/example/lib/2"],
+        json!([{"path":"lib-2.jar","size":6}])
+    );
+    assert_eq!(data["overlays"], 2);
+    let trees = data["worktrees"].as_object().unwrap();
+    assert_eq!(trees.len(), 2);
+    let tree = &trees[&repo.id];
+    assert_eq!(
+        tree["name"],
+        checkout.path().file_name().unwrap().to_str().unwrap()
+    );
+    assert!(
+        tree["files"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path":"m2/org/example/lib/1/lib-1.jar","size":5}))
+    );
+    assert_eq!(
+        trees["other"],
+        json!({"name":null,"files":[{"path":"meta.json","size":1}]})
+    );
+    assert_eq!(data["skipped"], 1);
+}
+
+#[test]
 fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path();
