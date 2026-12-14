@@ -47,8 +47,12 @@ the current classpath and files. Running any mojo discards this context.
 `CACHETERIA_TRACE=1` reports Java dependency preparation and input construction
 per eligible lookup, separately from the Rust engine timings.
 
-By default only 3.x compiler `compile`/`testCompile`, Surefire `test`, and JAR
-`jar`/`test-jar` plugins are eligible. Compilation evaluates the mojo's effective source roots,
+Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
+separate JARs attached by Shade and Spring Boot, and selected verification
+checks. Only Quarkus and Failsafe require `-Dcacheteria.extended=true`.
+See [supported goals](reference.md#supported-goals) for versions and constraints.
+
+Java compilation evaluates the mojo's effective source roots,
 output directory (including `multiReleaseOutput` `META-INF/versions/<release>`
 overlays) and generated-sources directory, and bypasses the cache if the output
 directory already contains class files or uses unsupported flags (`failOnError=false`,
@@ -360,13 +364,14 @@ Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `compile_only`). A `local` component records a digest of the module location
 in manifest details, not the key. Restore requires a matching location before
 touching outputs. Older engines reject the unfamiliar component and bypass.
-The opt-in checks use effective config (including PMD's fork), user properties,
+Verification checks use effective config (including PMD's fork), user properties,
 JVM/Maven versions, plugin classpath, parent POMs, and source/resource trees
 for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
 
-Opt-in extended goals send `ordered` components (`name`, `paths`) for raw
+Kotlin, Shade, Spring Boot, Quarkus and Failsafe send `ordered` components
+(`name`, `paths`) for raw
 input trees and classpaths. Unlike `files`, positions including missing roots
 are significant; unlike `classpath`, archives are not normalized. This covers
 Kotlin inline bodies and resources embedded by packagers. The Kotlin profile

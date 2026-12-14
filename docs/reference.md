@@ -8,11 +8,31 @@ The extension uses an [explicit allow-list](../maven-extension/src/main/java/io/
 An eligible goal can still be bypassed. Other goals, including resource
 copying, `clean`, `install` and `deploy`, run normally.
 
-| Plugin (3.x by default) | Goals | What a hit does |
+| Plugin enabled by default | Goals | What a hit does |
 |---|---|---|
-| Maven Compiler | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
-| Maven Surefire | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. |
-| Maven JAR | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
+| Maven Compiler 3.x | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
+| Kotlin Maven 2.x | `compile`, `test-compile` | Restores Kotlin classes and module metadata. A following `javac` fingerprints the Kotlin outputs. |
+| Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. |
+| Maven JAR 3.x | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
+| Maven Shade 3.x | `shade` | Restores and attaches a separate shaded JAR. Requires `shadedArtifactAttached=true`, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
+| Spring Boot 3.x/4.x | `repackage` | Restores and attaches a separate repackaged JAR. Requires a classifier, no custom layout factory, layers or launch script. |
+
+Neither Shade nor Spring Boot can reuse a build that replaces the main JAR.
+
+### Verification checks
+
+Cacheteria caches the following checks by default. Use `-Dcacheteria.checks=false`
+to run them normally without disabling other cache rules.
+
+| Goal | Supported configuration |
+|---|---|
+| Enforcer 3.x `enforce` | Java and Maven version requirements |
+| Spotless 3.x `check` | Java, UNIX line endings, only `trimTrailingWhitespace` or `endWithNewline` |
+| Checkstyle 3.x `check` | Bundled Sun or Google policies |
+| PMD 3.28.0 `check` | `skipPmdError=false`, default rules and reports |
+
+Custom policies and Git-dependent formatting run normally. Reports and
+indexes containing local paths are only reused within the same checkout.
 
 ### When reuse is unsafe
 
@@ -25,6 +45,9 @@ copying, `clean`, `install` and `deploy`, run normally.
   Non-`javac` compilers, custom executables, `failOnError=false` and flags
   that redirect paths are unsupported. Standard JDK toolchains and resolved
   `annotationProcessorPaths` are fingerprinted.
+- **Kotlin:** requires non-incremental compilation with standard outputs and
+  no existing classes or Kotlin module metadata. Custom compiler plugins,
+  arguments, scripts and JDK overrides run uncached.
 - **Tests:** bypasses include offline JaCoCo instrumentation, other agents
   with options, agents injected via JVM environment settings, `forkCount=0`,
   `testFailureIgnore=true`, custom JVMs, `additionalClasspathDependencies`,
@@ -63,28 +86,11 @@ collect fresh coverage, disable Cacheteria, not JaCoCo.
 
 ### Optional goals
 
-Both options below are **off by default**. Enable only for deterministic,
-self-contained clean builds. The flags don't enable arbitrary configurations.
-
-`-Dcacheteria.checks=true` enables these restricted verification profiles:
-
-| Goal | Supported configuration |
-|---|---|
-| Enforcer `enforce` | Java and Maven version requirements |
-| Spotless `check` | Java, UNIX line endings, only `trimTrailingWhitespace` or `endWithNewline` |
-| Checkstyle `check` | Bundled Sun or Google policies |
-| PMD `check` | 3.28.0, `skipPmdError=false`, default rules and reports |
-
-Custom policies and Git-dependent formatting run normally. Reports and
-indexes containing local paths are only reused within the same checkout.
-
-`-Dcacheteria.extended=true` enables these experimental profiles:
+Quarkus and Failsafe caching are **off by default**. Use `-Dcacheteria.extended=true`
+only for deterministic, self-contained clean builds.
 
 | Goal | Constraints |
 |---|---|
-| Kotlin 2.x `compile`, `test-compile` | Standard outputs, non-incremental, no custom compiler plugins, arguments or scripts. A following `javac` fingerprints the Kotlin classes. |
-| Shade 3.x `shade` | Attached classifier, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
-| Spring Boot 3.x/4.x `repackage` | Separate attached classifier, no custom layout or launch script. Neither this rule nor Shade replaces the main artifact. |
 | Quarkus 3.x `build` | Checkout-local fast JAR only. Pass `-Dquarkus.package.jar.type=fast-jar` and `-Dcacheteria.quarkusInputs=DIR`. |
 | Failsafe 3.x `integration-test` | Checkout-local, standard reports, packaged JAR and a successful nonempty summary. `failsafe:verify` always runs. |
 
@@ -108,8 +114,8 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.repo` / `CACHETERIA_REPO` | [Depends on the build](#repository-selection) | Select worktree repository isolation independently of goal caching. |
 | `-Dcacheteria.daemon=false` | `true` | Ignore a running shared instance and use a private process. |
 | `-Dcacheteria.timeoutMillis` | `30000` | Positive timeout per connection or request. Timeout disables caching for the rest of the session. |
-| `-Dcacheteria.checks=true` | `false` | Enable selected verification rules. |
-| `-Dcacheteria.extended=true` | `false` | Enable selected Kotlin, packaging and Failsafe rules. |
+| `-Dcacheteria.checks=false` | `true` | Disable caching for Enforcer, Spotless, Checkstyle and PMD. |
+| `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
 | `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction and engine operation timings. |
 | `CACHETERIA_IMMUTABLE_M2` | Unset | Absolute root of a [sealed Maven repository](#immutable-maven-repositories). |
 | `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | Unset | Fetch missing objects from a [pinned snapshot](#read-only-remote-snapshots). |

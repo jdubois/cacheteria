@@ -144,9 +144,11 @@ with plain Maven to measure savings. A hit rate alone can't tell you.
 
 ## Limitations
 
-Cacheteria supports **3.x** versions of Maven Compiler (`compile`, `testCompile`),
-Surefire (`test`) and JAR (`jar`, `test-jar`) by default. Other goals run
-normally unless you enable an [optional rule](docs/reference.md#optional-goals).
+By default, Cacheteria supports Kotlin 2.x and Maven Compiler, Surefire and
+JAR 3.x. It also caches selected Enforcer, Spotless, Checkstyle and PMD checks
+and separate JARs attached by Shade or Spring Boot. Quarkus and Failsafe
+caching require [explicit opt-in](docs/reference.md#optional-goals).
+
 [JaCoCo](docs/reference.md#jacoco-coverage) works with one reusable test fork
 writing a fresh, module-local `.exec` file. JaCoCo's own goals still run.
 Existing classes, custom toolchains and untracked test inputs can limit

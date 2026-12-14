@@ -115,10 +115,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     }
 
     private static boolean ruleEnabled(Rule rule, MavenSession session) {
-        if (rule.extended()) {
+        if (rule == Rule.QUARKUS || rule == Rule.FAILSAFE) {
             return Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.extended", "false"));
         }
-        return !rule.isCheck() || Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.checks", "false"));
+        return !rule.isCheck() || Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.checks", "true"));
     }
 
     private static boolean preservesDependencyContext(MojoExecution m) {
