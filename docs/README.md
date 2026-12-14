@@ -169,15 +169,15 @@ or add just the `<extension>` element to the existing `<extensions>` list:
 ```xml
 <extensions>
   <extension>
-    <groupId>io.github.jdubois.cacheteria</groupId>
+    <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
     <version>0.1.0-SNAPSHOT</version>
   </extension>
 </extensions>
 ```
 
-Use the version from the installed POM. Keep this file local until every
-developer and CI job installs the extension first. **Maven resolves it at
+Use the group ID and version from the installed POM. Keep this file local
+until every developer and CI job installs the extension first. **Maven resolves it at
 startup**, even when caching is disabled. A missing Java extension stops
 Maven. A missing Rust engine produces a warning and Maven proceeds without
 caching or repository isolation if no shared engine is available.

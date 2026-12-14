@@ -1,6 +1,6 @@
 # Copy into a consumer repository's .github/workflows/.
-# First follow docs/github-actions.md and add the extension in docs/README.md
-# to .mvn/extensions.xml at the consumer's root.
+# Replace CACHETERIA_COMMIT_SHA with a full commit SHA matching the
+# extension coordinates in .mvn/extensions.xml (see docs/github-actions.md).
 # CACHETERIA_READ_TOKEN must have read access to the private jdubois/cacheteria
 # repository; the consumer's GITHUB_TOKEN normally cannot read a different private repo.
 # This example builds from a pinned source revision on trusted pushes only.
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jdubois/cacheteria
-          ref: 33c294e3b2e60b618e3e06c0c2b9c4a4e1616f9e
+          ref: CACHETERIA_COMMIT_SHA
           path: .cacheteria
           token: ${{ secrets.CACHETERIA_READ_TOKEN }}
           persist-credentials: false
