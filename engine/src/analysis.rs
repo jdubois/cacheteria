@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -22,6 +22,19 @@ struct Goal {
     reason: String,
     duration_ns: u64,
     stored_execution_ns: u64,
+    #[serde(default)]
+    containers: Vec<ContainerTiming>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct ContainerTiming {
+    database: String,
+    outcome: String,
+    startup_ns: u64,
+    lookup_ns: u64,
+    migration_ns: u64,
+    save_ns: u64,
+    restore_ns: u64,
 }
 
 fn seconds(ns: u64) -> f64 {
@@ -52,6 +65,11 @@ impl Report {
                     && (g.outcome == "miss" || g.stored_execution_ns == 0),
                 "invalid goal in analysis"
             );
+            for timing in &g.containers {
+                write!(g.reason, "; {} fixture {} (start {:.3}s, lookup {:.3}s, migrate {:.3}s, save {:.3}s, restore {:.3}s)",
+                    timing.database, timing.outcome, seconds(timing.startup_ns), seconds(timing.lookup_ns),
+                    seconds(timing.migration_ns), seconds(timing.save_ns), seconds(timing.restore_ns)).unwrap();
+            }
             for value in [&mut g.module, &mut g.goal, &mut g.execution, &mut g.reason] {
                 value.retain(|c| !c.is_control());
             }
@@ -177,7 +195,8 @@ mod tests {
     fn separates_stored_execution_from_overhead_and_restores() {
         let mut report: Report = serde_json::from_str(r#"{"version":1,"failed":true,"elapsed_ns":2000000000,"goals":[
             {"module":"a","goal":"jar:jar","execution":"x","outcome":"hit","reason":"restore","duration_ns":900000000,"stored_execution_ns":0},
-            {"module":"b","goal":"surefire:test","execution":"y","outcome":"miss","reason":"<new> & changed","duration_ns":1800000000,"stored_execution_ns":1200000000}
+            {"module":"b","goal":"surefire:test","execution":"y","outcome":"miss","reason":"<new> & changed","duration_ns":1800000000,"stored_execution_ns":1200000000,
+             "containers":[{"database":"PostgreSQL","outcome":"hit","startup_ns":300000000,"lookup_ns":1000,"migration_ns":0,"save_ns":0,"restore_ns":200000000}]}
         ]}"#).unwrap();
         report.prepare().unwrap();
         let page = report.html();
@@ -185,6 +204,8 @@ mod tests {
         assert!(page.contains("hit: 1 (0.90 s) · miss: 1 (1.80 s)"));
         assert!(page.find("surefire:test").unwrap() < page.find("jar:jar").unwrap());
         assert!(page.contains("&lt;new&gt; &amp; changed"));
+        assert!(page.contains("PostgreSQL fixture hit"));
+        assert!(page.contains("restore 0.200s"));
         report.goals[0].outcome = "hit".into();
         assert!(report.prepare().is_err());
     }

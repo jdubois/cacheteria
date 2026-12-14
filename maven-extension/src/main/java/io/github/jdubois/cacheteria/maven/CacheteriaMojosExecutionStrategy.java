@@ -91,7 +91,17 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     : analysis.begin(session.getCurrentProject().getArtifactId(), m);
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
-                if (!active || !client.enabled(session)) {
+                String fresh = rule != null && rule.isTestExecution() ? TestPolicy.freshReason(session, m) : null;
+                if (fresh != null) {
+                    LOG.info("[cacheteria] {}:{} ({}): {}", m.getArtifactId(), m.getGoal(), m.getExecutionId(), fresh);
+                    try (var profile = ContainerProfile.open(session, m, goal)) {
+                        runner.run(m);
+                        if (goal != null) {
+                            goal.result("disabled", fresh);
+                        }
+                    }
+                    context = null;
+                } else if (!active || !client.enabled(session)) {
                     runner.run(m);
                     if (goal != null) {
                         if (rule == null) {
@@ -182,7 +192,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v2"));
-            if (rule == Rule.SUREFIRE || rule == Rule.FAILSAFE) {
+            if (rule.isTestExecution()) {
+                TestPolicy.appendInputs(components, session, m);
                 TestAgents agents = TestAgents.resolve(m, session, p);
                 if (agents.coverage() != null) {
                     coverage = agents;
@@ -560,7 +571,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         return specific.size() > max ? s + ", +" + (specific.size() - max) + " more" : s;
     }
 
-    private static String text(String name, String value) {
+    static String text(String name, String value) {
         return "{\"kind\":\"text\",\"name\":" + q(name) + ",\"value\":" + q(value) + "}";
     }
 }

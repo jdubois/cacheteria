@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use cacheteria::analysis;
 use cacheteria::pool::{exec_with_repo, gc_worktrees, pool_stats, seed_pool};
 use cacheteria::server::Server;
 use cacheteria::store::{Store, default_root};
@@ -6,8 +7,6 @@ use clap::{Parser, Subcommand};
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
-
-mod analysis;
 
 #[derive(Parser)]
 #[command(

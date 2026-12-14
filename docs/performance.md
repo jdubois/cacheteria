@@ -184,6 +184,25 @@ builds. Report elapsed time starts after Maven reads the projects, so use
 the external `time` results for the end-to-end comparison. Repeat after
 a typical edit to see which expensive goals still hit.
 
+### Testcontainers benchmark
+
+With Docker running and the release engine and extension built, run:
+
+```sh
+python3 scripts/testcontainers.py --image postgres:17 --tool flyway --count 100 --trials 3
+python3 scripts/testcontainers.py --image mysql:8.4.6 --tool liquibase --count 100 --trials 3
+```
+
+The [fixture benchmark](../scripts/testcontainers.py) copies the test project
+into a temporary directory with an isolated store. It starts a new JVM and
+container for every trial. The test checks every seeded row, then deletes
+them all. A warm run must see the original rows and a fixture hit, and an
+edited seed must miss and return the new values. Both tools work with both
+databases. Startup includes any image pull. Compare median setup after
+startup separately from Maven wall time: compilation can also hit, and
+restoring a dump can cost more than a short migration. This synthetic
+workload is not a Spring Petclinic measurement.
+
 ### Other reproducible benchmarks
 
 The repository's [benchmark harness](../scripts/benchmark.py) is **separate

@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
@@ -26,7 +27,11 @@ import org.apache.maven.artifact.handler.DefaultArtifactHandler;
 import org.apache.maven.artifact.repository.MavenArtifactRepository;
 import org.apache.maven.artifact.repository.layout.DefaultRepositoryLayout;
 import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.DefaultMavenExecutionResult;
 import org.apache.maven.execution.MavenExecutionRequest;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.model.Plugin;
+import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.junit.jupiter.api.Test;
@@ -36,6 +41,40 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+    @Test
+    void explicitExecutionCannotOverrideGlobalDisableOrStrictTestcontainersMode(@TempDir Path base) throws Exception {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        project.setFile(base.resolve("pom.xml").toFile());
+        session.setCurrentProject(project);
+        var mojo = new MojoExecution(new Plugin(), "test", "unit");
+        request.getUserProperties().setProperty("cacheteria.fixtures", "true");
+        assertTrue(TestPolicy.freshReason(session, mojo).contains("fixtures"));
+        project.getProperties().setProperty("cacheteria.tests.unit", "true");
+        assertNull(TestPolicy.freshReason(session, mojo));
+        request.getUserProperties().setProperty("cacheteria.tests", "false");
+        assertTrue(TestPolicy.freshReason(session, mojo).contains("cacheteria.tests"));
+
+        request.getUserProperties().remove("cacheteria.tests");
+        request.getUserProperties().setProperty("cacheteria.testcontainers", "strict");
+        TestPolicy.appendInputs(new StringBuilder(), session, mojo);
+        project.setArtifacts(Set.of(new DefaultArtifact(
+                "org.testcontainers", "testcontainers", "2", "test", "jar", null, new DefaultArtifactHandler("jar"))));
+        var bypass = assertThrows(
+                IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, mojo));
+        assertTrue(bypass.getMessage().contains("strict mode"));
+    }
+
+    @Test
+    void declaredEnvironmentIsRequiredAndNotSentToTheEngine(@TempDir Path base) throws Exception {
+        var inputs = new StringBuilder();
+        TestPolicy.appendInputs(inputs, base, "", null, "MODE", Map.of("MODE", "line-one\nline-two"));
+        assertFalse(inputs.toString().contains("line-one"));
+        assertThrows(
+                IllegalStateException.class, () -> TestPolicy.appendInputs(inputs, base, "", null, "MODE", Map.of()));
+    }
+
     @Test
     void redirectsBothRepositoryViewsWithoutChangingTheOriginal(@TempDir Path temp) throws IOException {
         Path overlay = Files.createDirectory(temp.resolve("worktree #1"));
