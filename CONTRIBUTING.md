@@ -52,6 +52,21 @@ versions does not establish support for every release or plugin.
 
 ## Releases
 
+### Project version
+
+Run `python3 scripts/release_version.py` to check and print the current
+version. Use `--set X.Y.Z` to prepare a release or `--set X.Y.Z-SNAPSHOT`
+to start the next development cycle. The command updates the Rust manifest
+and lockfile, both Maven POMs, scenario scripts and current usage examples.
+It does not commit, tag or publish anything. Historical reproduction guides
+and the pinned consumer workflow stay on their original revisions.
+
+Before tagging, run `python3 scripts/release_version.py --tag vX.Y.Z`.
+Both GitHub Releases and Maven Central require an exact tag match for a
+versioned release. The rolling `edge` build accepts matching snapshot versions.
+
+### Extension packaging
+
 To preview the Maven extension artifacts locally with JDK 21, run:
 
 ```sh

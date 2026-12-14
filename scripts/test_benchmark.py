@@ -8,6 +8,20 @@ from scripts import benchmark
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_build_picks_the_pom_version_with_stale_jars_present(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(benchmark.subprocess, "run"):
+            root = Path(tmp)
+            engine = root / "engine/target/release"
+            engine.mkdir(parents=True)
+            (engine / ("cacheteria.exe" if benchmark.os.name == "nt" else "cacheteria")).touch()
+            module = root / "maven-extension"
+            (module / "target").mkdir(parents=True)
+            (module / "pom.xml").write_text("<project><version>1.2.3</version></project>")
+            for version in ("1.2.2-SNAPSHOT", "1.2.3", "1.2.3-sources"):
+                (module / "target" / f"cacheteria-maven-extension-{version}.jar").touch()
+            _, jar = benchmark.build_cacheteria(root, "mvn", None)
+            self.assertEqual("cacheteria-maven-extension-1.2.3.jar", jar.name)
+
     def test_reuse_includes_goals_outside_the_hit_rate(self):
         row = benchmark.goal_counts(
             "[cacheteria] 5 hits, 0 misses, 2 bypassed (100% hit rate), 98 files restored, "

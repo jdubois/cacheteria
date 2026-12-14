@@ -241,6 +241,14 @@ def host_metadata(mvn_bin: str, jdk_home: str | None, checkout: Path) -> dict[st
     }
 
 
+def extension_jar(checkout: Path) -> Path:
+    module = checkout / "maven-extension"
+    version = ET.parse(module / "pom.xml").findtext("{*}version")
+    if not version:
+        raise ValueError(f"Missing Maven extension version in {module / 'pom.xml'}")
+    return module / "target" / f"cacheteria-maven-extension-{version}.jar"
+
+
 def build_cacheteria(checkout: Path, mvn_bin: str, jdk_home: str | None) -> tuple[Path, Path]:
     print(f"[build] Building Cacheteria release engine + extension in {checkout.name} ...", flush=True)
     subprocess.run(
@@ -268,11 +276,10 @@ def build_cacheteria(checkout: Path, mvn_bin: str, jdk_home: str | None) -> tupl
     )
     exe = "cacheteria.exe" if os.name == "nt" else "cacheteria"
     engine_bin = checkout / "engine/target/release" / exe
-    jars = sorted((checkout / "maven-extension/target").glob("cacheteria-maven-extension-*.jar"))
-    jars = [j for j in jars if not j.name.endswith(("-sources.jar", "-javadoc.jar"))]
-    if not engine_bin.exists() or not jars:
+    ext_jar = extension_jar(checkout)
+    if not engine_bin.exists() or not ext_jar.is_file():
         raise RuntimeError("Failed to locate built engine binary or extension JAR")
-    return engine_bin, jars[0]
+    return engine_bin, ext_jar
 
 
 def dir_size_bytes(root: Path) -> int:
@@ -1232,11 +1239,9 @@ def run_single_checkout(checkout: Path, args: argparse.Namespace, mvn_bin: str, 
     if args.no_build:
         exe = "cacheteria.exe" if os.name == "nt" else "cacheteria"
         engine_bin = checkout / "engine/target/release" / exe
-        jars = [j for j in sorted((checkout / "maven-extension/target").glob("cacheteria-maven-extension-*.jar")) if not j.name.endswith(("-sources.jar", "-javadoc.jar"))]
-        if not engine_bin.exists() or not jars:
+        ext_jar = extension_jar(checkout)
+        if not engine_bin.exists() or not ext_jar.is_file():
             engine_bin, ext_jar = build_cacheteria(checkout, mvn_bin, jdk_home)
-        else:
-            ext_jar = jars[0]
     else:
         engine_bin, ext_jar = build_cacheteria(checkout, mvn_bin, jdk_home)
 

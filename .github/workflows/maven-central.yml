@@ -27,7 +27,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Check release safeguards
-        run: python3 -m unittest scripts.test_central_bundle
+        run: |
+          python3 scripts/release_version.py
+          python3 -m unittest scripts.test_central_bundle
       - name: Build and verify with a disposable signing key
         run: python3 scripts/central_bundle.py
 
@@ -45,6 +47,8 @@ jobs:
             exit 1
           fi
       - *checkout
+      - name: Check the release tag against all project versions
+        run: python3 scripts/release_version.py --tag "$GITHUB_REF_NAME"
       - *java
       - name: Sign and verify the extension bundle
         env:

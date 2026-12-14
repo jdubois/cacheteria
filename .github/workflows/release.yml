@@ -34,6 +34,7 @@ jobs:
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Select commit and tag
         id: plan
@@ -57,6 +58,22 @@ jobs:
             echo "::error::Manual releases only publish edge from main; push a v* tag for a versioned release."
             exit 1
           fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Match the engine, Maven artifacts and release tag
+        id: version
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" == edge ]]; then
+            version=$(python3 scripts/release_version.py)
+          else
+            version=$(python3 scripts/release_version.py --tag "$TAG")
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   engine:
     name: Engine (${{ matrix.asset }})
@@ -84,6 +101,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
           EXE: ${{ matrix.exe }}
           CROSS: ${{ matrix.cross }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
@@ -91,7 +109,7 @@ jobs:
           mkdir -p dist
           cp "engine/target/$TARGET/release/cacheteria$EXE" "dist/$ASSET"
           if [[ "$CROSS" != true ]]; then
-            "dist/$ASSET" --version
+            "dist/$ASSET" --version | tr -d '\r' | grep -Fx "cacheteria $VERSION"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -119,13 +137,13 @@ jobs:
       - name: Check Maven extension formatting
         run: mvn -B -ntp -f maven-extension/pom.xml spotless:check
       - name: Build extension
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
           mvn -B -ntp -f maven-extension/pom.xml verify
-          jars=(maven-extension/target/*.jar)
-          [[ ${#jars[@]} == 1 ]]
           mkdir -p dist
-          cp "${jars[0]}" dist/cacheteria-maven-extension.jar
+          cp "maven-extension/target/cacheteria-maven-extension-$VERSION.jar" dist/cacheteria-maven-extension.jar
           cp maven-extension/pom.xml dist/cacheteria-maven-extension.pom
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
