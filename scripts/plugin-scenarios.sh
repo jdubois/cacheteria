@@ -9,7 +9,8 @@ ext="$root/maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar"
 run() {
   "${MVN:-mvn}" -B -ntp "-Dmaven.ext.class.path=$ext" -Dcacheteria.repo=false "$@"
 }
-mkdir -p "$work/checks/src/main/java/demo"
+# Mark each project root before Maven 4 can create .mvn and change the next build's session properties.
+mkdir -p "$work/checks/.mvn" "$work/checks/src/main/java/demo"
 cd "$work/checks"
 cat > pom.xml <<'EOF'
 <project>
@@ -52,7 +53,7 @@ printf '// invalid trailing whitespace   \n' >> src/main/java/demo/Example.java
 if run "${checks[@]}" > failure.log 2>&1; then exit 1; fi
 grep -q 'format violations' failure.log
 
-mkdir -p "$work/mixed/src/main/java/demo" "$work/mixed/src/test/java/demo"
+mkdir -p "$work/mixed/.mvn" "$work/mixed/src/main/java/demo" "$work/mixed/src/test/java/demo"
 cd "$work/mixed"
 cat > pom.xml <<'EOF'
 <project>
@@ -142,7 +143,7 @@ grep -F 'cache bypassed for mixed shade:shade' replace.log
 grep -F 'cache bypassed for mixed spring-boot:repackage' replace.log
 test "$(java -jar target/mixed-1.jar)" = 8
 
-mkdir -p "$work/quarkus/src/main/java/demo" "$work/quarkus/deployment"
+mkdir -p "$work/quarkus/.mvn" "$work/quarkus/src/main/java/demo" "$work/quarkus/deployment"
 cd "$work/quarkus"
 cat > pom.xml <<'EOF'
 <project>
