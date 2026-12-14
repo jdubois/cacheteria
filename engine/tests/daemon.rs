@@ -58,6 +58,9 @@ impl Foreground {
             seen: vec![],
         };
         fg.wait_for("ready (pid");
+        if !extra.contains(&"--no-dashboard") {
+            fg.wait_for("Dashboard: ");
+        }
         fg
     }
 
@@ -236,7 +239,9 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     let fg = Foreground::start(dir, &[]);
     let status = request(dir, &json!({"op":"status"})).unwrap();
     let url = status["dashboard"].as_str().unwrap();
-    assert!(url.starts_with("http://127.0.0.1:") && fg.seen[0].contains(url));
+    assert!(
+        url.starts_with("http://127.0.0.1:") && fg.seen[1].ends_with(&format!(" Dashboard: {url}"))
+    );
     let (host, key) = url
         .strip_prefix("http://")
         .unwrap()
@@ -299,6 +304,12 @@ fn verbose_foreground_prints_live_events_and_serves_clients() {
     let cache = tempfile::tempdir().unwrap();
     let (wt1, wt2) = (worktree(), worktree());
     let mut fg = Foreground::start(cache.path(), &["--verbose", "--status-interval", "1"]);
+    assert!(!fg.seen[0].contains("Dashboard"), "{:?}", fg.seen);
+    assert!(
+        fg.seen[1].contains("Dashboard: http://127.0.0.1:"),
+        "{:?}",
+        fg.seen
+    );
 
     let mut client = Client::connect(cache.path());
     fg.wait_for("client #1 connected (1 active)");
@@ -347,7 +358,7 @@ fn compact_output_groups_workers_but_not_concurrent_builds_or_status_probes() {
     );
     drop(other);
     fg.wait_for("build #2 parent | 1 step | 1 hit (100%), 0 misses");
-    assert_eq!(fg.seen.len(), 2, "{:?}", fg.seen);
+    assert_eq!(fg.seen.len(), 3, "{:?}", fg.seen);
     let mut second = Client::connect(cache.path());
     second.join("one", "parent");
     assert_eq!(second.build(wt2.path(), "unused")["hit"], true);
@@ -355,7 +366,7 @@ fn compact_output_groups_workers_but_not_concurrent_builds_or_status_probes() {
     drop(repo);
     fg.wait_for("build #1 parent | 2 steps | 1 hit (50%), 1 miss, 1 save");
     fg.wait_for("misses: first build in a (1)");
-    assert_eq!(fg.seen.len(), 4, "{:?}", fg.seen);
+    assert_eq!(fg.seen.len(), 5, "{:?}", fg.seen);
     fs::write(wt2.path().join("src/A.java"), "class Edited {}").unwrap();
     fs::write(wt2.path().join("src/B.java"), "class B {}").unwrap();
     let mut edited = Client::connect(cache.path());
@@ -392,7 +403,7 @@ fn compact_errors_are_immediate_and_miss_groups_are_bounded() {
         reasons.contains("first build in web (3), api (1), core (1), +1 more"),
         "{reasons}"
     );
-    assert_eq!(fg.seen.len(), 4);
+    assert_eq!(fg.seen.len(), 5);
 }
 
 #[test]

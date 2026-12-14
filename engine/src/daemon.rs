@@ -303,16 +303,15 @@ pub fn run(
         verbose,
         console: Mutex::new(console),
     });
-    let mut ready = format!(
+    shared.emit(&format!(
         "cacheteria {} ready (pid {}), store {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
         clean(&root.to_string_lossy())
-    );
+    ));
     if !detached && let Some(dashboard) = &shared.dashboard {
-        ready.push_str(&format!(" | Dashboard: {}", dashboard.url));
+        shared.emit(&format!("Dashboard: {}", dashboard.url));
     }
-    shared.emit(&ready);
     if verbose {
         shared.emit(&format!("listening on {}", clean(&sock.to_string_lossy())));
     }
