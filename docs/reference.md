@@ -11,7 +11,7 @@ copying, `clean`, `install` and `deploy`, run normally.
 | Plugin (3.x by default) | Goals | What a hit does |
 |---|---|---|
 | Maven Compiler | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
-| Maven Surefire | `test` | Restores reports instead of executing tests. |
+| Maven Surefire | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. |
 | Maven JAR | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
 
 ### When reuse is unsafe
@@ -25,8 +25,8 @@ copying, `clean`, `install` and `deploy`, run normally.
   Non-`javac` compilers, custom executables, `failOnError=false` and flags
   that redirect paths are unsupported. Standard JDK toolchains and resolved
   `annotationProcessorPaths` are fingerprinted.
-- **Tests:** bypasses include a JaCoCo agent in the resolved `argLine`,
-  offline JaCoCo instrumentation, parameterized Java agents, `forkCount=0`,
+- **Tests:** bypasses include offline JaCoCo instrumentation, other agents
+  with options, agents injected via JVM environment settings, `forkCount=0`,
   `testFailureIgnore=true`, custom JVMs, `additionalClasspathDependencies`,
   `dependenciesToScan` and `classpathDependencyScopeExclude`.
 - **Packaging:** a manifest setting that would embed a normalized local path
@@ -36,6 +36,30 @@ copying, `clean`, `install` and `deploy`, run normally.
 For fresh evidence run `mvn -Dcacheteria.enabled=false clean verify`. See
 [how keys and restores work](architecture.md#keys-and-portability) and
 [security guidance](../SECURITY.md).
+
+### JaCoCo coverage
+
+No Cacheteria flag is needed for Surefire. Keep `jacoco:prepare-agent`
+enabled. If you customize Surefire's `argLine`, preserve the agent with
+`@{argLine}` (or the property configured in JaCoCo). Use `clean verify`
+to start with fresh outputs. The [opt-in Failsafe rule](#optional-goals)
+also supports `prepare-agent-integration` with its own `jacoco-it.exec`.
+
+Cacheteria recognizes a single standard `org.jacoco.agent-0.8.x-runtime.jar`
+in the resolved arguments. It requires one reusable fork, a new reports
+directory and an absolute `destfile` naming a separate, nonexistent `.exec`
+file under the module's build directory. `append` may be omitted because
+there is no prior data, or explicitly `false`. File output, dumping on exit,
+disabled JMX, class filters and session IDs are supported.
+
+Explicit `append=true`, multiple agents or forks, TCP output, class dumps,
+ambiguous arguments, agent property overrides, `systemPropertiesFile` and
+legacy `systemProperties` make Maven run the tests normally. Don't depend
+on untracked inputs or share coverage files between test executions.
+
+A hit restores the **original** execution data, including session information.
+JaCoCo's `report`, `merge` and `check` goals still run when configured. To
+collect fresh coverage, disable Cacheteria, not JaCoCo.
 
 ### Optional goals
 
@@ -78,6 +102,7 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | Setting | Default | Effect |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
+| `-Dcacheteria.analyze=true` | `false` | Write [local goal timings and cache decisions](performance.md#analyze-a-local-build) to `cacheteria-analysis.json` in the top-level project's build directory. |
 | `-Dcacheteria.bin` / `CACHETERIA_BIN` | `cacheteria` on `PATH` | Executable for a private engine. |
 | `-Dcacheteria.dir` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Store shared by trusted builds. The CLI also accepts `--dir PATH`. |
 | `-Dcacheteria.repo` / `CACHETERIA_REPO` | [Depends on the build](#repository-selection) | Select worktree repository isolation independently of goal caching. |

@@ -431,41 +431,6 @@ enum Rule {
                 throw new IllegalStateException("unresolved Surefire @{" + prop + "} in argLine");
             }
         }
-        String lower = argLine.toLowerCase(Locale.ROOT);
-        if (lower.contains("jacoco") || lower.contains("destfile=")) {
-            throw new IllegalStateException("JaCoCo agent preparation active in argLine");
-        }
-        for (String agentJar : extractJavaAgents(argLine, p.getBasedir())) {
-            if (!new File(agentJar).isFile()) {
-                throw new IllegalStateException("Surefire -javaagent file not found: " + agentJar);
-            }
-        }
-    }
-
-    private static List<String> extractJavaAgents(String argLine, File basedir) {
-        if (argLine == null || !argLine.contains("-javaagent:")) {
-            return List.of();
-        }
-        List<String> agents = new ArrayList<>();
-        for (String token : argLine.split("\\s+")) {
-            String cleaned = token;
-            if ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
-                    || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
-                cleaned = cleaned.substring(1, cleaned.length() - 1);
-            }
-            if (!cleaned.startsWith("-javaagent:")) {
-                continue;
-            }
-            String spec = cleaned.substring("-javaagent:".length());
-            if (spec.contains("=")) {
-                throw new IllegalStateException("Surefire -javaagent with options is not modeled");
-            }
-            if (spec.isBlank()) {
-                throw new IllegalStateException("empty Surefire -javaagent");
-            }
-            agents.add(ConfigNormalizer.alignToBase(new File(spec), basedir).getAbsolutePath());
-        }
-        return agents;
     }
 
     String jvmDescription(
@@ -757,9 +722,6 @@ enum Rule {
                 File f = ConfigNormalizer.alignToBase(new File(extra), p.getBasedir());
                 cp.add(f.getAbsolutePath());
             }
-            String rawArgLine = ConfigNormalizer.evalString(mojo, session, "argLine");
-            String argLine = ConfigNormalizer.interpolateSurefireArgLine(rawArgLine, session, p);
-            cp.addAll(extractJavaAgents(argLine, p.getBasedir()));
         }
         return cp.stream().map(File::new).toList();
     }

@@ -83,15 +83,31 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     public void execute(List<MojoExecution> mojos, MavenSession session, MojoExecutionRunner runner)
             throws LifecycleExecutionException {
         DependencyContext context = null;
+        BuildAnalysis analysis = client.analysis;
         for (MojoExecution m : mojos) {
             Rule rule = Rule.of(m);
-            if (rule == null || !ruleEnabled(rule, session) || !client.enabled(session)) {
-                runner.run(m);
-                if (!preservesDependencyContext(m)) {
-                    context = null;
+            BuildAnalysis.Goal goal = analysis == null ? null : new BuildAnalysis.Goal();
+            try {
+                boolean active = rule != null && ruleEnabled(rule, session);
+                if (!active || !client.enabled(session)) {
+                    runner.run(m);
+                    if (goal != null) {
+                        if (rule == null) {
+                            goal.result("unsupported", "No cache rule");
+                        } else {
+                            goal.result("disabled", active ? "Cache disabled or unavailable" : "Optional rule off");
+                        }
+                    }
+                    if (!preservesDependencyContext(m)) {
+                        context = null;
+                    }
+                } else {
+                    context = executeCached(m, rule, session, runner, mojos, context, goal);
                 }
-            } else {
-                context = executeCached(m, rule, session, runner, mojos, context);
+            } finally {
+                if (analysis != null) {
+                    analysis.record(session.getCurrentProject().getArtifactId(), m, goal);
+                }
             }
         }
     }
@@ -113,7 +129,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             MavenSession session,
             MojoExecutionRunner runner,
             List<MojoExecution> plan,
-            DependencyContext context)
+            DependencyContext context,
+            BuildAnalysis.Goal goal)
             throws LifecycleExecutionException {
         MavenProject p = session.getCurrentProject();
         String label = p.getArtifactId()
@@ -132,6 +149,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 + m.getExecutionId();
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
+        TestAgents coverage = null;
         CacheteriaClient.Response lookup;
         long snapshot;
         try {
@@ -162,6 +180,31 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v2"));
+            if (rule == Rule.SUREFIRE || rule == Rule.FAILSAFE) {
+                TestAgents agents = TestAgents.resolve(m, session, p);
+                if (agents.coverage() != null) {
+                    coverage = agents;
+                    File data = Path.of(base).resolve(coverage.coverage()).toFile();
+                    Path reports = outs.get(0).toPath().normalize();
+                    if (data.toPath().startsWith(reports)
+                            || reports.startsWith(data.toPath())
+                            || !Files.notExists(reports)) {
+                        throw new IllegalStateException("JaCoCo requires a separate, fresh reports directory");
+                    }
+                    outs = List.of(outs.get(0), data);
+                    components
+                            .append(',')
+                            .append(text(
+                                    "jacoco-v1",
+                                    strings(List.of(coverage.coverage().toString(), coverage.options()))))
+                            .append(",{\"kind\":\"ordered\",\"name\":\"jacoco-agent\",\"paths\":")
+                            .append(paths(coverage.jars()))
+                            .append('}');
+                } else if (!agents.jars().isEmpty()) {
+                    cp = new ArrayList<>(cp);
+                    cp.addAll(agents.jars());
+                }
+            }
             if (rule.isCompiler()) {
                 components
                         .append(',')
@@ -259,6 +302,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
+                    if (coverage != null) {
+                        coverage.validate(stage.directory);
+                    }
                     stage.publish(Path.of(base), outs, lookup.files, rule.isJar());
                 }
             }
@@ -272,6 +318,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 client.hits.incrementAndGet();
                 client.restoredFiles.addAndGet(lookup.files);
                 LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
+                if (goal != null) {
+                    goal.result("hit", lookup.files + (lookup.files == 1 ? " file restored" : " files restored"));
+                }
                 return context;
             }
             if (rule.isJar()) {
@@ -283,6 +332,13 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
             LOG.debug("[cacheteria] bypass cause", e);
             runner.run(m);
+            if (goal != null) {
+                goal.result(
+                        "bypass",
+                        e instanceof IllegalStateException && e.getMessage() != null
+                                ? e.getMessage().split(": ", 2)[0]
+                                : "Cache error; see Maven log");
+            }
             return null;
         }
 
@@ -291,13 +347,21 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         Set<String> compileRootsBefore = new LinkedHashSet<>(p.getCompileSourceRoots());
         Set<String> testRootsBefore = new LinkedHashSet<>(p.getTestCompileSourceRoots());
 
+        long start = goal == null ? 0 : System.nanoTime();
         runner.run(m); // a failing mojo throws here, so failures are never cached
+        long execution = goal == null ? 0 : System.nanoTime() - start;
+        if (goal != null) {
+            goal.result("unsaved", "Could not store outputs; see Maven log");
+        }
         client.misses.incrementAndGet();
         if (rule.isJar() && !outs.get(0).isFile()) {
             LOG.warn("[cacheteria] could not store {}: expected archive was not created", label);
             return null;
         }
         try {
+            if (coverage != null) {
+                coverage.validate(Path.of(base));
+            }
             if (rule.extended()) {
                 Extended.validate(rule, p, outs);
             }
@@ -344,6 +408,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                             + strings(state)
                             + "}");
             String why = lookup.first ? "first build" : "changed: " + describe(lookup.changed);
+            if (goal != null) {
+                goal.stored(why, execution);
+            }
             LOG.info("[cacheteria] MISS {} ({}) -> stored {} files", label, why, saved.stored);
         } catch (Exception e) {
             LOG.warn("[cacheteria] could not store {}: {}", label, e.getMessage());

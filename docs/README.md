@@ -8,6 +8,7 @@ and [enable the extension](#enable-the-extension).
 |---|---|
 | See what gets copied into `target/` | [Classes, reports and JARs](#what-files-does-cacheteria-restore) |
 | Give each AI agent its own checkout and Maven installs | [Agents and Git worktrees](worktrees.md) |
+| Find slow goals, misses and bypasses | [Analyze a local build](performance.md#analyze-a-local-build) |
 | Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) |
 | Inspect the store, estimate overhead or reclaim space | [Disk usage](storage.md) |
 | Use a new runner for each build | [GitHub Actions](github-actions.md) |
@@ -57,7 +58,7 @@ hit puts real files back where the plugin would have written them:
 |---|---|---|
 | `compiler:compile` | `target/classes/com/example/App.class`, generated sources and compiler tracking files | Compiling the main Java sources |
 | `compiler:testCompile` | `target/test-classes/com/example/AppTest.class` and test compiler tracking files | Compiling the Java tests |
-| `surefire:test` | XML and text reports in `target/surefire-reports/` | Executing that test suite |
+| `surefire:test` | XML and text reports in `target/surefire-reports/` and, for [supported JaCoCo configurations](reference.md#jacoco-coverage), `target/jacoco.exec` or the configured data file | Executing that test suite |
 | `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
 
 The engine decompresses individual `.class` files and reports. It copies
@@ -67,10 +68,9 @@ and tells Maven which JAR is the main or attached artifact. The files are
 independent of the original worktree: editing or deleting one checkout's
 `target/` doesn't change another's.
 
-For example, the 22 restored files in the [quick start](../README.md#quick-start)
-were 17 `.class` files, two compiler tracking files, two Surefire reports
-and one JAR. The extension also rebuilds the compiler's input lists with
-paths for the current checkout.
+The [quick start](../README.md#quick-start) restores classes, compiler tracking
+files, Surefire reports and one JAR. The extension also rebuilds the compiler's
+input lists with paths for the current checkout.
 
 These are **separate hits**. `mvn clean test` normally stops before packaging,
 so it can restore classes and reports without creating a JAR. Conversely,
@@ -185,8 +185,8 @@ XML entry to stop loading the extension entirely.
 |---|---|
 | No `[cacheteria]` lines | Remove `-q`. Check extension loading, the executable path, and whether your build invokes a supported goal. |
 | `MISS` | Read the changed inputs in parentheses. Repeat with the same source, JDK, profiles, Maven properties and store. A first lookup in an empty store should miss. |
-| `cache bypassed` | Read the reason. Existing `.class` files can prevent a compiler lookup; try `clean verify`. A coverage agent can force Surefire to run. |
-| 100% hit rate but Maven is still busy | The rate counts hits and misses, not bypasses, unsupported goals, dependency resolution or startup. Check the per-goal log and Maven's final verdict. |
+| `cache bypassed` | Read the reason. Existing `.class` files or [JaCoCo data](reference.md#jacoco-coverage) can prevent reuse; try `clean verify`. |
+| 100% hit rate but Maven is still busy | The rate counts hits and misses, not bypasses, unsupported goals, dependency resolution or startup. [Analyze a local build](performance.md#analyze-a-local-build) to see where goal time goes. |
 | An installed dependency disappeared | Check the worktree repository in the log. Build upstream modules with `-pl ... -am`, install in this worktree or explicitly select Maven's usual repository. |
 | Results look stale | Run an uncached clean build. Check for undeclared inputs and use a separate store for each trust boundary. See [security guidance](../SECURITY.md). |
 

@@ -7,6 +7,8 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod analysis;
+
 #[derive(Parser)]
 #[command(
     name = "cacheteria",
@@ -49,6 +51,15 @@ enum Cmd {
     Serve,
     /// Show cache location, entry count and size
     Stats,
+    /// Read a local report recorded with mvn -Dcacheteria.analyze=true
+    Analyze {
+        /// JSON report from one Maven session
+        #[arg(default_value = "target/cacheteria-analysis.json")]
+        report: PathBuf,
+        /// Also write a self-contained HTML report
+        #[arg(long)]
+        html: Option<PathBuf>,
+    },
     /// Print a snapshot inventory for read-through caching (never uploads anything)
     RemoteIndex,
     /// Import verified third-party release artifacts from a Maven local repository into the shared pool
@@ -162,6 +173,7 @@ fn main() -> Result<()> {
         ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),
+        Cmd::Analyze { report, html } => analysis::analyze(&report, html.as_deref()),
         Cmd::Serve => Server::new(Store::open(root)?.with_remote_env())
             .run(io::stdin().lock(), io::stdout().lock()),
         Cmd::RemoteIndex => {

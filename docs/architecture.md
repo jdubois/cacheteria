@@ -65,18 +65,41 @@ JAR goals bypass caching if path normalization would change an evaluated
 `archive` setting: the archiver can write that value literally into the manifest.
 `manifestFile` is a location only; its contents are fingerprinted separately.
 The `jar-metadata-v2` component retires previously normalized entries.
-Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when a
-JaCoCo agent, offline JaCoCo instrumentation (`target/generated-classes/jacoco`),
-or parameterized `-javaagent` is active, when `testFailureIgnore=true`
+Surefire evaluates late `@{...}` `argLine` placeholders and bypasses when
+offline JaCoCo instrumentation (`target/generated-classes/jacoco`)
+or an unsupported `-javaagent` is active, when `testFailureIgnore=true`
 or `forkCount=0`, or when `additionalClasspathDependencies`, `dependenciesToScan`
 or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
 mutate while the mojo ran.
 
+For [supported JaCoCo configurations](reference.md#jacoco-coverage), Surefire
+and opt-in Failsafe add a `jacoco-v1` component with the module-relative
+destination and agent options. An `ordered` component hashes the raw agent
+JAR, independently of classpath normalization. The reports directory and
+the exact `.exec` file must both be absent before lookup, so a changed-file
+snapshot captures the whole result. The extension checks the execution
+data's file type, size and header before saving and again in staging before
+publication. This is not a full coverage parser. JaCoCo goals run normally.
+
 Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
 manifest and project metadata, not unrelated dependency files. Class-Path,
 extension-list and index generation retain runtime coordinates and files.
 Maven's own dependency preparation still runs for the complete plan.
+
+## Local analysis
+
+With `-Dcacheteria.analyze=true`, the extension records each intercepted
+goal in a per-session concurrent queue, including normal Maven execution
+and failures. At session end it atomically replaces `cacheteria-analysis.json`
+in the top-level project's build directory. An I/O failure logs a warning
+without changing Maven's verdict. No report is sent to the engine.
+
+`cacheteria analyze` reads the JSON file directly. Version 1 contains
+`elapsed_ns`, `failed` and a `goals` array. Each row has `module`, `goal`,
+`execution`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
+Only a successful save contributes the measured Maven execution time to
+the last field. See [timing semantics](performance.md#analyze-a-local-build).
 
 ## Keys and portability
 

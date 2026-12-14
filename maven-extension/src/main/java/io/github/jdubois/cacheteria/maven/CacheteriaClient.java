@@ -77,6 +77,7 @@ public class CacheteriaClient {
     private final List<Conn> daemonConns = new CopyOnWriteArrayList<>();
     private final ThreadLocal<Conn> threadConn = new ThreadLocal<>();
     private volatile Boolean enabled;
+    volatile BuildAnalysis analysis;
     private ExecutorService io;
     private int timeoutMillis;
 
@@ -161,6 +162,7 @@ public class CacheteriaClient {
     /** mvnd can reuse this singleton after a cancelled build or a build with no eligible goals. */
     synchronized void beginSession() {
         close();
+        analysis = null;
         hits.set(0);
         misses.set(0);
         bypassed.set(0);
