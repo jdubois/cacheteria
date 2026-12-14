@@ -8,7 +8,7 @@ and [enable the extension](#enable-the-extension).
 |---|---|
 | See what gets copied into `target/` | [Classes, reports and JARs](#what-files-does-cacheteria-restore) |
 | Give each AI agent its own checkout and Maven installs | [Agents and Git worktrees](worktrees.md) |
-| Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) · [Spring Petclinic comparison](performance.md#spring-petclinic-a-neutral-second-benchmark) · [Reproduce Petclinic](reproduce-petclinic.md) |
+| Decide whether caching pays off | [Performance on BootUI](performance.md) · [Reproduce the study](reproduce-bootui.md) |
 | Inspect the store, estimate overhead or reclaim space | [Disk usage](storage.md) |
 | Use a new runner for each build | [GitHub Actions](github-actions.md) |
 | Check supported plugins, settings, shared processes and remote snapshots | [Configuration reference](reference.md) |
