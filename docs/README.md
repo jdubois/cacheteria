@@ -69,8 +69,10 @@ hit puts real files back where the plugin would have written them:
 | `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
 | `shade:shade` or `spring-boot:repackage` | A separate JAR such as `target/app-1.0-boot.jar`, attached to the Maven project | Bundling dependencies without replacing the main JAR |
 
-Use `-Dcacheteria.tests=false` to run tests without reusing or saving their
-results. Compilation, including test compilation, can still hit the cache.
+Modules with [Testcontainers dependencies](reference.md#testcontainers)
+run tests without reusing or saving their results by default. Use
+`-Dcacheteria.tests=false` to do this for all modules. Compilation,
+including test compilation, can still hit the cache.
 
 Cacheteria also reuses [supported verification checks](reference.md#verification-checks)
 by default. A hit restores any reports or indexes without running the check.

@@ -30,28 +30,16 @@ final class TestPolicy {
             return "Test result caching disabled by cacheteria.tests";
         }
         String key = "cacheteria.tests." + mojo.getExecutionId();
-        String execution = setting(session, key, null);
-        if (execution != null && !Boolean.parseBoolean(execution)) {
+        if (!Boolean.parseBoolean(setting(session, key, "true"))) {
             return "Test result caching disabled by " + key;
         }
-        if (execution == null && usesFixtures(session)) {
-            return "Fresh tests for Cacheteria database fixtures";
-        }
-
         return null;
-    }
-
-    static boolean usesFixtures(MavenSession session) {
-        return Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.fixtures", "false"))
-                || session.getCurrentProject().getDependencies().stream()
-                        .anyMatch(d -> "io.github.jdubois.cacheteria".equals(d.getGroupId())
-                                && "cacheteria-testcontainers".equals(d.getArtifactId()));
     }
 
     static void appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
             throws NoSuchAlgorithmException {
         var project = session.getCurrentProject();
-        String mode = setting(session, "cacheteria.testcontainers", "off");
+        String mode = setting(session, "cacheteria.testcontainers", "strict");
         if ("strict".equals(mode)) {
             if (project.getArtifacts().stream().anyMatch(a -> "org.testcontainers".equals(a.getGroupId()))) {
                 throw new IllegalStateException("Testcontainers strict mode requires fresh tests");

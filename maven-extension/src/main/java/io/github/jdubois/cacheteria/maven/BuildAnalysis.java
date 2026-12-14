@@ -11,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Queue;
-import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.maven.execution.MavenSession;
@@ -95,7 +94,6 @@ final class BuildAnalysis implements AutoCloseable {
         private String outcome = "failed";
         private String reason = "Maven execution failed";
         private long execution;
-        private final StringJoiner containers = new StringJoiner(",", ",\"containers\":[", "]").setEmptyValue("");
 
         Goal(int id, String identity) {
             this.id = id;
@@ -105,14 +103,6 @@ final class BuildAnalysis implements AutoCloseable {
         void result(String outcome, String reason) {
             this.outcome = outcome;
             this.reason = reason;
-        }
-
-        void containerTiming(String timing) {
-            containers.add(timing);
-        }
-
-        void truncatedTimings(int limit) {
-            reason += "; showing only " + limit + " fixture timings";
         }
 
         void stored(String why, long execution) {
@@ -133,8 +123,7 @@ final class BuildAnalysis implements AutoCloseable {
 
     void record(Goal goal) {
         String result = ",\"outcome\":" + q(goal.outcome) + ",\"reason\":" + q(goal.reason) + ",\"duration_ns\":"
-                + (System.nanoTime() - goal.start) + ",\"stored_execution_ns\":" + goal.execution + goal.containers
-                + "}";
+                + (System.nanoTime() - goal.start) + ",\"stored_execution_ns\":" + goal.execution + "}";
         send("{\"id\":" + goal.id + result);
         if (rows != null) {
             rows.add("{" + goal.identity + result);

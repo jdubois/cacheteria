@@ -72,6 +72,18 @@ EOF
       </plugins></build>
     </profile>
     <profile>
+      <id>testcontainers</id>
+      <dependencies><dependency>
+        <groupId>org.testcontainers</groupId><artifactId>testcontainers-postgresql</artifactId><version>2.0.5</version><scope>test</scope>
+        <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+      </dependency></dependencies>
+      <build><plugins><plugin>
+        <artifactId>maven-failsafe-plugin</artifactId><version>3.6.1</version>
+        <configuration><includes><include>**/ExternalInputTest.java</include></includes></configuration>
+        <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
       <id>extra-test-dependency</id>
       <build><plugins><plugin>
         <artifactId>maven-surefire-plugin</artifactId>
@@ -366,7 +378,17 @@ test -s "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml"
 grep -Fq '1 disabled, 2 of ' "$W.build.log"
 build "$W" 3 "uncached tests did not populate the cache" -pl core
 grep -Fq 'MISS core surefire:test' "$W.build.log"
+# Exercise dependency detection and a changing external service without requiring Docker.
+containers=(-pl core -Ptestcontainers -Dcacheteria.extended=true)
+build "$W" 2 "Testcontainers changes the test classpath" "${containers[@]}"
+build "$W" 3 "Testcontainers keeps compilation and JAR hits" "${containers[@]}"
+for goal in surefire:test failsafe:integration-test; do
+  grep -Fq "cache bypassed for core $goal: Testcontainers strict mode" "$W.build.log"
+done
+test -s "$W/core/target/failsafe-reports/TEST-demo.core.ExternalInputTest.xml"
 touch "$W/core/offline"
+build "$W" fail "Testcontainers reruns tests on an unchanged build" "${containers[@]}"
+grep -Fq 'service offline' "$W.build.log"
 build "$W" fail "fresh tests ignore cached success" -pl core -Dcacheteria.tests=false
 grep -Fq 'service offline' "$W.build.log"
 grep -Fq 'HIT  core compiler:testCompile' "$W.build.log"
