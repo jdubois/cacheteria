@@ -12,9 +12,7 @@ a `CACHETERIA_REMOTE` endpoint.
    `.mvn/extensions.xml`. Developers and other jobs that load that XML also
    need the extension installed, **even if they disable caching**.
 2. Copy [examples/github-workflow.yml](../examples/github-workflow.yml)
-   to `.github/workflows/build.yml` **in the consumer**. Replace
-   `CACHETERIA_COMMIT_SHA` with the full SHA of a reviewed Cacheteria commit
-   whose `maven-extension/pom.xml` matches the extension entry. Adjust `main` to
+   to `.github/workflows/build.yml` **in the consumer**. Adjust `main` to
    your trusted branch and the build command to your project. The example
    uses Ubuntu, Temurin 21 and the runner's Maven. Use `./mvnw` for the
    project build if your repository pins a compatible wrapper.

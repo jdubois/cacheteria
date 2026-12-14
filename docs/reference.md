@@ -107,7 +107,7 @@ and database module) or Liquibase:
 
 ```xml
 <dependency>
-  <groupId>io.github.jdubois.cacheteria</groupId>
+  <groupId>com.julien-dubois.cacheteria</groupId>
   <artifactId>cacheteria-testcontainers</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <scope>test</scope>
