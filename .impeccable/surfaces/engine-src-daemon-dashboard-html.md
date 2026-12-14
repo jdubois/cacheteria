@@ -13,6 +13,12 @@ module timeline. Clicking a bar pins the build and opens its matching goal
 and reason; Follow latest resumes automatic selection. Keep the equivalent
 goal list searchable and keyboard accessible on narrow screens.
 
-Show real session events only. Distinguish interrupted observation from
-Maven failure and cache hits from newly executed tests. No remote assets,
-cache controls, persisted browser history of build data or frontend build step.
+Cache pairs a storage breakdown with searchable saved goals across sessions.
+Expand an entry to inspect its output paths and sizes. Distinguish the
+on-demand store snapshot from live builds, and stored bytes from original
+file sizes before compression and sharing.
+
+Show real session events and local store data only. Distinguish interrupted
+observation from Maven failure and cache hits from newly executed tests.
+No remote assets, cache mutations, persisted browser history of build data
+or frontend build step.

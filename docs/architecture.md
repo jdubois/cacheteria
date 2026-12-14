@@ -315,11 +315,20 @@ without starting builds.
 Unless `--no-dashboard` is set, the shared instance serves embedded assets
 and a read-only view on an OS-assigned IPv4 loopback port. It checks the
 HTTP Host and requires the per-instance random token from the URL fragment
-in `X-Cacheteria` for build data. `GET /builds/<id>` returns build summaries,
+in `X-Cacheteria` for build and cache data. `GET /builds/<id>` returns build summaries,
 the selected ID and that build's goals. ID `0` follows the latest active
 build. A browser that already has a completed trace sends its ID in
-`X-Cacheteria-Completed` to omit unchanged goals. There is no HTTP cache
-or control API. `serve` starts neither listener.
+`X-Cacheteria-Completed` to omit unchanged goals. Responses are not
+cacheable and there is no control API. `serve` starts neither listener.
+
+`GET /cache` scans the local store on demand, separate from live polling.
+One scan worker at a time sums file lengths in `cas/`, `ac/` plus the
+three indexes, `m2/` and `worktrees/`. It returns action IDs, keys,
+output counts and uncompressed sizes, flagging skipped items. Expanding
+an entry calls `GET /cache/<key>` for relative output paths and sizes
+only. Neither read touches eviction timestamps, reads blob contents
+or contacts a remote. The scan does not lock out writers or GC, so an
+entry may disappear before inspection.
 
 After project discovery the extension checks for `run/live.sock` in the
 private runtime directory. One nonblocking, one-way Unix connection covers

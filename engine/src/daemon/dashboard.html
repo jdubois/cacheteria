@@ -1,10 +1,10 @@
 <!doctype html>
 <!--
-THESIS: Follow concurrent Maven builds without losing a selected trace. No wall of metric cards.
+THESIS: Follow concurrent Maven builds or inspect their shared cache. No wall of metric cards.
 OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a cool worktree rail.
-STORY: Choose a checkout, read overlapping work, inspect a goal's actual cache decision.
+STORY: Inspect a goal's cache decision or trace storage from saved goals to individual files.
 FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
-Select a bar to open its matching row; the timeline stays in place.
+Cache pairs a storage breakdown with a searchable ledger of saved outputs.
 FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
 -->
 <html lang="en">
@@ -26,11 +26,17 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
   <header>
     <img class="brand" src="/cacheteria-dark.svg" alt="">
     <strong>Cacheteria</strong>
+    <nav aria-label="Dashboard">
+      <button id="build-tab" aria-controls="build-view" aria-pressed="true">Builds</button>
+      <button id="cache-tab" aria-controls="cache-view" aria-pressed="false">Cache</button>
+    </nav>
     <span id="connection" role="status">Connecting</span>
     <button id="pause" disabled>Pause updates</button>
+    <span id="scan-time" role="status" hidden></span>
+    <button id="refresh-cache" hidden>Refresh</button>
   </header>
   <div id="warning" role="alert" hidden></div>
-  <div class="workspace">
+  <div class="workspace" id="build-view">
     <aside aria-label="Builds in this session">
       <div class="heading">
         <h2>Builds</h2>
@@ -73,6 +79,36 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
           <div id="goals"></div>
           <p id="no-match" hidden>No matching goals. <button id="clear">Clear filters</button></p>
         </section>
+      </section>
+    </main>
+  </div>
+  <div class="workspace" id="cache-view" hidden>
+    <aside aria-labelledby="storage-label">
+      <div class="heading"><h2 id="storage-label">Storage</h2><strong id="total-size"></strong></div>
+      <div id="storage" hidden>
+        <div id="distribution" aria-hidden="true"></div>
+        <div id="breakdown"></div>
+        <p>File sizes across all worktrees, excluding logs and temporary files.</p>
+      </div>
+    </aside>
+    <main>
+      <h1>Cached goals</h1>
+      <p id="scan-message" role="status"></p>
+      <section id="inventory" aria-label="Cache entries" hidden>
+        <p class="size-note">Output size is before compression. Storage counts shared files once, even when several entries use them.</p>
+        <div class="heading controls">
+          <h2>Entries <span id="entry-count" role="status"></span></h2>
+          <label><svg aria-hidden="true"><use href="#search"/></svg><input id="cache-query" type="search" placeholder="Find module or goal" aria-label="Find cached module or goal"></label>
+          <select id="cache-order" aria-label="Sort cache entries">
+            <option value="bytes">Largest first</option>
+            <option value="files">Most files</option>
+            <option value="module">Module name</option>
+          </select>
+        </div>
+        <div class="columns cache-row" aria-hidden="true"><span>Module</span><span>Goal</span><span>Files</span><span>Output size</span></div>
+        <div id="entries"></div>
+        <p id="no-entries" hidden>No matching entries. <button id="clear-cache-query">Clear search</button></p>
+        <button id="more-entries" class="more" hidden>Show more entries</button>
       </section>
     </main>
   </div>
