@@ -236,3 +236,16 @@ jobs:
       - name: Run downloaded engine
         shell: bash
         run: '"$CACHETERIA_BIN" stats'
+
+  container:
+    name: Release engine container
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, verify]
+    uses: ./.github/workflows/docker.yml
+    with:
+      publish: true
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

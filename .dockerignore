@@ -1,0 +1,9 @@
+**
+!LICENSE
+!engine/
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src/
+!engine/src/**
+!engine/assets/
+!engine/assets/**

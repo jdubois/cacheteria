@@ -111,6 +111,17 @@ and `SHA256SUMS`, plus build-provenance attestations when the repository is
 public. Do not enable immutable releases while `edge` is used: an immutable
 release's tag can never be reused, so `edge` could not be replaced.
 
+### Docker Hub
+
+Versioned tag releases also build and smoke-test the minimal engine image on
+native Linux amd64 and arm64 runners. After release download verification,
+the workflow publishes `DOCKERHUB_USERNAME/cacheteria:X.Y.Z` with SBOM and
+provenance attestations. CI checks the same images without publishing.
+Rolling `edge` releases never publish an image. Configure `DOCKERHUB_USERNAME`
+and a scoped Read/Write `DOCKERHUB_TOKEN` before the first versioned release.
+See [Docker usage and publishing](docs/docker.md) for the runtime constraints
+and local validation commands.
+
 ## License
 
 Contributions are provided under the project's Apache-2.0 license.
