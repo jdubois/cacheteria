@@ -5,9 +5,9 @@
 
 # Using Cacheteria
 
-Start with the [two-build trial](../README.md#quick-start) to see a cache hit
-without installing anything. For daily use, [install the tools](#install-the-tools)
-and [enable the extension](#enable-the-extension).
+Start with the [quick start](../README.md#quick-start) to add Cacheteria to
+an existing Maven project and try two clean builds. Below are the detailed
+[installation options](#install-the-tools) and [extension configuration](#enable-the-extension).
 
 | Task | Read |
 |---|---|
@@ -88,9 +88,10 @@ and tells Maven which JAR is the main or attached artifact. The files are
 independent of the original worktree: editing or deleting one checkout's
 `target/` doesn't change another's.
 
-The [quick start](../README.md#quick-start) restores classes, compiler tracking
-files, Surefire reports and one JAR. The extension also rebuilds the compiler's
-input lists with paths for the current checkout.
+A typical Java JAR project following the [quick start](../README.md#quick-start)
+can restore classes, compiler tracking files, Surefire reports and its JAR.
+The extension also rebuilds the compiler's input lists with paths for the
+current checkout.
 
 These are **separate hits**. `mvn clean test` normally stops before packaging,
 so it can restore classes and reports without creating a JAR. Conversely,
@@ -112,19 +113,53 @@ comparison. See the [real-project timings](performance.md) for elapsed time.
 
 ## Install the tools
 
-Use the engine and extension from the **same revision**. There is no stable
-cross-version protocol or Maven Central release to rely on. The extension
+Use the engine and extension from the **same release**. Maven resolves the
+published extension from Maven Central; download the matching Rust engine
+from GitHub Releases. There is no stable cross-version protocol. The extension
 targets Java 17. CI uses JDK 21 with Maven 3.10.3 and also runs scenarios on
 Maven 4.0.0-rc-7. The extension uses Maven internals, so other releases may
 behave differently.
 
+### Prebuilt tools
+
+Use a versioned [GitHub Release](https://github.com/jdubois/cacheteria/releases)
+matching the Maven extension version. No Rust toolchain is needed.
+The example uses release `0.1.0`, the GitHub CLI with read access and a POSIX
+shell. Download into an empty directory **outside** the consumer project:
+
+```sh
+VERSION=0.1.0
+ASSET=cacheteria-macos-arm64
+tools="$HOME/.local/share/cacheteria/$VERSION"
+mkdir -p "$tools"
+gh release download "v$VERSION" --repo jdubois/cacheteria --dir "$tools" \
+  --pattern "$ASSET" --pattern COMMIT --pattern SHA256SUMS &&
+  (cd "$tools" && shasum -a 256 --check --ignore-missing SHA256SUMS) &&
+  chmod +x "$tools/$ASSET"
+export CACHETERIA_BIN="$tools/$ASSET"
+```
+
+Choose `cacheteria-linux-x64` or `cacheteria-linux-arm64` (glibc 2.39+),
+`cacheteria-macos-x64` or `cacheteria-macos-arm64`, or
+`cacheteria-windows-x64.exe`. On Windows use your shell's environment syntax
+and the absolute `.exe` path. On Linux you can use `sha256sum --check --ignore-missing`.
+Check that the engine and `COMMIT` each report `OK` before using them.
+There is no need to download or locally install the extension JAR: Maven
+resolves it after you [enable the extension](#enable-the-extension).
+
+The binaries are unsigned and not notarized. Checksums verify integrity
+against the release, not the identity of its publisher. Where build
+attestations are published, use
+`gh attestation verify "$tools/$ASSET" --repo jdubois/cacheteria`. `COMMIT` identifies
+the source revision.
+
 ### From source
 
-From the Cacheteria checkout, use JDK 21 for explicit Spotless checks and
-formatting (the pinned formatter fails on JDK 27), and Rust 1.100+ with Cargo.
-The formatter is not bound to Maven's build lifecycle, so `install` does not
-run it. If you completed the trial, you already have the engine and only need
-the `install` step.
+For development, build both components from the **same revision** instead
+of mixing a source build with published artifacts. From the Cacheteria
+checkout, use JDK 21 for explicit Spotless checks and formatting (the pinned
+formatter fails on JDK 27), and Rust 1.100+ with Cargo. The formatter is not
+bound to Maven's build lifecycle, so `install` does not run it.
 
 ```sh
 cargo build --locked --release --manifest-path engine/Cargo.toml
@@ -132,38 +167,23 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 mvn -B -ntp -f maven-extension/pom.xml install
 ```
 
-### Prebuilt tools
+Use the version in the source POM (currently `0.1.0-SNAPSHOT`) in
+`.mvn/extensions.xml`. Every developer and CI job using that configuration
+must install the source-built extension first.
 
-If a matching [GitHub Release](https://github.com/jdubois/cacheteria/releases)
-is available, you can skip the source build. `edge` is a rolling prerelease
-from successful `main` builds; prefer a reviewed versioned tag when available.
-Use an empty directory **outside** the consumer project. The example uses the
-GitHub CLI with read access and a POSIX shell.
+The `edge` GitHub release is a rolling prerelease from successful `main`
+builds, not a versioned Maven Central release. To use it without building
+from source, download its engine, `cacheteria-maven-extension.jar`,
+`cacheteria-maven-extension.pom` and `SHA256SUMS` together into an empty
+directory, verify their checksums, and install the matching JAR and POM:
 
 ```sh
-TAG=edge
-ASSET=cacheteria-macos-arm64
-gh release download "$TAG" --repo jdubois/cacheteria \
-  --pattern "$ASSET" --pattern 'cacheteria-maven-extension.*' \
-  --pattern COMMIT --pattern SHA256SUMS
-shasum -a 256 --check --ignore-missing SHA256SUMS
-chmod +x "$ASSET"
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
   -Dfile=cacheteria-maven-extension.jar -DpomFile=cacheteria-maven-extension.pom
-export CACHETERIA_BIN="$PWD/$ASSET"
 ```
 
-Choose `cacheteria-linux-x64` or `cacheteria-linux-arm64` (glibc 2.39+),
-`cacheteria-macos-x64` or `cacheteria-macos-arm64`, or
-`cacheteria-windows-x64.exe`. On Windows use your shell's environment syntax
-and the absolute `.exe` path. On Linux you can use `sha256sum --check --ignore-missing`.
-Check that the engine, JAR and POM each report `OK` before using them.
-
-The binaries are unsigned and not notarized. Checksums verify integrity
-against the release, not the identity of its publisher. Where build
-attestations are published, use
-`gh attestation verify "$ASSET" --repo jdubois/cacheteria`. `COMMIT` identifies
-the source revision.
+Set `CACHETERIA_BIN` to that engine and use the version from the downloaded
+POM in the XML. Do not mix `edge` with a versioned release.
 
 ## Enable the extension
 
@@ -176,14 +196,16 @@ or add just the `<extension>` element to the existing `<extensions>` list:
   <extension>
     <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
   </extension>
 </extensions>
 ```
 
-Use the group ID and version from the installed POM. Keep this file local
-until every developer and CI job installs the extension first. **Maven
-resolves it at startup**, even when caching is disabled. A missing Java extension stops
+Commit this file for project-wide setup. Maven downloads the published
+extension from Maven Central; each developer and CI job needs the matching
+Rust engine. There is no Maven `setup` or `init` goal: resolving the JAR
+alone does not create this configuration or install the engine. **Maven
+resolves the extension at startup**, even when caching is disabled. A missing Java extension stops
 Maven. A missing Rust engine produces a warning and Maven proceeds without
 caching or repository isolation if no shared engine is available.
 
@@ -193,7 +215,7 @@ mvn clean verify
 "$CACHETERIA_BIN" stats
 ```
 
-`./mvnw` works with the same configuration. Unlike the trial, regular online
+`./mvnw` works with the same configuration. Regular online
 local builds normally use a [worktree-specific repository](worktrees.md).
 Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
 goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
@@ -212,7 +234,6 @@ XML entry to stop loading the extension entirely.
 | Results look stale | Run an uncached clean build. Check for undeclared inputs and use a separate store for each trust boundary. See [security guidance](../SECURITY.md). |
 
 For more detail, run `CACHETERIA_TRACE=1 mvn clean verify`. Compare lookup,
-restore and save costs with time spent on the goals themselves. If you used
-the README trial, inspect its store with `"$CACHETERIA_BIN" --dir "$demo/cache" stats`,
-not the default store. When finished, the temporary directory printed by
-`echo "$demo"` can be removed.
+restore and save costs with time spent on the goals themselves. Inspect the
+default store with `"$CACHETERIA_BIN" stats`. If you set `-Dcacheteria.dir`
+for a build, pass that same directory to the CLI with `--dir`.

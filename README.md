@@ -67,55 +67,93 @@ without opting out for the whole module.
 
 ## Quick start
 
-Try two clean builds of Cacheteria's own Maven extension. Use a POSIX shell,
-Git, Rust 1.100+ with Cargo, Maven 3.10.3 and JDK 21. Check `mvn -v` first:
-the extension's formatter needs a compatible JDK. Already cloned? Start at
-the repository root and skip the first two lines.
+Add Cacheteria to an **existing Maven project**, without changing its POM.
+You need Java 17+ and Maven; JDK 21 with Maven 3.10.3 is the tested combination.
+No Rust toolchain or Cacheteria source checkout is needed. The examples below
+use release **0.1.0**: keep the Maven extension and Rust engine on the same
+release.
+
+### 1. Install the prebuilt engine
+
+Download the binary for your platform from
+[GitHub Releases](https://github.com/jdubois/cacheteria/releases).
+For example, on Apple Silicon with a POSIX shell and the GitHub CLI:
 
 ```sh
-git clone https://github.com/jdubois/cacheteria.git
-cd cacheteria
-cargo build --locked --release --manifest-path engine/Cargo.toml
-mvn -B -ntp -f maven-extension/pom.xml package
-export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
+tools="$HOME/.local/share/cacheteria/0.1.0"
+mkdir -p "$tools"
+gh release download v0.1.0 --repo jdubois/cacheteria --dir "$tools" \
+  --pattern cacheteria-macos-arm64 --pattern SHA256SUMS &&
+  (cd "$tools" && shasum -a 256 --check --ignore-missing SHA256SUMS) &&
+  chmod +x "$tools/cacheteria-macos-arm64"
+export CACHETERIA_BIN="$tools/cacheteria-macos-arm64"
 ```
 
-Keep the extension outside `target/` so `clean` won't delete it. This trial
-uses a temporary store and **turns off repository isolation**. Don't use the
-trial function for concurrent installs.
+Check that the binary reports `OK` before using it. Keep `CACHETERIA_BIN`
+set in new shells, or put the binary on `PATH` as `cacheteria`.
+See [prebuilt tools](docs/README.md#prebuilt-tools) for Linux, Intel Mac,
+Windows and verification details.
+
+### 2. Enable it in your project
+
+In your project's root (the reactor root for a multi-module build), create
+`.mvn/extensions.xml`. If it already exists, add only the `<extension>`
+element to its existing `<extensions>` list:
+
+```xml
+<extensions>
+  <extension>
+    <groupId>com.julien-dubois.cacheteria</groupId>
+    <artifactId>cacheteria-maven-extension</artifactId>
+    <version>0.1.0</version>
+  </extension>
+</extensions>
+```
+
+Maven downloads the extension from Maven Central at startup. Commit this
+file to enable Cacheteria for the project; developers and CI also need the
+matching engine. `./mvnw` uses the same configuration.
+
+There is **no Maven `setup` or `init` goal** today. Downloading the Maven
+artifact alone does not enable a core extension or install the Rust engine.
+Once the binary and XML are in place, the build is the usual one-line command:
 
 ```sh
-demo=$(mktemp -d /tmp/cacheteria.XXXXXXXX)
-cp maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar "$demo/extension.jar"
-cached_mvn() {
-  mvn -Dmaven.ext.class.path="$demo/extension.jar" \
-    -Dcacheteria.dir="$demo/cache" -Dcacheteria.repo=false "$@"
-}
-
-cached_mvn -f maven-extension/pom.xml clean verify &&
-  cached_mvn -f maven-extension/pom.xml -Dcacheteria.analyze=true clean verify
+mvn clean verify
 ```
 
-Look for `BUILD SUCCESS` both times. The first run saves results (`MISS`);
-the second restores them (`HIT`). The file count can vary:
+### 3. Repeat the build
+
+```sh
+mvn -Dcacheteria.analyze=true clean verify
+```
+
+Look for `BUILD SUCCESS` both times. Eligible goals save results on the
+first run (`MISS`) and restore them on the second (`HIT`). For example:
 
 ```text
 [cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored, 3 unsupported, 0 of 7 goals reused
 [cacheteria] 4 hits, 0 misses (100% hit rate), 33 files restored, 3 unsupported, 4 of 7 goals reused
 ```
 
-The hit rate counts only hits and misses. The final fraction includes all
-goals Maven ran or reused, including `clean` and resource processing.
+Your counts depend on the project and its [supported goals](docs/reference.md#supported-goals);
+unsupported goals still run normally. The hit rate counts only hits and
+misses. The final fraction includes all goals Maven ran or reused, including
+`clean` and resource processing.
+
+Regular online local builds also use a
+[worktree-specific Maven repository](docs/worktrees.md). To keep Maven's
+usual repository while caching build outputs, add `-Dcacheteria.repo=false`.
 
 ## Watch live builds
 
-On Unix, start a shared instance **before** the next build. Use the same
-shell and temporary store as the quick start:
+On Unix, `cacheteria start` and `cacheteria start --daemon` include a
+**live dashboard**. Start the shared instance before your next build:
 
 ```sh
-"$CACHETERIA_BIN" --dir "$demo/cache" start --daemon
+"$CACHETERIA_BIN" start --daemon
 # Open the printed Dashboard link, then run:
-cached_mvn -f maven-extension/pom.xml clean verify
+mvn clean verify
 ```
 
 In **Builds**, search for `surefire:test` and expand the row. **Reports hit**
@@ -127,12 +165,12 @@ and their sizes.
 
 The [illustrated tour](docs/dashboard.md) also shows how to find slow
 goals, follow concurrent builds and browse shared dependencies and private
-installs. The quick start disables repository isolation, so its Maven
-repository lists can be empty.
+installs. **Refresh** rescans the store, including earlier sessions.
+If repository isolation is disabled, both Maven lists can be empty.
 
 ```sh
-"$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again
-"$CACHETERIA_BIN" --dir "$demo/cache" stop    # Discard live history, keep the cache
+"$CACHETERIA_BIN" status  # Show the private link again
+"$CACHETERIA_BIN" stop    # Discard live history, keep the cache
 ```
 
 The [dashboard](docs/reference.md#live-dashboard) is read-only and listens
@@ -147,15 +185,14 @@ For a report you can keep after the shared instance stops, use
 If you ran `clean` since then, run that build again before reading it:
 
 ```sh
-cached_mvn -f maven-extension/pom.xml -Dcacheteria.analyze=true clean verify
-"$CACHETERIA_BIN" analyze maven-extension/target/cacheteria-analysis.json --html "$demo/build.html"
+mvn -Dcacheteria.analyze=true clean verify
+"$CACHETERIA_BIN" analyze
 ```
 
-In the same shell, switch to a trusted Maven project and run this twice:
+To save an HTML report (use your build directory if it is not `target/`):
 
 ```sh
-cached_mvn -Dcacheteria.analyze=true clean verify
-"$CACHETERIA_BIN" analyze
+"$CACHETERIA_BIN" analyze target/cacheteria-analysis.json --html build.html
 ```
 
 Start with **Cache opportunities** in the report or dashboard. It shows

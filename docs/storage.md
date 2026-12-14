@@ -110,9 +110,15 @@ don't qualify. See [worktree isolation](worktrees.md).
 ### Reproduce the repository comparison
 
 From a Cacheteria checkout at `2b717832ea3076f8af32c8a0f909de93e4f6fb83`,
-build the engine and package the extension as in the
-[quick start](../README.md#quick-start), stopping before the trial. Use a
-fresh temporary directory and no remote snapshot. Run each pair in sequence:
+build the engine and package the matching extension:
+
+```sh
+cargo build --locked --release --manifest-path engine/Cargo.toml
+mvn -B -ntp -f maven-extension/pom.xml package
+export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
+```
+
+Use a fresh temporary directory and no remote snapshot. Run each pair in sequence:
 
 ```sh
 lab=$(mktemp -d)
