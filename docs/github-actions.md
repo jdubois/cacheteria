@@ -26,6 +26,10 @@ a `CACHETERIA_REMOTE` endpoint.
    logs. Expect misses on an empty store and hits on unchanged eligible goals.
 
 The second checkout puts a pinned Cacheteria revision in `.cacheteria/`.
+If you copied an older example, update its `ref` even if the extension
+version in `.mvn/extensions.xml` hasn't changed. Earlier snapshots could
+reuse [Testcontainers test results](reference.md#testcontainers) by default.
+
 After checkout and `actions/setup-java`, the essential steps are:
 
 ```yaml
