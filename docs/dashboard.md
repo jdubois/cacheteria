@@ -34,7 +34,7 @@ the display.
 ![Build 5 in cart-discounts: the timeline shows hits in core, catalog and orders, then long misses in checkout and app. The selected checkout test reports a classpath change.](images/dashboard-builds.png)
 
 Each bar is a Maven goal. Select a long bar, or choose **Slowest first**
-and expand a row. Here `checkout` spent 474 ms on `surefire:test`. Its
+and expand a row. Here `checkout` spent 507 ms on `surefire:test`. Its
 compiled classes changed, so the previous test result no longer matched.
 `app` depends on `checkout` and ran its tests too.
 
@@ -61,34 +61,42 @@ module name in the timeline instead to see all its goals.
 
 ![Five Surefire goals sorted by duration: checkout and app missed, while core, catalog and orders restored reports. The expanded core row says two files were restored.](images/dashboard-reports.png)
 
-**Reports hit** means the test goal was skipped. The 61 ms for `core`
-includes restoring its reports, not executing the tests. To run tests
-again while still reusing compilation, use `mvn -Dcacheteria.tests=false clean verify`.
+**Reports hit** means the test goal was skipped. The original `core` test
+run took 812 ms. This build spent 106 ms looking up and restoring its
+reports instead. To rerun tests while reusing compilation, use
+`mvn -Dcacheteria.tests=false clean verify`.
 [Testcontainers modules](reference.md#testcontainers) run tests fresh by default.
 
 ## Prepare the next build
 
-Open **Settings** with a build selected. The middle column shows the
-top-level project's switches and their sources, not a promise of cache
-hits. **Inspect test executions** shows the policy and actual cache
-decision for a specific module and execution. For example, test caching
-can be on while strict Testcontainers handling bypasses reuse.
+Open **Settings** with a build selected. **Selected build** shows the
+top-level project's switches and their sources. When a build reports
+test settings, choose **Inspect test executions** to see the policy and
+cache decision for a specific module and execution. Here `core` reused
+its reports. A module with a Testcontainers dependency would run tests
+fresh under the same **Strict** policy.
 Older extensions that don't send settings show **Not reported**.
 
-Under **Next build**, start with **Fresh tests**, **Fully uncached** or
-**Record analysis**. Each preset replaces the draft. Choose individual
-overrides, then **Copy Maven flags** and paste them after `mvn`. For
-example, choose **Fresh tests** and turn **Build analysis** on:
+Under **Next build**, choose **Fresh tests**, then turn **Build analysis**
+on to record the new run. Don't select **Record analysis** as a second
+preset: each preset replaces the draft.
+
+![Settings for build 5: core restored two reports. The next-build draft turns Test results off and Build analysis on, leaving the other seven switches at Inherit.](images/dashboard-settings.png)
+
+Select **Copy Maven flags** and paste them after `mvn`:
 
 ```sh
 mvn -Dcacheteria.tests=false -Dcacheteria.analyze=true clean verify
 ```
 
 **Inherit** omits that flag; Maven resolves it again on the next run.
-**Reset** clears the draft. It stays in this page as you switch builds
-and tabs, even if no build has reported settings yet. Nothing is saved
-to your project, worktree or daemon. Turning off **Build cache** or
-**Shared engine** also keeps the next invocation out of the dashboard.
+The draft stays on the page as you switch builds and tabs, even if no
+build has reported settings yet. **Reset** clears it. Nothing is saved
+to your project, worktree or daemon.
+
+**Fully uncached** turns off **Build cache**, which also disables worktree
+repository isolation. Turning off either **Build cache** or **Shared engine**
+keeps that run out of the dashboard.
 
 ## What did the cache save?
 

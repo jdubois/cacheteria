@@ -14,6 +14,9 @@ Cacheteria is experimental. Use it only with trusted projects and cache writers.
   Anyone on the machine with the full link can read project, worktree and
   goal names, timings, diagnostic labels, cached output paths and Maven
   repository file names and sizes until the shared instance stops.
+  [Settings](docs/dashboard.md#prepare-the-next-build) also shows the selected
+  build's cache switches, where their values came from and the policy for
+  individual test executions. Draft Maven flags stay in your browser.
   Redact the link from terminal logs and review screenshots before sharing.
   Use `start --no-dashboard` to disable the loopback listener.
 - Pin a remote snapshot only from a trusted build via an independent channel.

@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jdubois/cacheteria
-          ref: 89fc5e631b73a744e0c81d37a9a9bc3b9585a329
+          ref: b53d5a913f6e5515613a233ad37a28f73b727541
           path: .cacheteria
           token: ${{ secrets.CACHETERIA_READ_TOKEN }}
           persist-credentials: false
