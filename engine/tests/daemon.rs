@@ -3,7 +3,8 @@
 use cacheteria::daemon::{request, socket_path};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -146,6 +147,84 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn get(host: &str, path: &str, key: &str) -> (String, String) {
+    let mut http = TcpStream::connect(host).unwrap();
+    write!(
+        http,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nX-Cacheteria: {key}\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    http.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    (headers.to_string(), body.to_string())
+}
+
+#[test]
+fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let fg = Foreground::start(dir, &[]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let url = status["dashboard"].as_str().unwrap();
+    assert!(url.starts_with("http://127.0.0.1:") && fg.seen[0].contains(url));
+    let (host, key) = url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    assert!(get(host, "/", "").1.contains("Module timeline"));
+    assert!(get(host, "/builds/0", "").0.contains("404"));
+    let snapshot = || -> Value { serde_json::from_str(&get(host, "/builds/1", key).1).unwrap() };
+    let open = |worktree: &str| {
+        let mut stream = UnixStream::connect(dir.join("run/live.sock")).unwrap();
+        writeln!(stream, "{}", json!({"project":"demo","worktree":worktree})).unwrap();
+        stream
+    };
+    let mut a = open("alpha");
+    writeln!(
+        a,
+        "{}",
+        json!({"id":1,"start_ns":100,"module":"core","goal":"surefire:test","execution":"test"})
+    )
+    .unwrap();
+    wait_until("live goal", || {
+        snapshot()["goals"][0]["goal"] == "surefire:test"
+    });
+    let b = open("beta");
+    wait_until("two worktrees", || {
+        snapshot()["builds"][0]["worktree"] == "beta"
+    });
+    assert!(snapshot()["goals"][0]["outcome"].is_null());
+    drop(b);
+    writeln!(
+        a,
+        "{}",
+        json!({"id":1,"duration_ns":800,"outcome":"failed","reason":"Maven execution failed"})
+    )
+    .unwrap();
+    writeln!(a, "{}", json!({"elapsed_ns":1000,"failed":true})).unwrap();
+    wait_until("distinct verdicts", || {
+        let data = snapshot();
+        data["builds"][0]["state"] == "interrupted" && data["builds"][1]["state"] == "failed"
+    });
+    assert_eq!(snapshot()["goals"][0]["duration_ns"], 800);
+    assert_eq!(request(dir, &json!({"op":"status"})).unwrap()["hits"], 0);
+}
+
+#[test]
+fn disabled_dashboard_keeps_the_daemon_available_without_observation() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let started = cli(dir, &["start", "--daemon", "--no-dashboard"]);
+    assert!(started.status.success());
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let observing = dir.join("run/live.sock").exists();
+    assert!(cli(dir, &["stop"]).status.success());
+    assert!(status["dashboard"].is_null());
+    assert!(!observing);
 }
 
 #[test]

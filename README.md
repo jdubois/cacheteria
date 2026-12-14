@@ -1,29 +1,46 @@
 # Cacheteria
 
-**Get faster Maven builds, even after `clean` or in a fresh Git worktree.**
+**Fast, isolated Maven builds for developers and AI coding agents.**
+
+Change one application without recompiling and retesting every unchanged
+library. Cacheteria reuses classes, test results and JARs **one Maven goal at
+a time**, even after `clean`, on another branch or in a fresh Git worktree.
+It runs locally, without a build server or changes to your POM.
+
+Working in parallel? Two branches can `mvn install` different JARs under the
+same version. Git separates the sources, but Maven normally shares the install
+location. With [worktree isolation](docs/worktrees.md), each checkout keeps
+its own installs and `target/` while sharing verified third-party releases
+and matching build results.
+
+[Try two builds](#quick-start) · [Set up worktrees](docs/worktrees.md) ·
+[Watch live builds](#watch-live-builds) · [Analyze your build](#analyze-your-build)
+
+## When does it help?
+
+Look for **expensive work that stays unchanged**. A multi-module build with
+slow tests in a stable library is a good fit. Expensive Java compilation can
+also be worth reusing, especially in a new checkout with no local classes.
+You don't need worktrees: a single-module project can benefit from repeated
+clean builds, but a code change can invalidate its entire test suite.
 
 ![BootUI: 77.6% less build time and 85.1% less CPU time on repeat clean tests. Two isolated worktrees used 30.7% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
 
-In our [BootUI benchmark](docs/performance.md), a repeat `clean test` saved
-**88 seconds** by reusing compiled classes and test reports. In a separate
-[disk comparison](docs/storage.md#bootui-disk-usage-across-two-worktrees),
-two worktrees saved **166 MiB** by sharing dependencies rather than keeping
-two full Maven repositories. If you already share one repository, the build
-cache takes extra space.
+In our [BootUI CLI benchmark](docs/performance.md), a repeat `clean test`
+took **25 seconds instead of 114**. Most tests belonged to the shared engine.
+Two [simulated agents](docs/performance.md#working-in-parallel) editing the
+CLI finished in **44 seconds instead of 141**. Changing the engine itself
+saved just **3 seconds** because both test suites had to run.
 
-Cacheteria reuses classes, test reports and JARs one Maven goal at a time.
-Edit your application and Maven can rerun its tests while reusing results
-for unchanged libraries. In our [two-agent simulation](docs/performance.md#working-in-parallel),
-both builds finished in **44 seconds instead of 141**.
-
-The Java extension starts a local Rust process for each build, or connects to
-an [optional shared instance](docs/reference.md#shared-instance) on Unix.
-The cache lives outside `target/`, and each worktree can keep its own
-`mvn install` results. There's no POM change or separate service to set up.
+The first build can be slower. If most time goes to startup, unsupported
+plugins or tests you always need to run, plain Maven may be faster. The
+[disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees) compare
+two isolated repositories. If you already share one, the cache adds space.
 
 > [!NOTE]
 > Cacheteria is experimental. Use it with trusted projects and cache writers.
-> A Surefire hit restores reports **without rerunning tests**. For a fresh
+> A test hit restores reports and any supported JaCoCo execution data
+> **without rerunning tests**. For a fresh
 > check, especially when tests rely on external services or environment
 > variables, run `mvn -Dcacheteria.enabled=false clean verify`.
 
@@ -43,7 +60,8 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
 Keep the extension outside `target/` so `clean` won't delete it. This trial
-uses a temporary store and leaves Maven's usual repository in place.
+uses a temporary store and **turns off repository isolation**. Don't use the
+trial function for concurrent installs.
 
 ```sh
 demo=$(mktemp -d)
@@ -54,7 +72,7 @@ cached_mvn() {
 }
 
 cached_mvn -f maven-extension/pom.xml clean verify &&
-  cached_mvn -f maven-extension/pom.xml clean verify
+  cached_mvn -f maven-extension/pom.xml -Dcacheteria.analyze=true clean verify
 ```
 
 Look for `BUILD SUCCESS` both times. The first run saves results (`MISS`);
@@ -62,12 +80,57 @@ the second restores them (`HIT`). The file count can vary:
 
 ```text
 [cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored
-[cacheteria] 4 hits, 0 misses (100% hit rate), 22 files restored
+[cacheteria] 4 hits, 0 misses (100% hit rate), 28 files restored
 ```
 
-In the same shell, switch to a trusted project and try `cached_mvn clean verify`
-twice. Compare with plain `mvn clean verify`. No installation or configuration
-files are needed.
+## Watch live builds
+
+On Unix, `cacheteria start` and `cacheteria start --daemon` include a
+**live dashboard**. Try it with the same temporary store and extension
+from the quick start:
+
+```sh
+"$CACHETERIA_BIN" --dir "$demo/cache" start --daemon
+# Open the printed Dashboard link, then run:
+cached_mvn -f maven-extension/pom.xml clean verify
+```
+
+Select a worktree to follow its build. Click a bar in the module timeline
+to see which goal ran, how long it took and why Cacheteria reused it or
+ran it again. **Slowest first** helps you find expensive misses and
+unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
+
+```sh
+"$CACHETERIA_BIN" --dir "$demo/cache" status  # Show the private link again
+"$CACHETERIA_BIN" --dir "$demo/cache" stop    # Discard live history, keep the cache
+```
+
+The [dashboard](docs/reference.md#live-dashboard) is read-only and listens
+only on this machine. Use `start --no-dashboard` to disable it. Ordinary
+Maven builds don't start a web server.
+
+## Analyze your build
+
+For a report you can keep after the shared instance stops, use
+`-Dcacheteria.analyze=true`. The second quick-start build recorded one.
+If you ran `clean` since then, run that build again before reading it:
+
+```sh
+cached_mvn -f maven-extension/pom.xml -Dcacheteria.analyze=true clean verify
+"$CACHETERIA_BIN" analyze maven-extension/target/cacheteria-analysis.json --html "$demo/build.html"
+```
+
+In the same shell, switch to a trusted Maven project and run this twice:
+
+```sh
+cached_mvn -Dcacheteria.analyze=true clean verify
+"$CACHETERIA_BIN" analyze
+```
+
+Start with the slowest goals. Did an expensive `surefire:test` turn into a
+hit, or did most of the time go to goals Maven still runs? The report shows
+durations, changed inputs and bypass reasons. [Compare elapsed times](docs/performance.md#analyze-a-local-build)
+with plain Maven to measure savings. A hit rate alone can't tell you.
 
 ## Where to go next
 
@@ -82,9 +145,12 @@ files are needed.
 ## Limitations
 
 Cacheteria supports **3.x** versions of Maven Compiler (`compile`, `testCompile`),
-Surefire (`test`) and JAR (`jar`, `test-jar`) by default. Maven runs other
-goals normally. Existing classes, coverage agents and custom toolchains can
-prevent reuse. See [supported goals and settings](docs/reference.md) and
-the [trust model](SECURITY.md).
+Surefire (`test`) and JAR (`jar`, `test-jar`) by default. Other goals run
+normally unless you enable an [optional rule](docs/reference.md#optional-goals).
+[JaCoCo](docs/reference.md#jacoco-coverage) works with one reusable test fork
+writing a fresh, module-local `.exec` file. JaCoCo's own goals still run.
+Existing classes, custom toolchains and untracked test inputs can limit
+reuse. See [supported configurations](docs/reference.md) and the
+[trust model](SECURITY.md).
 
 [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)

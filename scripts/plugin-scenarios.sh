@@ -78,7 +78,10 @@ cat > pom.xml <<'EOF'
     <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><version>3.5.13</version>
       <configuration><classifier>boot</classifier><mainClass>demo.Main</mainClass></configuration>
       <executions><execution><goals><goal>repackage</goal></goals></execution></executions></plugin>
+    <plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+      <executions><execution><goals><goal>prepare-agent-integration</goal></goals></execution></executions></plugin>
     <plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.6.1</version>
+      <configuration><argLine>@{argLine}</argLine></configuration>
       <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin>
   </plugins></build>
 </project>
@@ -89,7 +92,8 @@ printf 'package demo; public class Main { public static void main(String[] args)
 printf 'package demo; class MainIT { @org.junit.jupiter.api.Test void check() { org.junit.jupiter.api.Assertions.assertEquals(new Expected().n(), new K().n()); } }\n' > src/test/java/demo/MainIT.java
 mixed=(clean verify -Dcacheteria.extended=true)
 run "${mixed[@]}" > cold.log 2>&1
-cp target/mixed-1-boot.jar target/mixed-1-shaded.jar target/failsafe-reports/failsafe-summary.xml "$work/"
+test -s target/jacoco-it.exec
+cp target/mixed-1-boot.jar target/mixed-1-shaded.jar target/failsafe-reports/failsafe-summary.xml target/jacoco-it.exec "$work/"
 run "${mixed[@]}" > warm.log 2>&1
 for goal in kotlin:compile kotlin:test-compile compiler:compile compiler:testCompile shade:shade spring-boot:repackage failsafe:integration-test; do
   grep -F "[cacheteria] HIT  mixed $goal " warm.log
@@ -97,6 +101,7 @@ done
 cmp "$work/mixed-1-boot.jar" target/mixed-1-boot.jar
 cmp "$work/mixed-1-shaded.jar" target/mixed-1-shaded.jar
 cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
+cmp "$work/jacoco-it.exec" target/jacoco-it.exec
 test "$(java -jar target/mixed-1-boot.jar)" = 7
 printf 'package demo\nclass K { fun n() = 8 }\n' > src/main/java/demo/K.kt
 for attempt in 1 2; do
