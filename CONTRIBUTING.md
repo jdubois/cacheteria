@@ -63,6 +63,30 @@ uploading them. With `-Prelease`, `verify` also signs the POM and all three
 JARs using the Cacheteria key selected by `gpg.keyname`. Ordinary builds
 do not require GPG or attach extra JARs.
 
+### Maven Central
+
+The [Maven Central workflow](.github/workflows/maven-central.yml) runs only
+on manual dispatch. With **Stage** unchecked (the default), it uses a
+disposable GPG key and uploads nothing. To run the same dry run locally
+with JDK 21, Maven, Python 3.10+ and GnuPG, use `python3 scripts/central_bundle.py`.
+Inspect `maven-extension/target/central-dry-run.zip` for the extension POM,
+three JARs, their signatures and checksums. The dry run accepts snapshots;
+it does not validate credentials or contact the Central Portal.
+
+For staging, restrict the GitHub `release` environment to trusted version
+tags and configure `GPG_PRIVATE_KEY` (ASCII-armored), `MAVEN_GPG_PASSPHRASE`,
+`MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (Central Portal token
+credentials). After CI passes, select the reviewed `vX.Y.Z` tag matching
+the non-SNAPSHOT extension POM and enable **Stage**. The workflow verifies
+each signature against the release profile's primary fingerprint and sends
+only the extension to Central as `USER_MANAGED`. It never publishes automatically.
+
+Review the validated deployment in [Central Portal](https://central.sonatype.com/publishing/deployments)
+before manually publishing it. If the workflow fails or times out after
+upload, check the deployment there before retrying to avoid a duplicate.
+
+### GitHub Releases
+
 `.github/workflows/release.yml` publishes binaries; nothing is uploaded by hand.
 After CI passes for a push to `main`, it replaces the rolling `edge` prerelease
 (skipping commits that are no longer the tip of `main`). Pushing a `v*` tag
