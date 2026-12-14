@@ -1,0 +1,396 @@
+//! Read-only browser view. Neither listener shares a lock or transport with cache operations.
+use super::run_dir;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const BUILDS: usize = 50;
+const GOALS: usize = 2000;
+
+pub(super) struct Dashboard {
+    pub url: String,
+    socket: PathBuf,
+}
+
+impl Drop for Dashboard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket);
+    }
+}
+
+#[derive(Deserialize)]
+struct Project {
+    project: String,
+    worktree: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Hit,
+    Miss,
+    Bypass,
+    Disabled,
+    Unsupported,
+    Unsaved,
+    Failed,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct Goal {
+    id: u64,
+    module: String,
+    goal: String,
+    execution: String,
+    start_ns: u64,
+    #[serde(skip_deserializing)]
+    duration_ns: Option<u64>,
+    #[serde(skip_deserializing)]
+    outcome: Option<Outcome>,
+    #[serde(skip_deserializing)]
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Event {
+    Start(Goal),
+    End {
+        id: u64,
+        duration_ns: u64,
+        outcome: Outcome,
+        reason: String,
+    },
+    Finish {
+        elapsed_ns: u64,
+        failed: bool,
+    },
+}
+
+#[derive(Serialize, Clone)]
+struct Summary {
+    id: u64,
+    project: String,
+    worktree: String,
+    started_ms: u128,
+    elapsed_ns: u128,
+    state: &'static str,
+    counts: BTreeMap<Outcome, usize>,
+    total: usize,
+}
+
+struct Build {
+    summary: Summary,
+    started: Instant,
+    goals: BTreeMap<u64, Goal>,
+}
+
+#[derive(Default)]
+struct History {
+    next: u64,
+    builds: VecDeque<Build>,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    builds: Vec<Summary>,
+    selected: Option<u64>,
+    goals: Option<Vec<Goal>>,
+}
+
+impl History {
+    fn begin(&mut self, project: Project) -> Result<u64> {
+        if self.builds.len() == BUILDS {
+            let oldest = self
+                .builds
+                .iter()
+                .rposition(|b| b.summary.state != "running")
+                .context("too many concurrent builds")?;
+            self.builds.remove(oldest);
+        }
+        self.next += 1;
+        self.builds.push_front(Build {
+            started: Instant::now(),
+            goals: BTreeMap::new(),
+            summary: Summary {
+                id: self.next,
+                project: project.project,
+                worktree: project.worktree,
+                started_ms: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+                state: "running",
+                elapsed_ns: 0,
+                counts: BTreeMap::new(),
+                total: 0,
+            },
+        });
+        Ok(self.next)
+    }
+
+    fn update(&mut self, id: u64, event: Option<Event>) -> bool {
+        let Some(b) = self.builds.iter_mut().find(|b| b.summary.id == id) else {
+            return false;
+        };
+        match event {
+            Some(Event::Start(goal)) => {
+                b.summary.total += 1;
+                b.goals.insert(goal.id, goal);
+                if b.goals.len() > GOALS {
+                    b.goals.pop_first();
+                }
+            }
+            Some(Event::End {
+                id,
+                duration_ns,
+                outcome,
+                reason,
+            }) => {
+                *b.summary.counts.entry(outcome).or_default() += 1;
+                if let Some(goal) = b.goals.get_mut(&id) {
+                    goal.duration_ns = Some(duration_ns);
+                    goal.reason = reason;
+                    goal.outcome = Some(outcome);
+                }
+            }
+            Some(Event::Finish { elapsed_ns, failed }) => {
+                b.summary.elapsed_ns = elapsed_ns.into();
+                b.summary.state = if failed { "failed" } else { "passed" };
+                return false;
+            }
+            None => {
+                b.summary.elapsed_ns = b.started.elapsed().as_nanos();
+                b.summary.state = "interrupted";
+                return false;
+            }
+        }
+        true
+    }
+
+    fn snapshot(&self, selected: u64, completed: Option<u64>) -> Snapshot {
+        let builds = self
+            .builds
+            .iter()
+            .map(|b| {
+                let mut summary = b.summary.clone();
+                if summary.state == "running" {
+                    summary.elapsed_ns = b.started.elapsed().as_nanos();
+                }
+                summary
+            })
+            .collect();
+        let current = self
+            .builds
+            .iter()
+            .find(|b| b.summary.id == selected)
+            .or_else(|| self.builds.iter().find(|b| b.summary.state == "running"))
+            .or_else(|| self.builds.front());
+        // Finished traces are immutable. Poll only summaries if the browser already has this one.
+        let goals = current
+            .filter(|b| b.summary.state == "running" || Some(b.summary.id) != completed)
+            .map(|b| b.goals.values().cloned().collect());
+        Snapshot {
+            builds,
+            selected: current.map(|b| b.summary.id),
+            goals,
+        }
+    }
+}
+
+fn read_event<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Result<Option<T>> {
+    let mut line = String::new();
+    if input.take(16384).read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        line.ends_with('\n'),
+        "incomplete or oversized dashboard event"
+    );
+    Ok(Some(serde_json::from_str(&line)?))
+}
+
+// One private, one-way connection per Maven session, including all its parallel workers.
+fn observe(stream: UnixStream, history: &Mutex<History>) -> Result<()> {
+    let mut input = BufReader::new(stream);
+    let project = read_event(&mut input)?.context("missing dashboard session")?;
+    let id = history.lock().unwrap().begin(project)?;
+    loop {
+        match read_event(&mut input) {
+            Ok(event) => {
+                if !history.lock().unwrap().update(id, event) {
+                    return Ok(());
+                }
+            }
+            Err(e) => {
+                history.lock().unwrap().update(id, None);
+                return Err(e);
+            }
+        }
+    }
+}
+
+pub(super) fn start(root: &Path, disabled: bool) -> Result<Option<Dashboard>> {
+    let socket = run_dir(root).join("live.sock");
+    match fs::remove_file(&socket) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if disabled {
+        return Ok(None);
+    }
+    let mut random = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let token = format!("{:032x}", u128::from_be_bytes(random));
+    let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let host = http.local_addr()?.to_string();
+    let events = UnixListener::bind(&socket)?;
+    let dashboard = Dashboard {
+        url: format!("http://{host}/#{token}"),
+        socket,
+    };
+    let history = Arc::new(Mutex::new(History::default()));
+    let view = history.clone();
+    thread::Builder::new()
+        .name("dashboard-http".into())
+        .spawn(move || {
+            for stream in http.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        // A browser may cancel requests during navigation.
+                        let _ = respond(stream, &host, &token, &view);
+                    }
+                    Err(e) => eprintln!("cacheteria: dashboard accept failed: {e}"),
+                }
+            }
+        })?;
+    thread::Builder::new()
+        .name("dashboard-events".into())
+        .spawn(move || {
+            for stream in events.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        let history = history.clone();
+                        if let Err(e) = thread::Builder::new().spawn(move || {
+                            if let Err(e) = observe(stream, &history) {
+                                eprintln!("cacheteria: dashboard stream interrupted: {e}");
+                            }
+                        }) {
+                            eprintln!("cacheteria: dashboard worker unavailable: {e}");
+                        }
+                    }
+                    Err(e) => eprintln!("cacheteria: dashboard listener failed: {e}"),
+                }
+            }
+        })?;
+    Ok(Some(dashboard))
+}
+
+fn respond(mut stream: TcpStream, host: &str, token: &str, history: &Mutex<History>) -> Result<()> {
+    let timeout = Duration::from_secs(2);
+    stream.set_write_timeout(Some(timeout))?;
+    let deadline = Instant::now() + timeout;
+    let mut buf = [0; 8192];
+    let mut used = 0;
+    loop {
+        stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
+        let n = stream.read(&mut buf[used..])?;
+        if n == 0 {
+            return Ok(());
+        }
+        used += n;
+        if buf[..used].windows(4).any(|s| s == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let mut headers = [httparse::EMPTY_HEADER; 48];
+    let mut req = httparse::Request::new(&mut headers);
+    ensure!(req.parse(&buf[..used])?.is_complete(), "incomplete request");
+    let header = |name: &str| {
+        req.headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .map(|h| h.value)
+    };
+    let data;
+    let (status, mime, body) = match req.path {
+        _ if req.method != Some("GET") || header("host") != Some(host.as_bytes()) => {
+            ("403 Forbidden", "text/plain", "Forbidden")
+        }
+        Some("/") => ("200 OK", "text/html", include_str!("dashboard.html")),
+        Some("/dashboard.css") => ("200 OK", "text/css", include_str!("dashboard.css")),
+        Some("/dashboard.js") => ("200 OK", "text/javascript", include_str!("dashboard.js")),
+        Some(path)
+            if let Some(id) = path
+                .strip_prefix("/builds/")
+                .and_then(|s| s.parse::<u64>().ok())
+                && header("x-cacheteria") == Some(token.as_bytes()) =>
+        {
+            let completed =
+                header("x-cacheteria-completed").and_then(|v| str::from_utf8(v).ok()?.parse().ok());
+            let snapshot = history.lock().unwrap().snapshot(id, completed);
+            data = serde_json::to_string(&snapshot)?;
+            ("200 OK", "application/json", data.as_str())
+        }
+        _ => ("404 Not Found", "text/plain", "Not found"),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {mime}; charset=utf-8\r\nContent-Length: {}\r\n\
+        Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
+        X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\
+        Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'\r\n\r\n{body}",
+        body.len()
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_history_preserves_active_builds_and_counts_of_evicted_goals() {
+        let mut history = History::default();
+        let project = || Project {
+            project: "demo".into(),
+            worktree: "main".into(),
+        };
+        let active = history.begin(project()).unwrap();
+        for _ in 0..BUILDS {
+            let id = history.begin(project()).unwrap();
+            history.update(id, None);
+        }
+        for id in 0..=GOALS as u64 {
+            let start = serde_json::json!({"id":id,"module":"core","goal":"test","execution":"test","start_ns":id});
+            history.update(active, Some(serde_json::from_value(start).unwrap()));
+            history.update(
+                active,
+                Some(Event::End {
+                    id,
+                    duration_ns: 1,
+                    outcome: Outcome::Hit,
+                    reason: String::new(),
+                }),
+            );
+        }
+        let snapshot = history.snapshot(0, None);
+        assert_eq!(snapshot.selected, Some(active));
+        assert_eq!(snapshot.builds.len(), BUILDS);
+        assert_eq!(
+            snapshot.builds.last().unwrap().counts[&Outcome::Hit],
+            GOALS + 1
+        );
+        let goals = snapshot.goals.unwrap();
+        assert_eq!(goals.len(), GOALS);
+        assert_eq!(goals[0].id, 1);
+        history.update(active, None);
+        assert!(history.snapshot(active, Some(active)).goals.is_none());
+    }
+}

@@ -57,7 +57,7 @@ EOF
       <build><plugins>
         <plugin>
           <groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
-          <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
+          <executions><execution><goals><goal>prepare-agent</goal><goal>report</goal></goals></execution></executions>
         </plugin>
         <plugin><artifactId>maven-surefire-plugin</artifactId><configuration><argLine>@{argLine}</argLine></configuration></plugin>
       </plugins></build>
@@ -246,7 +246,10 @@ done
 rm "$W/core/src/main/java/demo/core/Constants.java"{,.bak} "$W/util/src/main/java/demo/util/Inline.java"
 # Behaviour change that breaks a test: the failure must surface, never be served from cache.
 sed -i.bak 's/s+=k\*1;/s+=k*1+1;/' "$W/core/src/main/java/demo/core/C1.java" && rm "$W/core/src/main/java/demo/core/C1.java.bak"
-build "$W" fail   "breaking change fails the build (not cached)"
+build "$W" fail   "breaking change fails the build (not cached)" -Dcacheteria.analyze=true
+"$CACHETERIA_BIN" analyze "$W/target/cacheteria-analysis.json" > "$WORK/failure-analysis"
+grep -Fq 'Build failed' "$WORK/failure-analysis"
+grep -Eq 'failed +core surefire:test' "$WORK/failure-analysis"
 build "$W" fail   "...and fails again on rebuild"
 reset "$W"
 
@@ -276,12 +279,22 @@ grep -Fq 'cache bypassed for core compiler:compile: compiler output already cont
 rm "$W/core/src/main/resources/demo/core/C1.class"
 reset "$W"
 
-# Clean removes the coverage file; both runs must produce new data, not just restore reports.
-for run in first second; do
-  build "$W" 3 "JaCoCo coverage regenerated ($run run)" -pl core -Pcoverage
-  test -s "$W/core/target/jacoco.exec"
-  grep -Fq 'cache bypassed for core surefire:test: JaCoCo agent preparation' "$W.build.log"
-done
+# A relocated hit must restore the exact data consumed by the uncached JaCoCo report goal.
+build "$M" 3 "JaCoCo records coverage" -pl core -Pcoverage
+test -s "$M/core/target/jacoco.exec"
+grep -Fq 'demo.core,C1,' "$M/core/target/site/jacoco/jacoco.csv"
+build "$W" 4 "JaCoCo data and reports restored in a worktree" -pl core -Pcoverage
+cmp "$M/core/target/jacoco.exec" "$W/core/target/jacoco.exec"
+cmp "$M/core/target/site/jacoco/jacoco.csv" "$W/core/target/site/jacoco/jacoco.csv"
+sed -i.bak 's@<goal>prepare-agent</goal><goal>report</goal></goals>@&<configuration><sessionId>new-session</sessionId></configuration>@' "$W/pom.xml"
+build "$W" 3 "JaCoCo option change invalidates tests" -pl core -Pcoverage
+grep -Fq 'MISS core surefire:test' "$W.build.log"
+grep -Fq 'sessioninfo id="new-session"' "$W/core/target/site/jacoco/jacoco.xml"
+mv "$W/pom.xml.bak" "$W/pom.xml"
+build "$W" 3 "JaCoCo append mode must run" -pl core -Pcoverage -Djacoco.append=true -Dcacheteria.analyze=true
+grep -Fq 'unsupported JaCoCo option (append)' "$W.build.log"
+test -s "$W/core/target/jacoco.exec"
+grep -Fq 'unsupported JaCoCo option (append)' "$W/core/target/cacheteria-analysis.json"
 # Skipping JaCoCo leaves argLine clean, so Surefire is eligible again.
 build "$W" 3 "-Djacoco.skip=true re-enables Surefire caching (cold)" -pl core -Pcoverage -Djacoco.skip=true
 build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage -Djacoco.skip=true
@@ -293,10 +306,14 @@ build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage 
 (
   cd "$W"
   "${MVN:-mvn}" -B -ntp -T 2 clean test > "$WORK/parallel-test-1.log" 2>&1
-  "${MVN:-mvn}" -B -ntp -T 2 clean test > "$WORK/parallel-test-2.log" 2>&1
+  "${MVN:-mvn}" -B -ntp -T 2 clean test -Dcacheteria.analyze=true > "$WORK/parallel-test-2.log" 2>&1
+  "$CACHETERIA_BIN" analyze --html "$WORK/analysis.html" > "$WORK/analysis.txt"
 )
 grep -Fq '[cacheteria] HIT  core compiler:compile' "$WORK/parallel-test-1.log"
 grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
+grep -Fq 'hit: 18 ' "$WORK/analysis.html"
+grep -Eq 'unsupported +core resources:resources' "$WORK/analysis.txt"
+grep -Eq 'hit +app surefire:test' "$WORK/analysis.txt"
 
 # Maven user properties promoted to Surefire system properties must participate in the key.
 build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
@@ -449,7 +466,7 @@ if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted g
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
-"$CACHETERIA_BIN" start --daemon
+"$CACHETERIA_BIN" start --daemon | grep -v '^Dashboard:'
 trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
 build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
 status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1
@@ -458,6 +475,23 @@ check "Maven connected to the running instance" $status
 # reusing all 12 compiles + 6 jars + core Surefire (19 hits); second `-T 2` build hits all 24 steps.
 build "$WORK/wt2" 19 "first -T 2 verify through shared instance" -T 2
 build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
+# The dashboard observes the whole Maven session, not only successful cache requests.
+python3 - "$CACHETERIA_BIN" <<'PY'
+import json, subprocess, sys, urllib.request
+status = subprocess.check_output([sys.argv[1], "status"], text=True)
+url = next(line.split()[1] for line in status.splitlines() if line.startswith("Dashboard:"))
+base, key = url.split("#")
+request = urllib.request.Request(base + "builds/0", headers={"X-Cacheteria": key})
+with urllib.request.urlopen(request, timeout=5) as response:
+    data = json.load(response)
+assert len(data["builds"]) == 3
+latest = data["builds"][0]
+assert latest["state"] == "passed" and latest["worktree"] == "wt2"
+assert latest["counts"]["hit"] == 24
+assert any(g["outcome"] == "unsupported" and g["goal"] == "clean:clean" for g in data["goals"])
+assert all(g["start_ns"] + g["duration_ns"] <= latest["elapsed_ns"] for g in data["goals"])
+PY
+test ! -e "$WORK/wt2/target/cacheteria-analysis.json"
 status=0; "$CACHETERIA_BIN" start >/dev/null 2>&1 && status=1
 check "a second instance is refused" $status
 "$CACHETERIA_BIN" stop

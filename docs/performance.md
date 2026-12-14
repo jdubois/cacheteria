@@ -129,6 +129,12 @@ including filesystem overhead and how to measure your own project.
 
 ## Estimate the gain for your project
 
+Start with the part of the build that makes you wait. An expensive test
+suite in a library that rarely changes is a better candidate than many
+fast tests in a module you edit every time. Slow compilation matters most
+when you frequently start without classes, as in new worktrees. If your
+normal loop is incremental, measure that too.
+
 1. Warm Maven dependencies first. Time your usual command without the
    extension, with an empty Cacheteria store, then with the same store primed.
 2. Repeat representative edits, including a change to a shared module.
@@ -136,6 +142,47 @@ including filesystem overhead and how to measure your own project.
    fresh build. For CI, include tool setup and cache transfer in job time.
 3. Check the per-goal log. If most time goes to unsupported plugins, tests
    that must always run or repeated cache misses, plain Maven may be faster.
+
+### Analyze a local build
+
+With the [extension loaded](README.md#enable-the-extension), record two
+builds of the same revision. Keep the first report outside `target/` so
+the next `clean` doesn't remove it. This example keeps the usual Maven
+repository and uses a new temporary store to isolate the cost of goal reuse.
+
+```sh
+trial=$(mktemp -d)
+for run in first repeat; do
+  time mvn -Dcacheteria.repo=false -Dcacheteria.dir="$trial/cache" \
+    -Dcacheteria.analyze=true clean verify || break
+  cp target/cacheteria-analysis.json "$trial/$run.json"
+  "$CACHETERIA_BIN" analyze "$trial/$run.json" --html "$trial/$run.html"
+done
+time mvn -Dcacheteria.enabled=false clean verify
+```
+
+`cacheteria analyze [REPORT] [--html PATH.html]` works offline. With no
+path it reads `target/cacheteria-analysis.json`. Maven prints the actual
+path, which can differ with `-f`, `-pl` or a custom build directory. The
+JSON and optional self-contained HTML stay local. They include project
+names and diagnostic labels, so review them before sharing.
+
+Read the slowest rows first:
+
+| Outcome | What happened |
+|---|---|
+| `hit` | Restored a previous result. The duration includes lookup and restore. |
+| `miss` | Ran the goal and saved its outputs. Compare the first build or changed inputs with the next run. |
+| `bypass` | Maven ran the goal because a safety check or cache operation prevented reuse. Check the reason and Maven log. |
+| `unsupported` / `disabled` | No matching rule, an optional rule is off, or caching is disabled or unavailable. |
+| `unsaved` / `failed` | Maven ran the goal but the result couldn't be stored, or execution failed. Check Maven's verdict. |
+
+**Stored work is not time saved.** It measures just the Maven execution
+time of successful misses. A fully warm build can show zero stored work.
+Goal durations include cache overhead and may overlap in parallel or nested
+builds. Report elapsed time starts after Maven reads the projects, so use
+the external `time` results for the end-to-end comparison. Repeat after
+a typical edit to see which expensive goals still hit.
 
 ### Other reproducible benchmarks
 

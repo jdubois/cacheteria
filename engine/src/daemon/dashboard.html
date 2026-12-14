@@ -1,0 +1,80 @@
+<!doctype html>
+<!--
+THESIS: Follow concurrent Maven builds without losing a selected trace. No wall of metric cards.
+OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a cool worktree rail.
+STORY: Choose a checkout, read overlapping work, inspect a goal's actual cache decision.
+FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
+Select a bar to open its matching row; the timeline stays in place.
+FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cacheteria · Builds</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 7.5c0 7-12 2.5-12 9"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  </svg>
+  <header>
+    <svg class="brand" viewBox="0 0 36 36" aria-hidden="true">
+      <path d="M30 9 18 3 4 10v16l14 7 12-6M30 17l-12-6-7 3.5v7L18 25l12-6"/>
+    </svg>
+    <strong>Cacheteria</strong>
+    <span id="connection" role="status">Connecting</span>
+    <button id="pause" disabled>Pause updates</button>
+  </header>
+  <div id="warning" role="alert" hidden></div>
+  <div class="workspace">
+    <aside aria-label="Builds in this session">
+      <div class="heading">
+        <h2>Builds</h2>
+        <button id="show-all" aria-expanded="false" aria-controls="builds" hidden>Show all</button>
+        <button id="follow" aria-pressed="true">Follow latest</button>
+      </div>
+      <div id="builds"><p>Connecting to the shared instance…</p></div>
+    </aside>
+    <main>
+      <section id="empty" hidden>
+        <svg aria-hidden="true"><use href="#branch"/></svg>
+        <h1>Waiting for a Maven build</h1>
+        <p>Run Maven in a worktree with the Cacheteria extension enabled. Use the same cache directory as this instance.</p>
+        <pre>mvn clean verify</pre>
+        <p>Builds appear after Maven reads the projects. This history clears when Cacheteria stops.</p>
+      </section>
+      <section id="detail" hidden>
+        <div class="identity">
+          <div>
+            <div class="title"><h1 id="project"></h1><span id="state"></span></div>
+            <div class="subtitle"><svg aria-hidden="true"><use href="#branch"/></svg><span id="worktree"></span><span id="started"></span></div>
+          </div>
+          <div class="clock"><strong id="time"></strong><span>Elapsed</span></div>
+        </div>
+        <p id="notice" hidden></p>
+        <section class="timeline" aria-labelledby="timeline-label">
+          <button class="skip">Skip timeline and search goals</button>
+          <div class="heading"><h2 id="timeline-label">Module timeline</h2><div id="legend"></div></div>
+          <div id="axis" aria-hidden="true"></div>
+          <div id="lanes"></div>
+        </section>
+        <section aria-labelledby="goals-label">
+          <div class="heading controls">
+            <h2 id="goals-label">Goals <span id="count"></span></h2>
+            <label><svg aria-hidden="true"><use href="#search"/></svg><input id="query" type="search" placeholder="Find module or goal" aria-label="Find module or goal"></label>
+            <select id="filter" aria-label="Filter by outcome"><option value="">All outcomes</option></select>
+            <select id="order" aria-label="Sort goals"><option value="start">Start time</option><option value="duration">Slowest first</option></select>
+          </div>
+          <div class="columns" aria-hidden="true"><span>Module</span><span>Goal</span><span>Outcome</span><span>Duration</span></div>
+          <div id="goals"></div>
+          <p id="no-match" hidden>No matching goals. <button id="clear">Clear filters</button></p>
+        </section>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

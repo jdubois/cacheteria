@@ -5,6 +5,7 @@
 //! per store; the kernel releases it if the process dies, so a crash never leaves a stale lock.
 
 mod console;
+mod dashboard;
 
 use crate::hash::SharedMemo;
 use crate::server::Server;
@@ -117,9 +118,15 @@ pub fn request(root: &Path, req: &Value) -> Result<Value> {
 }
 
 /// Starts a detached instance logging to `run/daemon.log`, and waits until it accepts clients.
-pub fn spawn_detached(root: &Path, status_interval: u64, verbose: bool) -> Result<()> {
+pub fn spawn_detached(
+    root: &Path,
+    status_interval: u64,
+    verbose: bool,
+    no_dashboard: bool,
+) -> Result<()> {
     if let Ok(st) = request(root, &json!({"op":"status"})) {
         println!("cacheteria is already running (pid {})", st["pid"]);
+        print_dashboard(&st);
         return Ok(());
     }
     private_run_dir(root)?;
@@ -130,6 +137,7 @@ pub fn spawn_detached(root: &Path, status_interval: u64, verbose: bool) -> Resul
         .arg(root)
         .arg("start")
         .arg("--daemon-child")
+        .args(no_dashboard.then_some("--no-dashboard"))
         .args(verbose.then_some("--verbose"))
         .arg("--status-interval")
         .arg(status_interval.to_string())
@@ -151,6 +159,7 @@ pub fn spawn_detached(root: &Path, status_interval: u64, verbose: bool) -> Resul
                 st["pid"],
                 log.display()
             );
+            print_dashboard(&st);
             return Ok(());
         }
         if Instant::now() > deadline {
@@ -205,6 +214,7 @@ impl Counters {
 
 struct Shared {
     root: PathBuf,
+    dashboard: Option<dashboard::Dashboard>,
     started: Instant,
     counters: Counters,
     shutdown: AtomicBool,
@@ -222,6 +232,7 @@ impl Shared {
         let c = &self.counters;
         json!({
             "running": true,
+            "dashboard": self.dashboard.as_ref().map(|d| &d.url),
             "pid": std::process::id(),
             "version": env!("CARGO_PKG_VERSION"),
             "dir": self.root,
@@ -255,7 +266,13 @@ pub fn format_duration(secs: u64) -> String {
 
 /// Runs in the foreground until a `shutdown` request (or the process is killed).
 /// `status_interval` of zero disables the periodic status line.
-pub fn run(root: PathBuf, status_interval: Duration, verbose: bool, detached: bool) -> Result<()> {
+pub fn run(
+    root: PathBuf,
+    status_interval: Duration,
+    verbose: bool,
+    detached: bool,
+    no_dashboard: bool,
+) -> Result<()> {
     let store = Store::open(root.clone())?.with_remote_env();
     let _instance = Instance::acquire(&root)?;
     let sock = socket_path(&root);
@@ -272,8 +289,13 @@ pub fn run(root: PathBuf, status_interval: Duration, verbose: bool, detached: bo
     })?;
     let console = Console::new(&root, verbose, detached);
     let live = console.live;
+    let dashboard = dashboard::start(&root, no_dashboard).unwrap_or_else(|e| {
+        eprintln!("cacheteria: dashboard unavailable: {e:#}; continuing without it");
+        None
+    });
     let shared = Arc::new(Shared {
         root: root.clone(),
+        dashboard,
         started: Instant::now(),
         counters: Counters::default(),
         shutdown: AtomicBool::new(false),
@@ -281,12 +303,16 @@ pub fn run(root: PathBuf, status_interval: Duration, verbose: bool, detached: bo
         verbose,
         console: Mutex::new(console),
     });
-    shared.emit(&format!(
+    let mut ready = format!(
         "cacheteria {} ready (pid {}), store {}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
         clean(&root.to_string_lossy())
-    ));
+    );
+    if !detached && let Some(dashboard) = &shared.dashboard {
+        ready.push_str(&format!(" | Dashboard: {}", dashboard.url));
+    }
+    shared.emit(&ready);
     if verbose {
         shared.emit(&format!("listening on {}", clean(&sock.to_string_lossy())));
     }
@@ -557,6 +583,12 @@ fn miss_detail(resp: &Value) -> String {
     }
 }
 
+fn print_dashboard(status: &Value) {
+    if let Some(url) = status["dashboard"].as_str() {
+        println!("Dashboard: {url}");
+    }
+}
+
 /// `cacheteria status`: prints the running instance's live counters.
 pub fn print_status(root: &Path) -> Result<bool> {
     let st = match request(root, &json!({"op":"status"})) {
@@ -581,6 +613,7 @@ pub fn print_status(root: &Path) -> Result<bool> {
         n("files_stored"),
         n("errors"),
     );
+    print_dashboard(&st);
     Ok(true)
 }
 

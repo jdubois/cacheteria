@@ -77,6 +77,7 @@ public class CacheteriaClient {
     private final List<Conn> daemonConns = new CopyOnWriteArrayList<>();
     private final ThreadLocal<Conn> threadConn = new ThreadLocal<>();
     private volatile Boolean enabled;
+    volatile BuildAnalysis analysis;
     private ExecutorService io;
     private int timeoutMillis;
 
@@ -279,11 +280,15 @@ public class CacheteriaClient {
         return r;
     }
 
-    /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
-    private boolean connect(Properties user, Properties sys) {
+    static Path runDirectory(Properties user, Properties sys) {
         String dir = prop(user, sys, "cacheteria.dir", System.getenv("CACHETERIA_DIR"));
         Path root = dir != null ? Path.of(dir) : Path.of(System.getProperty("user.home"), ".cache", "cacheteria");
-        Path socket = root.toAbsolutePath().resolve("run").resolve("daemon.sock");
+        return root.toAbsolutePath().resolve("run");
+    }
+
+    /** Connects to the running shared instance, if any; the caller falls back to {@code serve}. */
+    private boolean connect(Properties user, Properties sys) {
+        Path socket = runDirectory(user, sys).resolve("daemon.sock");
         if (!Files.exists(socket)) {
             return false;
         }
@@ -418,6 +423,10 @@ public class CacheteriaClient {
     }
 
     public synchronized void close() {
+        if (analysis != null) {
+            analysis.close();
+            analysis = null;
+        }
         if (io != null) {
             io.shutdownNow();
             io = null;

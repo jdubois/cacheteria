@@ -82,7 +82,10 @@ cat > pom.xml <<'EOF'
     <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><version>3.5.13</version>
       <configuration><classifier>boot</classifier><mainClass>demo.Main</mainClass></configuration>
       <executions><execution><goals><goal>repackage</goal></goals></execution></executions></plugin>
+    <plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+      <executions><execution><goals><goal>prepare-agent-integration</goal></goals></execution></executions></plugin>
     <plugin><artifactId>maven-failsafe-plugin</artifactId><version>3.6.1</version>
+      <configuration><argLine>@{argLine}</argLine></configuration>
       <executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin>
   </plugins></build>
 </project>
@@ -106,13 +109,16 @@ cmp "$work/mixed-1-shaded.jar" target/mixed-1-shaded.jar
 test "$(java -jar target/mixed-1-boot.jar)" = 7
 if grep -E '\[cacheteria\].*mixed failsafe:integration-test' default-warm.log; then exit 1; fi
 test -s target/failsafe-reports/failsafe-summary.xml
+test -s target/jacoco-it.exec
 
 mixed=(clean verify -Dcacheteria.extended=true)
 run "${mixed[@]}" > cold.log 2>&1
-cp target/failsafe-reports/failsafe-summary.xml "$work/"
+test -s target/jacoco-it.exec
+cp target/failsafe-reports/failsafe-summary.xml target/jacoco-it.exec "$work/"
 run "${mixed[@]}" > warm.log 2>&1
 grep -F '[cacheteria] HIT  mixed failsafe:integration-test' warm.log
 cmp "$work/failsafe-summary.xml" target/failsafe-reports/failsafe-summary.xml
+cmp "$work/jacoco-it.exec" target/jacoco-it.exec
 printf 'package demo\nclass K { fun n() = 8 }\n' > src/main/java/demo/K.kt
 for attempt in 1 2; do
   if run "${mixed[@]}" > "fail-$attempt.log" 2>&1; then exit 1; fi

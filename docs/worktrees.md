@@ -47,6 +47,12 @@ git worktree add -b task-a ../my-app-a HEAD
 git worktree add -b task-b ../my-app-b HEAD
 ```
 
+To watch both agents on Unix, optionally run `"$CACHETERIA_BIN" start`
+in another terminal with the same store. Open the printed
+[dashboard link](reference.md#live-dashboard) and select `my-app-a` or
+`my-app-b` to inspect that checkout's goals. No additional agent flags
+are needed.
+
 Give each agent one directory. After editing, each runs its own command,
 in parallel if desired:
 
