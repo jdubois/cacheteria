@@ -205,7 +205,12 @@ fn dashboard_lists_saved_outputs_without_counting_shared_blobs_twice_or_touching
     fs::create_dir_all(dir.join("worktrees/tree/m2")).unwrap();
     fs::write(dir.join("worktrees/tree/m2/local.jar"), "local").unwrap();
     fs::write(dir.join("ac/broken.json"), "{").unwrap();
+    fs::create_dir_all(dir.join("fixtures/cas")).unwrap();
+    fs::write(dir.join("fixtures/cas/fixture.zst"), "fixture").unwrap();
+    fs::create_dir_all(dir.join("fixtures/tmp")).unwrap();
+    fs::write(dir.join("fixtures/tmp/partial"), "not counted").unwrap();
     let data = scan();
+    assert_eq!(data["fixture_bytes"], 7);
     assert_eq!(data["skipped"], 1);
     assert_eq!(data["blobs"], 1);
     assert_eq!(data["pool_bytes"], 6);
@@ -345,7 +350,9 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     writeln!(
         a,
         "{}",
-        json!({"id":1,"duration_ns":800,"outcome":"failed","reason":"Maven execution failed"})
+        json!({"id":1,"duration_ns":800,"outcome":"failed","reason":"Maven execution failed",
+            "containers":[{"database":"PostgreSQL","outcome":"hit","startup_ns":250,
+                "lookup_ns":25,"restore_ns":125,"migration_ns":0,"save_ns":0}]})
     )
     .unwrap();
     writeln!(a, "{}", json!({"elapsed_ns":1000,"failed":true})).unwrap();
@@ -354,6 +361,8 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
         data["builds"][0]["state"] == "interrupted" && data["builds"][1]["state"] == "failed"
     });
     assert_eq!(snapshot()["goals"][0]["duration_ns"], 800);
+    assert_eq!(snapshot()["goals"][0]["containers"][0]["restore_ns"], 125);
+    assert_eq!(snapshot()["goals"][0]["outcome"], "failed");
     assert_eq!(request(dir, &json!({"op":"status"})).unwrap()["hits"], 0);
 }
 

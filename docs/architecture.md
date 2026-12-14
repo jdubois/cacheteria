@@ -116,7 +116,22 @@ without changing Maven's verdict. The report file is independent of the
 Only a successful save contributes the measured Maven execution time to
 the last field. See [timing semantics](performance.md#analyze-a-local-build).
 
+For fresh fixture executions with analysis or live observation, the extension
+passes a unique temporary timing directory via the mojo's cloned system
+properties. Each helper writes one file per attempt. The extension restores
+the original configuration, accepts only known names, outcomes and numeric
+durations, and deletes the files. Both file and live goal completions may
+include `containers` (up to 12 rows): `database`, `outcome`, `startup_ns`,
+`lookup_ns`, `migration_ns`, `save_ns`, `restore_ns`. Zero denotes an
+unmeasured phase. Durations are nested within the goal, not additional work.
+
 ## Keys and portability
+
+Test policy applies before lookup and save. A disabled execution runs through
+the normal Maven runner. Declared test files add `test-input-names-v1` and
+an `ordered` raw-content component `test-inputs-v1`. `test-env-v1` contains
+SHA-256 of serialized name/value pairs, never the literal values. Scoped
+components append the execution ID. With no declarations the policy adds no components.
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
@@ -192,6 +207,18 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 | `worktrees/` | Per-worktree local Maven overlays (`<id>/m2`), metadata and `.locks/<id>.lock` OS leases |
 | `tmp/` | Unique per-process staging files for atomic rename |
 | `run/` | Shared instance sockets, lock and optional daemon log |
+| `fixtures/` | Separate local engine store of pre-test logical database dumps, with its own GC |
+
+The optional `cacheteria-testcontainers` library starts a new database in
+the test JVM, then runs a private `serve` against `fixtures/` without remote
+read-through. `testcontainers:database:v1` uses the resolved image ID,
+image OS/architecture, database and user, JVM version/locale/timezone,
+migration type and changelog, and ordered raw content of the migration
+directory, Testcontainers, JDBC driver and migration tool JARs. Only a single
+`database.dump` in a private temporary directory is eligible for restore.
+`lookup`, `snapshot` and `save` use the existing protocol and recheck inputs
+before publishing. PostgreSQL uses `pg_dump`/`pg_restore`; MySQL uses
+`mysqldump`/`mysql`. Neither running state nor test results enter this store.
 
 See [disk usage](storage.md) for measured blob, index and checkout sizes and
 [worktrees](worktrees.md) for the distinction between shared and private files.
@@ -339,7 +366,8 @@ cacheable and there is no control API. `serve` starts neither listener.
 One scan worker at a time sums file lengths in `cas/`, `ac/` plus the
 three indexes, `m2/` and `worktrees/`. It returns action IDs, keys,
 output counts and uncompressed sizes, flagging skipped items. The same
-snapshot groups repository file names and lengths by shared version
+snapshot includes aggregate `fixture_bytes` without exposing dump contents,
+and groups repository file names and lengths by shared version
 directory or private worktree ID. Only the checkout directory name from
 `meta.json` is exposed, not its absolute path. Repository browsing and
 search use this snapshot locally. Expanding a saved goal calls

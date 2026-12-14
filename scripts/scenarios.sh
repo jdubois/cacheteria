@@ -266,6 +266,20 @@ build "$W" fail   "...and fails again on rebuild"
 reset "$W"
 
 build "$W" 18     "-DskipTests re-keys surefire only" -DskipTests
+build "$W" 3      "fresh tests retain compilation and JAR hits" -pl core -Dcacheteria.tests=false
+grep -Fq 'Tests run: 40' "$W.build.log"
+build "$W" 3      "disable one test execution" -pl core -Dcacheteria.tests.default-test=false
+grep -Fq 'Tests run: 40' "$W.build.log"
+echo one > "$W/core/input.txt"
+inputs=(-pl core -Dcacheteria.testInputs=input.txt -Dcacheteria.testEnv=DEMO_INPUT)
+DEMO_INPUT=one build "$W" 3 "declare test inputs" "${inputs[@]}"
+DEMO_INPUT=one build "$W" 4 "same declared inputs" "${inputs[@]}"
+DEMO_INPUT=two build "$W" 3 "changed test environment" "${inputs[@]}"
+echo two > "$W/core/input.txt"
+DEMO_INPUT=two build "$W" 3 "changed test file" "${inputs[@]}"
+rm "$W/core/input.txt"
+DEMO_INPUT=two build "$W" 3 "missing test input runs normally" "${inputs[@]}"
+grep -Fq 'Missing or unreadable declared test input' "$W.build.log"
 build "$W" 12     "test-scope dependency upgrade (junit)" -Djunit.version=5.11.3
 build "$W" $TOTAL "back to original dependency version"
 

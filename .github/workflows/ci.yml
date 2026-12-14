@@ -46,7 +46,9 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-          cache-dependency-path: maven-extension/pom.xml
+          cache-dependency-path: |
+            maven-extension/pom.xml
+            testcontainers/pom.xml
       - &setup-maven
         name: Set up Maven
         env:
@@ -70,6 +72,8 @@ jobs:
         run: mvn -B -ntp -f maven-extension/pom.xml spotless:check
       - name: Build and test Maven extension
         run: mvn -B -ntp -f maven-extension/pom.xml verify
+      - name: Check the optional Testcontainers library
+        run: mvn -B -ntp -f testcontainers/pom.xml spotless:check verify
 
   scenarios:
     name: Scenarios (Maven ${{ matrix.maven }})

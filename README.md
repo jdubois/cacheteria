@@ -49,6 +49,10 @@ two isolated repositories. If you already share one, the cache adds space.
 > while reusing compiled classes, run `mvn -Dcacheteria.tests=false clean verify`.
 > For a fully uncached release check, use `mvn -Dcacheteria.enabled=false clean verify`.
 
+With [Testcontainers fixtures](docs/reference.md#testcontainers-fixtures),
+you can reuse a migrated PostgreSQL or MySQL database **without reusing a
+running container or skipping the tests**. This requires an optional test library.
+
 ## Quick start
 
 Try two clean builds of Cacheteria's own Maven extension. Use a POSIX shell,
@@ -107,6 +111,8 @@ Select a worktree to follow its build. Click a bar in the module timeline
 to see which goal ran, how long it took and why Cacheteria reused it or
 ran it again. **Slowest first** helps you find expensive misses and
 unsupported goals. The dashboard updates without `-Dcacheteria.analyze=true`.
+Expand a test goal to distinguish restored reports from fixture hits and
+see measured container startup, migration and restore times.
 
 Open **Cache** and select **Stored outputs** to search saved goals by
 module or goal. Under **Maven repositories**, select **Shared dependencies**
