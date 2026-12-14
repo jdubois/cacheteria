@@ -180,6 +180,11 @@ function renderOpportunities(goals) {
   }));
 }
 
+function goalReason(goal) {
+  return goal.reason || (goal.outcome ? "No additional details." :
+    outcome(goal) === "running" ? "Waiting for the goal to finish." : "The event stream ended before this goal finished.");
+}
+
 function goalRow(goal) {
   const entry = node("div", "entry");
   const open = expanded === goal.id;
@@ -193,9 +198,7 @@ function goalRow(goal) {
     status(outcome(goal), goalLabel(goal)), node("span", "duration", duration(elapsed(goal))), chevron());
   entry.append(row);
   if (open) {
-    const reason = goal.reason || (goal.outcome ? "No additional details." :
-      outcome(goal) === "running" ? "Waiting for the goal to finish." : "The event stream ended before this goal finished.");
-    const detail = node("div", "explain", reason);
+    const detail = node("div", "explain", goalReason(goal));
     if (goal.outcome === "hit" && ["surefire:test", "failsafe:integration-test"].includes(goal.goal)) {
       detail.prepend("Test goal skipped. Cached reports are not a fresh test run. ");
     }
@@ -230,6 +233,8 @@ function render(data) {
   if (changed) {
     expanded = null;
     $("opportunities").open = false;
+    $("test-goals").replaceChildren();
+    $("show-tests").setAttribute("aria-expanded", false);
     $("apply-status").textContent = "";
     resetFilters();
   }
@@ -772,18 +777,38 @@ async function copyFlags() {
   }
 }
 
-function renderExecution() {
-  const goal = snapshot.goals.find(g => g.id === Number($("test-execution").value));
-  if (!goal) return;
-  $("test-identity").textContent = $("test-execution").selectedOptions[0].text;
-  $("test-decision").textContent = `${goalLabel(goal)} · ${goal.reason || "No decision recorded yet."}`;
+function testRow(goal) {
+  const entry = node("details", "entry");
+  const row = node("summary", "test-row");
+  row.id = `test-${goal.id}`;
+  entry.open = $(row.id)?.parentElement.open ?? false;
+  const label = goal.outcome === "hit" ? "Reports reused" : goal.outcome === "miss" ? "Cache miss" : goalLabel(goal);
+  row.append(node("strong", "", goal.module), node("span", "", `${goal.goal} (${goal.execution})`),
+    status(outcome(goal), label), chevron());
+  const detail = node("div", "explain", goalReason(goal));
+  const policy = node("div", "test-policy");
   const keys = goal.goal === "surefire:test" ? ["tests", "testcontainers"] : ["tests", "failsafe", "testcontainers"];
-  $("test-policy").replaceChildren(...keys.filter(key => goal.settings[key]).map(key => {
+  for (const key of keys) {
     const setting = goal.settings[key];
+    if (!setting) continue;
     const item = node("span", "");
     item.append(node("strong", "", `${switches[key][0]}: ${values[setting.value]}`), ` · ${setting.source}`);
-    return item;
-  }));
+    policy.append(item);
+  }
+  detail.append(policy);
+  entry.append(row, detail);
+  return entry;
+}
+
+function renderTests() {
+  const tests = snapshot?.current ? snapshot.goals.filter(g => g.settings) : [];
+  $("test-scope").hidden = !tests.length;
+  const toggle = $("show-tests");
+  const all = toggle.getAttribute("aria-expanded") === "true";
+  const limit = 5;
+  toggle.hidden = tests.length <= limit;
+  toggle.textContent = all ? "Show fewer" : `Show all ${tests.length} test goals`;
+  $("test-goals").replaceChildren(...(all ? tests : tests.slice(0, limit)).map(testRow));
 }
 
 function renderSettings() {
@@ -791,27 +816,15 @@ function renderSettings() {
   const build = snapshot?.current;
   const settings = snapshot?.settings;
   $("settings-build").textContent = !build ? "No build selected. You can still prepare Maven flags."
-    : `#${build.id} · ${build.project} · ${build.worktree} — ` + (settings
-      ? "Top-level settings. Test executions can override them."
-      : "This extension didn’t report settings.");
+    : `Selected build #${build.id} · ${build.project} · ${build.worktree}` +
+      (settings ? " — Test goals can override project settings." : " — This extension didn’t report settings.");
   for (const key of Object.keys(switches)) {
     const setting = settings?.[key];
     const observed = $(`observed-${key}`);
     observed.replaceChildren(node("strong", "", setting ? values[setting.value] : "Not reported"),
       node("small", "", setting?.source || ""));
   }
-  const tests = snapshot?.goals.filter(g => g.settings) || [];
-  $("inspect-tests").hidden = $("test-scope").hidden = !tests.length;
-  if (!tests.length) return;
-  const select = $("test-execution");
-  if (select.dataset.build !== String(build?.id) || select.options.length !== tests.length ||
-      select.options[0]?.value !== String(tests[0].id)) {
-    const previous = select.dataset.build === String(build?.id) ? select.value : "";
-    select.dataset.build = String(build?.id);
-    select.replaceChildren(...tests.map(g => new Option(`${g.module} · ${g.goal} (${g.execution})`, g.id)));
-    if (tests.some(g => String(g.id) === previous)) select.value = previous;
-  }
-  renderExecution();
+  renderTests();
 }
 
 function showView(view) {
@@ -843,11 +856,11 @@ $("record-analysis").onclick = () => preset("analyze", "true");
 $("copy-flags").onclick = copyFlags;
 $("apply-flags").onclick = () => changeQueue(false);
 $("cancel-flags").onclick = () => changeQueue(true);
-$("inspect-tests").onclick = () => {
-  $("test-execution").focus();
-  $("test-scope").scrollIntoView({ block: "center" });
+$("show-tests").onclick = () => {
+  const toggle = $("show-tests");
+  toggle.setAttribute("aria-expanded", toggle.getAttribute("aria-expanded") !== "true");
+  renderTests();
 };
-$("test-execution").onchange = renderExecution;
 updateFlags();
 for (const view of ["build", "cache", "settings"]) $(`${view}-tab`).onclick = () => showView(view);
 $("refresh-cache").onclick = scanCache;

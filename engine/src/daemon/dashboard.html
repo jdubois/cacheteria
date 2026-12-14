@@ -94,7 +94,15 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
     </main>
     <main id="settings-view" hidden>
       <h1>Maven settings</h1>
-      <div class="subtitle"><span id="settings-build"></span><button class="more" id="inspect-tests" hidden>Inspect test executions</button></div>
+      <p class="subtitle" id="settings-build"></p>
+      <section id="test-scope" aria-labelledby="test-title" hidden>
+        <div class="heading">
+          <h2 id="test-title">Test caching by module</h2>
+          <button class="more" id="show-tests" aria-controls="test-goals" aria-expanded="false" hidden></button>
+        </div>
+        <p>Reused reports mean the tests didn’t run. Expand a row for the reason and settings.</p>
+        <div id="test-goals"></div>
+      </section>
       <section class="draft" aria-labelledby="draft-title">
         <div class="heading">
           <h2 id="draft-title">Next build</h2>
@@ -126,15 +134,6 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         <span>Setting</span><span>Selected build</span><span>Next build</span>
       </div>
       <div id="switches"></div>
-      <section id="test-scope" hidden>
-        <div class="heading">
-          <h2>Test execution</h2>
-          <select id="test-execution" aria-label="Inspect test execution"></select>
-        </div>
-        <p class="subtitle" id="test-identity"></p>
-        <p id="test-decision"></p>
-        <div id="test-policy"></div>
-      </section>
     </main>
   </div>
   <div class="workspace" id="cache-view" hidden>

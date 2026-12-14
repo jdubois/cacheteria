@@ -75,19 +75,21 @@ reports instead. To rerun tests while reusing compilation, use
 
 ## Prepare the next build
 
-Open **Settings** with a build selected. **Selected build** shows the
-top-level project's switches and their sources. When a build reports
-test settings, choose **Inspect test executions** to see the policy and
-cache decision for a specific module and execution. Here `core` reused
-its reports. A module with a Testcontainers dependency would run tests
-fresh under the same **Strict** policy.
-Older extensions that don't send settings show **Not reported**.
+Open **Settings** with a build selected. **Test caching by module** shows
+the test goals that reported settings in that build. Expand a row to see
+the reason for the cache decision and where each setting came from.
+Here `core` reused its reports instead of running tests. Inspecting a row
+doesn't change the next build.
+
+The **Selected build** column below shows the top-level project's switches.
+Individual modules and test executions can override them. Older extensions
+that don't send settings show **Not reported**.
 
 Under **Next build**, choose **Fresh tests**, then turn **Build analysis**
 on to record the new run. Don't select **Record analysis** as a second
 preset: each preset replaces the draft.
 
-![Settings for build 5: core restored two reports. The next-build draft turns Test results off and Build analysis on, leaving the other seven switches at Inherit.](images/dashboard-settings.png)
+![Settings for build 5: core, catalog and orders reused test reports. The next-build draft turns Test results off and Build analysis on.](images/dashboard-settings.png)
 
 Select **Copy Maven flags** and paste them after `mvn`:
 

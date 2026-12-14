@@ -57,7 +57,7 @@ h2 { font-size: 1.08rem; letter-spacing: -.02em }
 #builds p, #builds h3 { margin: 1rem 1.4rem .55rem; color: var(--muted); font-size: .84rem }
 #builds h3 { font-weight: 600 }
 .build { display: block; width: 100%; padding: .95rem 1.4rem; text-align: left; border-block: 1px solid transparent }
-.build:hover, .row:hover, button.storage-line:hover { background: #e9eff4 }
+.build:hover, .row:hover, .test-row:hover, button.storage-line:hover { background: #e9eff4 }
 .build[aria-current=true] { background: var(--selected); border-color: #b7e2d8 }
 .build-line, .heading, .identity { justify-content: space-between }
 .build-line + .build-line { margin-top: .25rem }
@@ -133,8 +133,8 @@ select:hover, input:hover { border-color: var(--muted) }
 .row strong { font-weight: 550 }
 .columns :last-child, .duration { text-align: right }
 .entry { border-bottom: 1px solid var(--line); scroll-margin: 1rem }
-.entry:has([aria-expanded=true]) { background: #eff8f6 }
-.row[aria-expanded=true] svg { transform: rotate(90deg) }
+.entry:has([aria-expanded=true]), .entry[open] { background: #eff8f6 }
+.row[aria-expanded=true] svg, .entry[open] .test-row svg { transform: rotate(90deg) }
 .explain { padding: .25rem .7rem 1rem; font-size: .9rem; overflow-wrap: anywhere }
 .explain small { display: block; margin-top: .35rem; color: var(--muted); font-size: .81rem }
 #cache-view { grid-template-columns: minmax(20rem, 25%) minmax(0, 1fr) }
@@ -177,10 +177,10 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 .files li :first-child { font: .84rem/1.6 ui-monospace, monospace }
 #settings-view { max-width: 78rem }
 .draft, #test-scope { margin-top: 1.35rem; font-size: .85rem }
-.draft p, .setting small, #test-policy { color: var(--muted); font-size: .84rem }
-.draft p { max-width: 72ch; overflow-wrap: anywhere }
-.draft .more, #inspect-tests { margin: 0; padding-block: .35rem }
-.presets, .command, #copy-flags, #test-policy { display: flex; align-items: center; gap: .6rem }
+.draft p, .setting small, #test-scope > p, .test-policy { color: var(--muted); font-size: .84rem }
+.draft p, #test-scope > p { max-width: 72ch; overflow-wrap: anywhere }
+.draft .more, #show-tests { margin: 0; padding-block: .35rem }
+.presets, .command, #copy-flags, .test-policy { display: flex; align-items: center; gap: .6rem }
 .presets { flex-wrap: wrap; margin-top: .85rem }
 .presets button, .command button { padding: .45rem .8rem; border-radius: 6px; font-size: .85rem; font-weight: 600 }
 .presets button { border: 1px solid #b7c5d2 }
@@ -188,7 +188,7 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 .preview { background: white; padding-block: .85rem; font-size: .85rem }
 @media (min-height: 38rem) and (width > 46rem) {
   .preview { position: sticky; top: 0; z-index: 1; max-height: 38vh; overflow: auto }
-  .choices input, #test-execution { scroll-margin-top: 40vh }
+  .choices input { scroll-margin-top: 40vh }
 }
 .command { padding: .65rem; border-radius: 6px; background: var(--paper); border: 1px solid var(--line) }
 #flags { flex: 1; overflow-wrap: anywhere; padding: .35rem; font: .85rem/1.6 ui-monospace, monospace; user-select: all }
@@ -221,10 +221,11 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 .choices input:checked + span { background: var(--teal); color: white }
 .choices input[value=""]:checked + span { background: var(--line); color: var(--ink) }
 .choices input:focus-visible + span { outline: 2px solid currentColor; outline-offset: -4px }
-#test-decision { margin: .85rem 0; overflow-wrap: anywhere }
-#test-policy { flex-wrap: wrap; gap: .45rem 1.5rem }
-#test-policy strong { color: var(--ink); font-weight: 600 }
-#test-identity { display: none }
+#test-goals { margin-top: .65rem; border-top: 1px solid var(--line) }
+.test-row { display: grid; grid-template-columns: 1fr 1.7fr 9rem 1rem; align-items: center; gap: .7rem; padding: .65rem .7rem; cursor: pointer; overflow-wrap: anywhere }
+.test-row::-webkit-details-marker { display: none }
+.test-row strong, .test-policy strong { color: var(--ink); font-weight: 600 }
+.test-policy { flex-wrap: wrap; gap: .45rem 1.5rem; margin-top: .35rem }
 @media (max-width: 46rem) {
   header { padding: .75rem .75rem 0; gap: .35rem; flex-wrap: wrap }
   nav { width: 100%; margin: 0; order: 1 }
@@ -233,7 +234,9 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
   .description { grid-column: 1 / -1 }
   .setting-head :first-child { display: none }
   .command { align-items: stretch; flex-direction: column }
-  #test-identity { display: block }
+  .test-row { grid-template-columns: 1fr auto 1rem; gap: .2rem .5rem; padding-inline: .5rem }
+  .test-row span:nth-child(2) { grid-area: 2 / 1 / 3 / 3; color: var(--muted) }
+  .test-row svg { grid-area: 1 / 3 / 3 / 4 }
   .presets { gap: .4rem }
   .presets button { padding-inline: .55rem }
 }
@@ -266,7 +269,6 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
   .brand { width: 2rem }
   .setting-grid { grid-template-columns: 1fr min(62%, 13rem); gap: .5rem; padding-inline: .25rem }
   .choices span { padding-block: .7rem }
-  #test-execution { flex-basis: 100% }
   header > button, #connection, #scan-time { font-size: .75rem }
   header > button { padding: .45rem; margin-left: .15rem }
   h1, .clock strong { font-size: 1.3rem }

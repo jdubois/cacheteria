@@ -329,7 +329,8 @@ empty when [repository isolation](#repository-selection) is off.
 **Settings** shows the selected build's top-level `enabled`, `tests`,
 `checks`, `analyze`, `repo`, `daemon`, `extended`, `failsafe` and
 `testcontainers` switches. `repo` reflects whether isolation was used.
-Inspect individual test executions for module and execution overrides.
+Expand a goal under **Test caching by module** to see its cache decision
+and any module or execution overrides.
 The [flag builder](dashboard.md#prepare-the-next-build) copies explicit
 Maven overrides only. Editing the draft never changes a build.
 
