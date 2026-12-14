@@ -31,7 +31,7 @@ final class BuildAnalysis implements AutoCloseable {
         rows = record ? new ConcurrentLinkedQueue<>() : null;
     }
 
-    static BuildAnalysis open(MavenSession session, MavenProject project) {
+    static BuildAnalysis open(MavenSession session, MavenProject project, boolean isolated) {
         boolean record = Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.analyze", "false"));
         if (Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.enabled", "true"))
                 && Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.daemon", "true"))) {
@@ -47,7 +47,8 @@ final class BuildAnalysis implements AutoCloseable {
                     }
                     var root = session.getRequest().getMultiModuleProjectDirectory();
                     String worktree = (root == null ? project.getBasedir() : root).getName();
-                    analysis.send("{\"project\":" + q(project.getArtifactId()) + ",\"worktree\":" + q(worktree) + "}");
+                    analysis.send("{\"project\":" + q(project.getArtifactId()) + ",\"worktree\":" + q(worktree)
+                            + ",\"settings\":" + CacheSetting.build(session, project, isolated) + "}");
                     return analysis;
                 } catch (IOException | UnsupportedOperationException e) {
                     analysis.close();
@@ -117,13 +118,20 @@ final class BuildAnalysis implements AutoCloseable {
         }
     }
 
-    Goal begin(String module, MojoExecution mojo) {
+    Goal begin(MavenSession session, MojoExecution mojo, Rule rule) {
+        MavenProject project = session.getCurrentProject();
         String name = mojo.getArtifactId().replace("maven-", "").replace("-plugin", "") + ":" + mojo.getGoal();
         Goal goal = new Goal(
                 sequence.incrementAndGet(),
-                "\"module\":" + q(module) + ",\"goal\":" + q(name) + ",\"execution\":"
+                "\"module\":" + q(project.getArtifactId()) + ",\"goal\":" + q(name) + ",\"execution\":"
                         + q(String.valueOf(mojo.getExecutionId())));
-        send("{\"id\":" + goal.id + ",\"start_ns\":" + (goal.start - start) + "," + goal.identity + "}");
+        String settings = "";
+        if (live != null && rule != null && rule.isTestExecution()) {
+            String plugin = rule == Rule.FAILSAFE ? "failsafe" : "surefire";
+            settings = ",\"settings\":{"
+                    + CacheSetting.testSettings(session, project, String.valueOf(mojo.getExecutionId()), plugin) + "}";
+        }
+        send("{\"id\":" + goal.id + ",\"start_ns\":" + (goal.start - start) + "," + goal.identity + settings + "}");
         return goal;
     }
 

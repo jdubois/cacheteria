@@ -238,6 +238,7 @@ function render(data) {
   if (!idle) renderBuilds();
   $("empty").hidden = !!build;
   $("detail").hidden = !build;
+  if (!$("settings-view").hidden && (!idle || data.goals)) renderSettings();
   if (build && data.goals) {
     $("project").textContent = build.project;
     $("worktree").textContent = build.worktree;
@@ -628,14 +629,141 @@ async function scanCache() {
   }
 }
 
-function showCache(cache) {
-  if (cache === $("build-view").hidden) return;
-  $("build-tab").setAttribute("aria-pressed", !cache);
-  $("cache-tab").setAttribute("aria-pressed", cache);
+const switches = {
+  enabled: ["Build cache", "Reuse eligible goals and allow worktree repositories."],
+  tests: ["Test results", "Reuse Surefire and eligible Failsafe reports instead of running tests."],
+  checks: ["Verification checks", "Cache supported Enforcer, Spotless, Checkstyle and PMD checks."],
+  analyze: ["Build analysis", "Write goal timings and cache decisions to cacheteria-analysis.json."],
+  repo: ["Worktree repository", "Isolate local installs. An explicit maven.repo.local takes priority."],
+  daemon: ["Shared engine", "Connect to a running instance when available."],
+  extended: ["Extended rules", "Allow eligible Quarkus fast JARs and Failsafe integration tests."],
+  failsafe: ["Failsafe", "Override the extended rule for integration tests. Verify always runs."],
+  testcontainers: ["Testcontainers", "Strict runs tests fresh in modules with a Testcontainers dependency."]
+};
+const values = { true: "On", false: "Off", strict: "Strict", off: "Off", invalid: "Invalid" };
+
+function settingRow(key) {
+  const [title, hint] = switches[key];
+  const row = node("div", "setting-grid setting");
+  const description = node("div", "description");
+  description.append(node("strong", "", title), node("small", "", hint));
+  const observed = node("div", "observed");
+  observed.id = `observed-${key}`;
+  const choices = node("div", "choices");
+  choices.setAttribute("role", "radiogroup");
+  choices.setAttribute("aria-label", `Next build: ${title} (cacheteria.${key})`);
+  for (const value of key === "testcontainers" ? ["", "strict", "off"] : ["", "true", "false"]) {
+    const label = node("label", "");
+    const input = node("input", "");
+    input.type = "radio";
+    input.name = key;
+    input.value = value;
+    input.checked = !value;
+    input.onchange = updateFlags;
+    label.title = value ? `-Dcacheteria.${key}=${value}` : "Leave this flag out";
+    label.append(input, node("span", "", values[value] || "Inherit"));
+    choices.append(label);
+  }
+  row.append(description, observed, choices);
+  return row;
+}
+
+function updateFlags() {
+  const overrides = new Map(Array.from($("switches").querySelectorAll("input:checked"), el => [el.name, el.value]));
+  const flags = Array.from(overrides, ([key, value]) => value && `-Dcacheteria.${key}=${value}`).filter(Boolean);
+  $("flags").replaceChildren(...flags.flatMap((flag, i) => [i ? " " : "", node("span", "", flag)]));
+  if (!flags.length) $("flags").textContent = "No overrides selected";
+  $("copy-flags").disabled = $("reset-flags").disabled = !flags.length;
+  $("copy-status").textContent = "";
+  const warnings = [];
+  if (overrides.get("enabled") === "false" || overrides.get("daemon") === "false") {
+    warnings.push("The next build won’t appear on the dashboard.");
+  }
+  if (overrides.get("enabled") === "false") {
+    warnings.push("Build caching and repository isolation are disabled.");
+  } else if (overrides.get("tests") === "false") {
+    warnings.push("Maven decides which tests run. Cacheteria won’t reuse or save their results.");
+  } else if (overrides.get("testcontainers") === "off") {
+    warnings.push("Only turn off the Testcontainers check for self-contained tests. Cached reports can hide a failure.");
+  }
+  $("flag-warning").hidden = !warnings.length;
+  $("flag-warning").textContent = warnings.join(" ");
+}
+
+function preset(key, value) {
+  for (const input of $("switches").querySelectorAll("input")) {
+    input.checked = input.value === (input.name === key ? value : "");
+  }
+  updateFlags();
+}
+
+async function copyFlags() {
+  const flags = $("flags").textContent;
+  try {
+    await navigator.clipboard.writeText(flags);
+    if (flags === $("flags").textContent) $("copy-status").textContent = "Copied. Paste the flags after mvn.";
+  } catch {
+    if (flags !== $("flags").textContent) return;
+    $("flags").focus();
+    window.getSelection().selectAllChildren($("flags"));
+    $("copy-status").textContent = "Clipboard unavailable. Copy the selected flags manually.";
+  }
+}
+
+function renderExecution() {
+  const goal = snapshot.goals.find(g => g.id === Number($("test-execution").value));
+  if (!goal) return;
+  $("test-identity").textContent = $("test-execution").selectedOptions[0].text;
+  $("test-decision").textContent = `${goalLabel(goal)} · ${goal.reason || "No decision recorded yet."}`;
+  const keys = goal.goal === "surefire:test" ? ["tests", "testcontainers"] : ["tests", "failsafe", "testcontainers"];
+  $("test-policy").replaceChildren(...keys.filter(key => goal.settings[key]).map(key => {
+    const setting = goal.settings[key];
+    const item = node("span", "");
+    item.append(node("strong", "", `${switches[key][0]}: ${values[setting.value]}`), ` · ${setting.source}`);
+    return item;
+  }));
+}
+
+function renderSettings() {
+  const build = snapshot?.current;
+  const settings = snapshot?.settings;
+  $("settings-build").textContent = !build ? "No build selected. You can still prepare Maven flags."
+    : `#${build.id} · ${build.project} · ${build.worktree} — ` + (settings
+      ? "Top-level settings. Test executions can override them."
+      : "This extension didn’t report settings.");
+  for (const key of Object.keys(switches)) {
+    const setting = settings?.[key];
+    const observed = $(`observed-${key}`);
+    observed.replaceChildren(node("strong", "", setting ? values[setting.value] : "Not reported"),
+      node("small", "", setting?.source || ""));
+  }
+  const tests = snapshot?.goals.filter(g => g.settings) || [];
+  $("inspect-tests").hidden = $("test-scope").hidden = !tests.length;
+  if (!tests.length) return;
+  const select = $("test-execution");
+  if (select.dataset.build !== String(build?.id) || select.options.length !== tests.length ||
+      select.options[0]?.value !== String(tests[0].id)) {
+    const previous = select.dataset.build === String(build?.id) ? select.value : "";
+    select.dataset.build = String(build?.id);
+    select.replaceChildren(...tests.map(g => new Option(`${g.module} · ${g.goal} (${g.execution})`, g.id)));
+    if (tests.some(g => String(g.id) === previous)) select.value = previous;
+  }
+  renderExecution();
+}
+
+function showView(view) {
+  if ($(`${view}-tab`).getAttribute("aria-pressed") === "true") return;
+  for (const tab of document.querySelectorAll("nav button")) {
+    tab.setAttribute("aria-pressed", tab.id === `${view}-tab`);
+  }
+  const cache = view === "cache";
   $("build-view").hidden = $("connection").hidden = $("pause").hidden = cache;
+  $("trace").hidden = view !== "build";
+  $("settings-view").hidden = view !== "settings";
   $("cache-view").hidden = $("scan-time").hidden = $("refresh-cache").hidden = !cache;
   $("warning").hidden = true;
-  document.title = `Cacheteria · ${cache ? "Cache" : "Builds"}`;
+  document.title = `Cacheteria · ${$(`${view}-tab`).textContent}`;
+  if (view === "settings") renderSettings();
   if (cache) scanCache();
   else if (!paused) refresh();
   else {
@@ -644,8 +772,19 @@ function showCache(cache) {
   }
 }
 
-$("build-tab").onclick = () => showCache(false);
-$("cache-tab").onclick = () => showCache(true);
+$("switches").append(...Object.keys(switches).map(settingRow));
+$("reset-flags").onclick = () => preset();
+$("fresh-tests").onclick = () => preset("tests", "false");
+$("uncached").onclick = () => preset("enabled", "false");
+$("record-analysis").onclick = () => preset("analyze", "true");
+$("copy-flags").onclick = copyFlags;
+$("inspect-tests").onclick = () => {
+  $("test-execution").focus();
+  $("test-scope").scrollIntoView({ block: "center" });
+};
+$("test-execution").onchange = renderExecution;
+updateFlags();
+for (const view of ["build", "cache", "settings"]) $(`${view}-tab`).onclick = () => showView(view);
 $("refresh-cache").onclick = scanCache;
 $("cache-query").oninput = $("cache-order").onchange = renderEntries;
 $("clear-cache-query").onclick = () => { $("cache-query").value = ""; renderEntries(); $("cache-query").focus(); };

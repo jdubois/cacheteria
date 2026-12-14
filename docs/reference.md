@@ -324,6 +324,13 @@ the selected build. Select a row in **Storage** to browse its contents:
 The Maven lists don't scan your usual `~/.m2/repository`. They can be
 empty when [repository isolation](#repository-selection) is off.
 
+**Settings** shows the selected build's top-level `enabled`, `tests`,
+`checks`, `analyze`, `repo`, `daemon`, `extended`, `failsafe` and
+`testcontainers` switches. `repo` reflects whether isolation was used.
+Inspect individual test executions for module and execution overrides.
+The [flag builder](dashboard.md#prepare-the-next-build) copies explicit
+Maven overrides only; it cannot change the daemon or a running build.
+
 **Storage** counts each stored output once, after compression where used.
 It also shows metadata and indexes, shared Maven dependencies and private
 worktree repositories. These are file lengths, not allocated disk blocks.

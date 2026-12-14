@@ -31,20 +31,10 @@ final class TestPolicy {
     }
 
     private static String containerMode(MavenSession session, MojoExecution mojo) {
-        String global = "cacheteria.testcontainers";
         String plugin = Rule.of(mojo) == Rule.FAILSAFE ? "failsafe" : "surefire";
-        String scoped = global + "." + plugin + "." + mojo.getExecutionId();
-        // A command-line strict policy must also override a profile's scoped opt-out.
-        for (var properties : List.of(
-                session.getUserProperties(),
-                session.getSystemProperties(),
-                session.getCurrentProject().getProperties())) {
-            String mode = properties.getProperty(scoped, properties.getProperty(global));
-            if (mode != null) {
-                return mode;
-            }
-        }
-        return "strict";
+        return CacheSetting.containerMode(
+                        session, session.getCurrentProject(), String.valueOf(mojo.getExecutionId()), plugin)
+                .value();
     }
 
     static String freshReason(MavenSession session, MojoExecution mojo) {

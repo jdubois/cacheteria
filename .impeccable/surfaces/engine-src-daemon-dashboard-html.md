@@ -18,6 +18,10 @@ Expand an entry to inspect its output paths and sizes. Distinguish the
 on-demand store snapshot from live builds, and stored bytes from original
 file sizes before compression and sharing.
 
+Settings shares the build rail. Keep observed switches and test decisions
+separate from the next-build draft. Only explicit overrides are copied as
+Maven flags. Never change a build or write configuration from the dashboard.
+
 Show real session events and local store data only. Distinguish interrupted
 observation from Maven failure and cache hits from newly executed tests.
 No remote assets, cache mutations, persisted browser history of build data

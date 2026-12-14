@@ -34,6 +34,15 @@ impl Drop for Dashboard {
 struct Project {
     project: String,
     worktree: String,
+    settings: Option<Settings>,
+}
+
+type Settings = BTreeMap<String, Setting>;
+
+#[derive(Deserialize, Serialize, Clone)]
+struct Setting {
+    value: String,
+    source: String,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -43,6 +52,8 @@ struct Goal {
     goal: String,
     execution: String,
     start_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<Settings>,
     #[serde(skip_deserializing)]
     duration_ns: Option<u64>,
     #[serde(skip_deserializing)]
@@ -86,6 +97,7 @@ struct Summary {
 
 struct Build {
     summary: Summary,
+    settings: Option<Settings>,
     started: Instant,
     goals: BTreeMap<u64, Goal>,
 }
@@ -100,6 +112,7 @@ struct History {
 struct Snapshot {
     builds: Vec<Summary>,
     selected: Option<u64>,
+    settings: Option<Settings>,
     goals: Option<Vec<Goal>>,
 }
 
@@ -116,6 +129,7 @@ impl History {
         self.next += 1;
         self.builds.push_front(Build {
             started: Instant::now(),
+            settings: project.settings,
             goals: BTreeMap::new(),
             summary: Summary {
                 id: self.next,
@@ -198,6 +212,7 @@ impl History {
         Snapshot {
             builds,
             selected: current.map(|b| b.summary.id),
+            settings: current.and_then(|b| b.settings.clone()),
             goals,
         }
     }
@@ -426,6 +441,7 @@ mod tests {
         let project = || Project {
             project: "demo".into(),
             worktree: "main".into(),
+            settings: None,
         };
         let active = history.begin(project()).unwrap();
         for _ in 0..BUILDS {

@@ -679,6 +679,8 @@ assert len(data["builds"]) == 3
 latest = data["builds"][0]
 assert latest["state"] == "passed" and latest["worktree"] == "wt2"
 assert latest["counts"]["hit"] == 24
+assert data["settings"]["repo"] == {"value": "true", "source": "CACHETERIA_REPO"}
+assert any(g["goal"] == "surefire:test" and g["settings"]["tests"]["value"] == "true" for g in data["goals"])
 assert all(g["original_execution_ns"] > 0 for g in data["goals"] if g["outcome"] == "hit")
 assert any(g.get("advice") for g in data["goals"])
 assert any(g["outcome"] == "unsupported" and g["goal"] == "clean:clean" for g in data["goals"])

@@ -321,26 +321,35 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     }
     assert!(get(host, "/builds/0", "").0.contains("404"));
     let snapshot = || -> Value { serde_json::from_str(&get(host, "/builds/1", key).1).unwrap() };
-    let open = |worktree: &str| {
+    let open = |project: Value| {
         let mut stream = UnixStream::connect(dir.join("run/live.sock")).unwrap();
-        writeln!(stream, "{}", json!({"project":"demo","worktree":worktree})).unwrap();
+        writeln!(stream, "{project}").unwrap();
         stream
     };
-    let mut a = open("alpha");
+    let settings = json!({"tests":{"value":"true","source":"Default"}});
+    let mut a = open(json!({"project":"demo","worktree":"alpha","settings":settings}));
     writeln!(
         a,
         "{}",
-        json!({"id":1,"start_ns":100,"module":"core","goal":"surefire:test","execution":"test"})
+        json!({"id":1,"start_ns":100,"module":"core","goal":"surefire:test","execution":"test",
+            "settings":{"tests":{"value":"false","source":"POM / profile"}}})
     )
     .unwrap();
     wait_until("live goal", || {
         snapshot()["goals"][0]["goal"] == "surefire:test"
     });
-    let b = open("beta");
+    let b = open(json!({"project":"demo","worktree":"beta"}));
     wait_until("two worktrees", || {
         snapshot()["builds"][0]["worktree"] == "beta"
     });
     assert!(snapshot()["goals"][0]["outcome"].is_null());
+    assert_eq!(snapshot()["settings"], settings);
+    assert_eq!(
+        snapshot()["goals"][0]["settings"]["tests"]["value"],
+        "false"
+    );
+    let legacy: Value = serde_json::from_str(&get(host, "/builds/2", key).1).unwrap();
+    assert!(legacy["settings"].is_null());
     drop(b);
     writeln!(
         a,

@@ -384,14 +384,25 @@ private runtime directory. One nonblocking, one-way Unix connection covers
 the entire Maven session, independent of `hello` and worker sockets.
 The extension sends UTF-8 JSON lines in this order:
 
-1. `project` (top-level artifact ID) and `worktree` (directory name).
+1. `project` (top-level artifact ID), `worktree` (directory name) and
+   optional `settings` for the top-level project.
 2. For each goal, a start with `id`, `module`, `goal`, `execution` and
    `start_ns` relative to session observation, then a completion with the
    same `id`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
    A hit can include `original_execution_ns`. Parallel starts and completions
-   can interleave.
+   can interleave. Supported Surefire and Failsafe starts can also carry
+   `settings` for that module and execution (`tests`, `failsafe`,
+   `testcontainers`).
 3. `elapsed_ns` and `failed` from Maven at session end. A disconnect
    before this event marks the trace interrupted, not failed.
+
+`settings` maps [switch names](reference.md#live-dashboard) to a
+normalized string `value` (`true`, `false`, `strict`, `off` or `invalid`)
+and a `source` label. The extension sends only these switches, not raw
+property maps, environment values or paths. `/builds/<id>` includes settings
+for the selected build only. Missing settings from older extensions are
+unknown, not defaults. Flag drafts are browser-only; no settings flow
+back to Maven. Neither cache keys nor the analysis file use this metadata.
 
 Live elapsed times are estimates until the extension reports measured
 durations. A partial write or I/O error drops observation without retrying

@@ -160,6 +160,11 @@ and their sizes.
 
 ![Cache view in the storefront example: a saved Surefire goal expands to show its XML and text reports. The sidebar separates build outputs, shared dependencies and private worktrees.](docs/images/dashboard-outputs.png)
 
+Open **Settings** to see which cache switches the selected build used.
+Choose **Fresh tests** and **Copy Maven flags** to prepare a run that
+reuses compiled classes but not test results. Paste the flags after `mvn`;
+the dashboard never changes a build or writes configuration.
+
 The [illustrated tour](docs/dashboard.md) also shows how to find slow
 goals, follow concurrent builds and browse shared dependencies and private
 installs. **Refresh** rescans the store, including earlier sessions.

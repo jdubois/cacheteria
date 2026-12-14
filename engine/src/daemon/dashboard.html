@@ -5,6 +5,7 @@ OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a 
 STORY: Inspect a goal's cache decision or trace storage from saved goals to individual files.
 FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
 Cache pairs a storage breakdown with searchable goals, shared releases and private repositories.
+Settings aligns observed switches with a separate, copy-only Maven flag draft.
 FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
 -->
 <html lang="en">
@@ -27,8 +28,9 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
     <img class="brand" src="/cacheteria-dark.svg" alt="">
     <strong>Cacheteria</strong>
     <nav aria-label="Dashboard">
-      <button id="build-tab" aria-controls="build-view" aria-pressed="true">Builds</button>
+      <button id="build-tab" aria-controls="trace" aria-pressed="true">Builds</button>
       <button id="cache-tab" aria-controls="cache-view" aria-pressed="false">Cache</button>
+      <button id="settings-tab" aria-controls="settings-view" aria-pressed="false">Settings</button>
     </nav>
     <span id="connection" role="status">Connecting</span>
     <button id="pause" disabled>Pause updates</button>
@@ -45,7 +47,7 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
       </div>
       <div id="builds"><p>Connecting to the shared instance…</p></div>
     </aside>
-    <main>
+    <main id="trace">
       <section id="empty" hidden>
         <svg aria-hidden="true"><use href="#branch"/></svg>
         <h1>Waiting for a Maven build</h1>
@@ -84,6 +86,43 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
           <div id="goals"></div>
           <p id="no-match" hidden>No matching goals. <button id="clear">Clear filters</button></p>
         </section>
+      </section>
+    </main>
+    <main id="settings-view" hidden>
+      <h1>Maven settings</h1>
+      <div class="subtitle"><span id="settings-build"></span><button class="more" id="inspect-tests" hidden>Inspect test executions</button></div>
+      <section class="draft" aria-labelledby="draft-title">
+        <div class="heading">
+          <h2 id="draft-title">Next build</h2>
+          <button class="more" id="reset-flags" disabled>Reset</button>
+        </div>
+        <p>Start with a preset or choose individual flags. Inherit leaves a flag out. Nothing changes until you run Maven.</p>
+        <div class="presets">
+          <button id="fresh-tests">Fresh tests</button>
+          <button id="uncached">Fully uncached</button>
+          <button id="record-analysis">Record analysis</button>
+        </div>
+      </section>
+      <div class="preview">
+        <div class="command">
+          <code id="flags" tabindex="0"></code>
+          <button id="copy-flags" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>Copy Maven flags</button>
+        </div>
+        <p id="copy-status" role="status"></p>
+        <p id="flag-warning" role="status" hidden></p>
+      </div>
+      <div class="setting-grid setting-head" aria-hidden="true">
+        <span>Setting</span><span>Selected build</span><span>Next build</span>
+      </div>
+      <div id="switches"></div>
+      <section id="test-scope" hidden>
+        <div class="heading">
+          <h2>Test execution</h2>
+          <select id="test-execution" aria-label="Inspect test execution"></select>
+        </div>
+        <p class="subtitle" id="test-identity"></p>
+        <p id="test-decision"></p>
+        <div id="test-policy"></div>
       </section>
     </main>
   </div>
