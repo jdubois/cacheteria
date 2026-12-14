@@ -58,6 +58,9 @@ pub struct Manifest {
     pub files: Vec<FileEntry>,
     #[serde(default)]
     pub state: Vec<String>,
+    /// Producer timing is optional metadata, never an input to the cache key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_ns: Option<u64>,
 }
 
 /// Last key seen for an action id; used to explain cache misses.

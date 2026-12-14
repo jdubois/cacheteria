@@ -224,6 +224,24 @@ final class Extended {
             CacheteriaClient client,
             List<File> inputs,
             List<File> cp) {
+        List<String> inputNames = new ArrayList<>();
+        inputs.forEach(file -> inputNames.add(file.getPath()));
+        if (rule == Rule.FAILSAFE) {
+            // Maven 4 attaches a consumer POM with a new temporary name on every run.
+            // Its bytes and position remain fingerprinted by the ordered sources component.
+            for (var attached : p.getAttachedArtifacts()) {
+                if ("consumer".equals(attached.getClassifier())
+                        && "pom".equals(attached.getType())
+                        && attached.getClass()
+                                .getName()
+                                .equals("org.apache.maven.internal.transformation.impl.TransformedArtifact")) {
+                    File file = attached.getFile();
+                    if (file.getName().matches("consumer-[0-9]+\\.pom")) {
+                        inputNames.set(inputs.indexOf(file), "maven4-consumer-pom-v1");
+                    }
+                }
+            }
+        }
         StringBuilder result = new StringBuilder("extended-v1\n")
                 .append(rule)
                 .append('\n')
@@ -231,7 +249,7 @@ final class Extended {
                 .append('\n')
                 .append(p.getBuild().getFinalName())
                 .append('\n')
-                .append(inputs)
+                .append(inputNames)
                 .append('\n')
                 .append(cp);
         for (var a : p.getArtifacts()) {

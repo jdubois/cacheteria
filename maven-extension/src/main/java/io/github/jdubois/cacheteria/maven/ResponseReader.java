@@ -45,7 +45,12 @@ final class ResponseReader {
         if (value > Integer.MAX_VALUE) {
             throw invalid();
         }
+
         return (int) value;
+    }
+
+    long optionalTiming() throws IOException {
+        return fields.containsKey("execution_ns") ? take("execution_ns", Long.class) : 0;
     }
 
     void finish() throws IOException {

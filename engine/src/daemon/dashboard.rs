@@ -1,5 +1,6 @@
 //! Read-only browser view. Neither listener shares a lock or transport with cache operations.
 use super::run_dir;
+use crate::analysis::Outcome;
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -35,18 +36,6 @@ struct Project {
     worktree: String,
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-enum Outcome {
-    Hit,
-    Miss,
-    Bypass,
-    Disabled,
-    Unsupported,
-    Unsaved,
-    Failed,
-}
-
 #[derive(Deserialize, Serialize, Clone)]
 struct Goal {
     id: u64,
@@ -60,6 +49,10 @@ struct Goal {
     outcome: Option<Outcome>,
     #[serde(skip_deserializing)]
     reason: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    original_execution_ns: Option<u64>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    advice: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +64,7 @@ enum Event {
         duration_ns: u64,
         outcome: Outcome,
         reason: String,
+        original_execution_ns: Option<u64>,
     },
     Finish {
         elapsed_ns: u64,
@@ -154,10 +148,13 @@ impl History {
                 duration_ns,
                 outcome,
                 reason,
+                original_execution_ns,
             }) => {
                 *b.summary.counts.entry(outcome).or_default() += 1;
                 if let Some(goal) = b.goals.get_mut(&id) {
                     goal.duration_ns = Some(duration_ns);
+                    goal.original_execution_ns = original_execution_ns;
+                    goal.advice = outcome.advice(&goal.goal, &reason);
                     goal.reason = reason;
                     goal.outcome = Some(outcome);
                 }
@@ -445,6 +442,7 @@ mod tests {
                     duration_ns: 1,
                     outcome: Outcome::Hit,
                     reason: String::new(),
+                    original_execution_ns: Some(50),
                 }),
             );
         }

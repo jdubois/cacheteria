@@ -20,6 +20,8 @@ struct Lookup {
     base: PathBuf,
     #[serde(default)]
     outputs: Vec<PathBuf>,
+    #[serde(default)]
+    timing: bool,
     components: Vec<Component>,
 }
 
@@ -46,6 +48,7 @@ enum Request {
         snapshot: u64,
         #[serde(default)]
         state: Vec<String>,
+        execution_ns: Option<u64>,
     },
     /// Initialize the worktree-isolated Maven local repository overlay + shared tail pool.
     RepoOpen {
@@ -117,6 +120,7 @@ impl Server {
             id,
             base,
             outputs,
+            timing,
             components,
         } = lookup;
         let (key, parts) = self
@@ -131,12 +135,16 @@ impl Server {
             stage.as_deref().unwrap_or(&base),
         )? {
             self.hasher.invalidate_under(&base);
-            return Ok(json!({
+            let mut reply = json!({
                 "hit": true,
                 "key": key,
                 "files": m.files.len(),
                 "state": m.state,
-            }));
+            });
+            if timing && let Some(ns) = m.execution_ns.filter(|&ns| ns <= i64::MAX as u64) {
+                reply["execution_ns"] = json!(ns);
+            }
+            return Ok(reply);
         }
         let prev = self.store.latest(&id);
         let first = prev.is_none();
@@ -189,6 +197,7 @@ impl Server {
                 base,
                 snapshot,
                 state,
+                execution_ns,
             } => {
                 let (dirs, before) = self
                     .snapshots
@@ -268,6 +277,7 @@ impl Server {
                     components,
                     files,
                     state,
+                    execution_ns,
                 })?;
                 self.hasher.invalidate_under(&base);
                 Ok(json!({ "stored": n }))

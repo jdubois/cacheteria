@@ -72,7 +72,7 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
     fs::write(base.join("target/classes/A.class"), out).unwrap();
     call(
         s,
-        json!({"op":"save","id":"g:a:compiler:compile:default","key":l["key"],"base":base,"snapshot":snap["snapshot"]}),
+        json!({"op":"save","id":"g:a:compiler:compile:default","key":l["key"],"base":base,"snapshot":snap["snapshot"],"execution_ns":5_000_000_000_u64}),
     );
     l
 }
@@ -95,6 +95,12 @@ fn staged_hit_never_writes_to_the_build_tree() {
     });
     let reply = call(&mut server, request.clone());
     assert_eq!(reply["hit"], true);
+    assert!(reply.get("execution_ns").is_none());
+    request["timing"] = json!(true);
+    assert_eq!(
+        call(&mut server, request.clone())["execution_ns"],
+        5_000_000_000_u64
+    );
     request["stage"] = json!("relative");
     assert!(server.handle(&request.to_string())["error"].is_string());
     request.as_object_mut().unwrap().remove("stage");
@@ -178,6 +184,7 @@ fn corrupt_small_action_leaves_existing_outputs_untouched() {
         components: Default::default(),
         files,
         state: vec![],
+        execution_ns: None,
     };
     let hash = &manifest.files[1].hash;
     let blob = cache
@@ -605,6 +612,7 @@ fn corrupt_large_action_leaves_existing_outputs_untouched_and_heals_truncated_zs
         components: Default::default(),
         files,
         state: vec![],
+        execution_ns: None,
     };
     let hash2 = &manifest.files[1].hash;
     let blob2 = cache
@@ -645,6 +653,7 @@ fn rejects_traversal_paths_and_input_mutation_during_save_and_replays_state() {
             encoding: Encoding::Zstd,
         }],
         state: vec![],
+        execution_ns: None,
     };
     assert!(store.restore(&bad_manifest, wt.path()).is_err());
 

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -13,15 +13,70 @@ struct Report {
     goals: Vec<Goal>,
 }
 
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Outcome {
+    Hit,
+    Miss,
+    Bypass,
+    Disabled,
+    Unsupported,
+    Unsaved,
+    Failed,
+}
+
+impl Outcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hit => "hit",
+            Self::Miss => "miss",
+            Self::Bypass => "bypass",
+            Self::Disabled => "disabled",
+            Self::Unsupported => "unsupported",
+            Self::Unsaved => "unsaved",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub(crate) fn advice(self, goal: &str, reason: &str) -> Option<&'static str> {
+        Some(match self {
+            Self::Hit | Self::Failed => return None,
+            Self::Miss if reason == "first build" => {
+                "Stored for reuse. Repeat with unchanged inputs."
+            }
+            Self::Miss => "Review the changed inputs before expecting a hit.",
+            Self::Bypass if reason.starts_with("Overlapping test outputs") => {
+                "Check inherited test bindings. Remove duplicates or separate reports and coverage."
+            }
+            Self::Bypass if reason.starts_with("Testcontainers strict") => {
+                "Keep container tests fresh. Isolate self-contained tests in a separate execution."
+            }
+            Self::Disabled if reason.starts_with("Test result caching disabled") => {
+                "Keep fresh as requested by the test policy."
+            }
+            Self::Disabled
+                if goal == "failsafe:integration-test" && reason == "Optional rule off" =>
+            {
+                "Keep external tests fresh. Consider cacheteria.failsafe=true only for self-contained tests."
+            }
+            Self::Disabled => "Check whether caching is enabled for this goal.",
+            Self::Unsupported => "Maven runs this goal normally.",
+            Self::Unsaved => "Check the Maven log. No result was saved for reuse.",
+            Self::Bypass => "Review the bypass reason. Keep untracked inputs fresh.",
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Goal {
     module: String,
     goal: String,
     execution: String,
-    outcome: String,
+    outcome: Outcome,
     reason: String,
     duration_ns: u64,
     stored_execution_ns: u64,
+    original_execution_ns: Option<u64>,
 }
 
 fn seconds(ns: u64) -> f64 {
@@ -35,6 +90,8 @@ fn escape(text: &str) -> String {
 }
 
 const NOTE: &str = "Stored work is the time Maven spent running goals whose results were saved for reuse. It is not time saved. Goal durations include cache overhead and can overlap.";
+const REVIEW_NOTE: &str =
+    "Up to five slowest uncached goals. Durations are measured costs, not promised savings.";
 
 impl Report {
     fn prepare(&mut self) -> Result<()> {
@@ -45,11 +102,9 @@ impl Report {
         );
         for g in &mut self.goals {
             ensure!(
-                matches!(
-                    g.outcome.as_str(),
-                    "hit" | "miss" | "bypass" | "disabled" | "unsupported" | "failed" | "unsaved"
-                ) && g.stored_execution_ns <= g.duration_ns
-                    && (g.outcome == "miss" || g.stored_execution_ns == 0),
+                g.stored_execution_ns <= g.duration_ns
+                    && (g.outcome == Outcome::Miss || g.stored_execution_ns == 0)
+                    && (g.original_execution_ns.is_none() || g.outcome == Outcome::Hit),
                 "invalid goal in analysis"
             );
             for value in [&mut g.module, &mut g.goal, &mut g.execution, &mut g.reason] {
@@ -86,7 +141,7 @@ impl Report {
     fn breakdown(&self) -> String {
         let mut totals = std::collections::BTreeMap::new();
         for g in &self.goals {
-            let (count, duration) = totals.entry(g.outcome.as_str()).or_insert((0, 0.0));
+            let (count, duration) = totals.entry(g.outcome.label()).or_insert((0, 0.0));
             *count += 1;
             *duration += seconds(g.duration_ns);
         }
@@ -95,6 +150,45 @@ impl Report {
             .map(|(name, (count, duration))| format!("{name}: {count} ({duration:.2} s)"))
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    fn estimate(&self) -> String {
+        let hits = self.goals.iter().filter(|g| g.outcome == Outcome::Hit);
+        let total = hits.clone().count();
+        let mut timed = 0;
+        let mut delta = 0.0;
+        for g in hits {
+            if let Some(ns) = g.original_execution_ns {
+                timed += 1;
+                delta += seconds(ns) - seconds(g.duration_ns);
+            }
+        }
+        if timed == 0 {
+            return "No hits with original execution timings.".into();
+        }
+        let effect = if delta < 0.0 { "added" } else { "saved" };
+        format!(
+            "Estimated goal time {effect}: {:.2} s ({timed} of {total} hits timed). Original execution minus current hit cost, not wall time.",
+            delta.abs()
+        )
+    }
+
+    fn opportunities(&self) -> impl Iterator<Item = String> + '_ {
+        self.goals
+            .iter()
+            .filter_map(|g| {
+                let advice = g.outcome.advice(&g.goal, &g.reason)?;
+                Some(format!(
+                    "{:.3} s  {} {} ({}) · {} · {}. {advice}",
+                    seconds(g.duration_ns),
+                    g.module,
+                    g.goal,
+                    g.execution,
+                    g.outcome.label(),
+                    g.reason
+                ))
+            })
+            .take(5)
     }
 
     fn html(&self) -> String {
@@ -123,16 +217,23 @@ td:nth-child(3),td:last-child{{grid-column:1/-1}}
 @media print{{tr{{break-inside:avoid}}th{{color:#182b42}}}}
 </style>
 <h1>{}Cacheteria build analysis</h1><p><strong>{}</strong></p><p>{}</p><p>{NOTE}</p>
-<table><caption>Goals by duration, slowest first</caption>
-<thead><tr><th>Time</th><th>Module and goal</th><th>Outcome</th><th>Why</th></tr></thead><tbody>"#,
+<h2>Cache opportunities</h2><p>{}</p><p>{REVIEW_NOTE}</p>"#,
             include_str!("../assets/cacheteria.svg"),
             self.summary(),
-            self.breakdown()
+            self.breakdown(),
+            self.estimate()
+        );
+        for row in self.opportunities() {
+            write!(page, "<p>{}</p>", escape(&row)).unwrap();
+        }
+        page.push_str(
+            "<table><caption>Goals by duration, slowest first</caption>
+<thead><tr><th>Time</th><th>Module and goal</th><th>Outcome</th><th>Why</th></tr></thead><tbody>",
         );
         for g in &self.goals {
             write!(page, r#"<tr><td>{:.3} s</td><td>{} · {}<small>{}</small></td><td class="{}">{}</td><td>{}</td></tr>"#,
                 seconds(g.duration_ns), escape(&g.module), escape(&g.goal), escape(&g.execution),
-                g.outcome, g.outcome, escape(&g.reason)).unwrap();
+                g.outcome.label(), g.outcome.label(), escape(&g.reason)).unwrap();
         }
         page.push_str("</tbody></table></html>\n");
         page
@@ -147,11 +248,16 @@ pub fn analyze(path: &Path, html: Option<&Path>) -> Result<()> {
         serde_json::from_slice(&data).context("invalid Cacheteria analysis JSON")?;
     report.prepare()?;
     println!("{}\n{}\n{NOTE}\n", report.summary(), report.breakdown());
+    println!("Cache opportunities\n{}\n{REVIEW_NOTE}", report.estimate());
+    for row in report.opportunities() {
+        println!("{row}");
+    }
+    println!("\nGoals by duration, slowest first");
     for g in &report.goals {
         println!(
             "{:8.3} s  {:11} {} {} ({})  {}",
             seconds(g.duration_ns),
-            g.outcome,
+            g.outcome.label(),
             g.module,
             g.goal,
             g.execution,
@@ -185,7 +291,12 @@ mod tests {
         assert!(page.contains("hit: 1 (0.90 s) · miss: 1 (1.80 s)"));
         assert!(page.find("surefire:test").unwrap() < page.find("jar:jar").unwrap());
         assert!(page.contains("&lt;new&gt; &amp; changed"));
-        report.goals[0].outcome = "hit".into();
+        assert!(page.contains("No hits with original execution timings"));
+        report.goals[1].original_execution_ns = Some(400_000_000);
+        assert!(report.estimate().contains("added: 0.50 s"));
+        report.goals[1].original_execution_ns = Some(2_000_000_000);
+        assert!(report.html().contains("saved: 1.10 s (1 of 1 hits timed)"));
+        report.goals[0].outcome = Outcome::Hit;
         assert!(report.prepare().is_err());
     }
 }

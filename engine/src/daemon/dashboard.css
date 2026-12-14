@@ -101,6 +101,15 @@ h1, .clock strong { font-size: 1.75rem; letter-spacing: -.035em; line-height: 1.
 .bar:is(:hover, :focus-visible, [aria-pressed=true]) { z-index: 1; outline: none }
 .bar:is(:hover, :focus-visible, [aria-pressed=true])::before { outline: 2px solid var(--ink); outline-offset: 1px }
 #lanes p, #no-match { padding: 1.2rem 0 }
+#opportunities { margin: -1.65rem 0 1.65rem; border-bottom: 1px solid var(--line) }
+#opportunities summary { cursor: pointer; padding: .85rem 0; font-weight: 650 }
+#opportunities summary:hover { color: var(--teal) }
+#estimate, #opportunity-note, .opportunity small { color: var(--muted); font-size: .85rem; font-weight: 400 }
+#estimate { margin-left: .65rem }
+#opportunity-note { margin-bottom: .65rem }
+.opportunity { display: grid; grid-template-columns: minmax(0, 1fr) 8rem 6rem 1rem; align-items: center; gap: .7rem; width: 100%; text-align: left; padding: .7rem; border-top: 1px solid var(--line); font-size: .88rem; overflow-wrap: anywhere }
+.opportunity:hover { background: var(--paper) }
+.opportunity small { display: block; margin-top: .15rem }
 .controls { justify-content: flex-start; margin-bottom: 1rem }
 .controls h2 { margin-right: auto }
 #count, #entry-count { font-weight: 500; margin-left: .25rem; font-size: .85rem; color: var(--muted) }
@@ -199,6 +208,9 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
   .controls label, input { width: 100% }
   select { flex: 1; min-width: 0 }
   .columns { display: none }
+  #estimate { display: block; margin: .25rem 0 0 }
+  .opportunity { grid-template-columns: 1fr auto 1rem; padding-inline: .3rem }
+  .opportunity span:first-child { grid-column: 1 / -1 }
   .row { grid-template-columns: minmax(0, 1fr) auto 1rem; padding: .85rem .3rem }
   .row strong { grid-area: 1 / 1 }
   .row .duration { grid-area: 1 / 2 }

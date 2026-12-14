@@ -156,6 +156,30 @@ function chevron() {
   return arrow;
 }
 
+function renderOpportunities(goals) {
+  const hits = goals.filter(g => g.outcome === "hit");
+  const timed = hits.filter(g => g.original_execution_ns != null);
+  const delta = timed.reduce((sum, g) => sum + g.original_execution_ns - g.duration_ns, 0);
+  const reviews = goals.filter(g => g.advice).sort((a, b) => b.duration_ns - a.duration_ns).slice(0, 5);
+  $("opportunities").hidden = !hits.length && !reviews.length;
+  $("estimate").textContent = timed.length
+    ? `Estimated goal time ${delta < 0 ? "added" : "saved"}: ${duration(Math.abs(delta))}`
+    : "No hits with original timings";
+  const note = timed.length
+    ? `Original execution minus hit cost for ${timed.length} of ${hits.length} visible hits. Parallel goals can overlap. ` : "";
+  $("opportunity-note").textContent = note + (reviews.length
+    ? "Slowest goals that ran, up to five. Durations are measured costs, not potential savings."
+    : "No uncached work to review.");
+  $("opportunity-list").replaceChildren(...reviews.map(g => {
+    const item = button("opportunity", () => inspect(g.id));
+    item.id = `opportunity-${g.id}`;
+    const text = node("span", "", `${g.module} · ${g.goal} (${g.execution})`);
+    text.append(node("small", "", g.advice));
+    item.append(text, status(g.outcome, goalLabel(g)), node("span", "duration", duration(g.duration_ns)), chevron());
+    return item;
+  }));
+}
+
 function goalRow(goal) {
   const entry = node("div", "entry");
   const open = expanded === goal.id;
@@ -174,6 +198,9 @@ function goalRow(goal) {
     const detail = node("div", "explain", reason);
     if (goal.outcome === "hit" && ["surefire:test", "failsafe:integration-test"].includes(goal.goal)) {
       detail.prepend("Test goal skipped. Cached reports are not a fresh test run. ");
+    }
+    if (goal.original_execution_ns != null) {
+      detail.append(` Original execution: ${duration(goal.original_execution_ns)}.`);
     }
     detail.append(node("small", "", `Execution: ${goal.execution} · Started at ${duration(goal.start_ns)}`));
     entry.append(detail);
@@ -202,6 +229,7 @@ function render(data) {
   const changed = data.selected !== snapshot?.selected;
   if (changed) {
     expanded = null;
+    $("opportunities").open = false;
     resetFilters();
   }
   const idle = snapshot && !changed && snapshot.builds[0]?.id === data.builds[0]?.id &&
@@ -219,6 +247,7 @@ function render(data) {
     $("notice").hidden = build.total === data.goals.length;
     $("notice").textContent = `Showing the latest ${data.goals.length} of ${build.total} goals. Counts cover the whole build.`;
     renderTimeline(build, data.goals);
+    renderOpportunities(data.goals);
     renderGoals();
   }
   if (focus && document.activeElement === document.body && (!changed || focus.startsWith("build-"))) {

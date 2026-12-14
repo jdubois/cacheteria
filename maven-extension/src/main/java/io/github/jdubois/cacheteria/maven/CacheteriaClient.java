@@ -515,6 +515,7 @@ public class CacheteriaClient {
         final List<String> changed;
         final List<String> state;
         final long snapshot;
+        final long executionNanos;
 
         Response(String operation, String json) throws IOException {
             ResponseReader reader = new ResponseReader(json);
@@ -531,6 +532,7 @@ public class CacheteriaClient {
                 throw new IOException("invalid cache key");
             }
             files = hit ? reader.count("files") : 0;
+            executionNanos = hit ? reader.optionalTiming() : 0;
             state = hit ? List.of(reader.take("state", String[].class)) : List.of();
             changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();
             overlay = repo ? reader.take("overlay", String.class) : null;

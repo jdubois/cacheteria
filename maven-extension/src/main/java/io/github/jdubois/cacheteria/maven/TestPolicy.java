@@ -25,6 +25,28 @@ final class TestPolicy {
                 session, key, session.getCurrentProject().getProperties().getProperty(key, fallback));
     }
 
+    static boolean failsafeEnabled(MavenSession session) {
+        return Boolean.parseBoolean(setting(
+                session, "cacheteria.failsafe", CacheteriaClient.prop(session, "cacheteria.extended", "false")));
+    }
+
+    private static String containerMode(MavenSession session, MojoExecution mojo) {
+        String global = "cacheteria.testcontainers";
+        String plugin = Rule.of(mojo) == Rule.FAILSAFE ? "failsafe" : "surefire";
+        String scoped = global + "." + plugin + "." + mojo.getExecutionId();
+        // A command-line strict policy must also override a profile's scoped opt-out.
+        for (var properties : List.of(
+                session.getUserProperties(),
+                session.getSystemProperties(),
+                session.getCurrentProject().getProperties())) {
+            String mode = properties.getProperty(scoped, properties.getProperty(global));
+            if (mode != null) {
+                return mode;
+            }
+        }
+        return "strict";
+    }
+
     static String freshReason(MavenSession session, MojoExecution mojo) {
         if (!Boolean.parseBoolean(setting(session, "cacheteria.tests", "true"))) {
             return "Test result caching disabled by cacheteria.tests";
@@ -39,13 +61,24 @@ final class TestPolicy {
     static void appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
             throws NoSuchAlgorithmException {
         var project = session.getCurrentProject();
-        String mode = setting(session, "cacheteria.testcontainers", "strict");
-        if ("strict".equals(mode)) {
-            if (project.getArtifacts().stream().anyMatch(a -> "org.testcontainers".equals(a.getGroupId()))) {
+        String mode = containerMode(session, mojo);
+        if (!"strict".equals(mode) && !"off".equals(mode)) {
+            throw new IllegalStateException("Unknown cacheteria.testcontainers mode");
+        }
+        if (project.getArtifacts().stream().anyMatch(a -> "org.testcontainers".equals(a.getGroupId()))) {
+            if ("strict".equals(mode)) {
                 throw new IllegalStateException("Testcontainers strict mode requires fresh tests");
             }
-        } else if (!"off".equals(mode)) {
-            throw new IllegalStateException("Unknown cacheteria.testcontainers mode");
+            // getActiveProfiles alone omits profiles inherited from a parent POM.
+            List<String> profiles = new ArrayList<>();
+            profiles.add(strings(session.getRequest().getActiveProfiles()));
+            project.getInjectedProfileIds().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .forEach(entry -> {
+                        profiles.add(entry.getKey());
+                        profiles.add(strings(entry.getValue()));
+                    });
+            components.append(',').append(text("testcontainers-profiles-v1", strings(profiles)));
         }
         String suffix = "." + mojo.getExecutionId();
         for (String scope : List.of("", suffix)) {

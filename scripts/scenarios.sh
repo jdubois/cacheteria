@@ -84,6 +84,37 @@ EOF
       </plugin></plugins></build>
     </profile>
     <profile>
+      <id>split-tests</id>
+      <properties>
+        <cacheteria.failsafe>true</cacheteria.failsafe>
+        <cacheteria.testcontainers.surefire.default-test>off</cacheteria.testcontainers.surefire.default-test>
+      </properties>
+      <build><plugins>
+        <plugin><artifactId>maven-surefire-plugin</artifactId>
+          <configuration><excludes><exclude>**/ExternalInputTest.java</exclude></excludes></configuration>
+        </plugin>
+        <plugin><artifactId>maven-failsafe-plugin</artifactId>
+          <configuration><argLine>@{argLine} -Ddatabase=\${database}</argLine></configuration>
+        </plugin>
+        <plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+          <executions><execution><id>integration</id><goals>
+            <goal>prepare-agent-integration</goal><goal>report-integration</goal>
+          </goals></execution></executions>
+        </plugin>
+      </plugins></build>
+    </profile>
+    <profile>
+      <id>h2</id>
+      <properties>
+        <database>h2</database>
+        <cacheteria.testcontainers.failsafe.default>off</cacheteria.testcontainers.failsafe.default>
+      </properties>
+    </profile>
+    <profile>
+      <id>postgres</id>
+      <properties><database>postgres</database></properties>
+    </profile>
+    <profile>
       <id>extra-test-dependency</id>
       <build><plugins><plugin>
         <artifactId>maven-surefire-plugin</artifactId>
@@ -354,6 +385,8 @@ build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage 
 grep -Fq '[cacheteria] HIT  core compiler:compile' "$WORK/parallel-test-1.log"
 grep -Fq '[cacheteria] 18 hits, 0 misses' "$WORK/parallel-test-2.log"
 grep -Fq 'hit: 18 ' "$WORK/analysis.html"
+grep -Fq 'Cache opportunities' "$WORK/analysis.html"
+grep -Fq '18 of 18 hits timed' "$WORK/analysis.txt"
 grep -Eq 'unsupported +core resources:resources' "$WORK/analysis.txt"
 grep -Eq 'hit +app surefire:test' "$WORK/analysis.txt"
 python3 - "$WORK/parallel-test-2.log" "$W/target/cacheteria-analysis.json" <<'PY'
@@ -392,7 +425,63 @@ grep -Fq 'service offline' "$W.build.log"
 build "$W" fail "fresh tests ignore cached success" -pl core -Dcacheteria.tests=false
 grep -Fq 'service offline' "$W.build.log"
 grep -Fq 'HIT  core compiler:testCompile' "$W.build.log"
-rm "$W/core/offline" "$W/core/src/test/java/demo/core/ExternalInputTest.java"
+rm "$W/core/offline"
+
+# An uncached Failsafe can append one session to restored unit coverage.
+shared=(-pl core -Ptestcontainers,coverage -Dcacheteria.testcontainers.surefire.default-test=off)
+build "$W" 3 "unit coverage before uncached Failsafe" "${shared[@]}"
+cp "$W/core/target/surefire-reports/TEST-demo.core.C1Test.xml" "$WORK/unit.xml"
+build "$W" 4 "fresh Failsafe appends to restored unit coverage" "${shared[@]}"
+grep -Fq 'HIT  core surefire:test' "$W.build.log"
+grep -Fq 'Running demo.core.ExternalInputTest' "$W.build.log"
+cmp "$WORK/unit.xml" "$W/core/target/surefire-reports/TEST-demo.core.C1Test.xml"
+test "$(grep -o '<sessioninfo ' "$W/core/target/site/jacoco/jacoco.xml" | wc -l)" -eq 2
+
+# Simulate a self-contained H2 suite and a live service without requiring Docker.
+h2=(-pl core -Ptestcontainers,coverage,split-tests,h2 -Dcacheteria.analyze=true)
+postgres=(-pl core -Ptestcontainers,coverage,split-tests,postgres)
+build "$W" 3 "separate unit and H2 test executions" "${h2[@]}"
+cp "$W/core/target/"{jacoco.exec,jacoco-it.exec} "$WORK/"
+cp "$W/core/target/failsafe-reports/TEST-demo.core.ExternalInputTest.xml" "$WORK/h2.xml"
+build "$W" 5 "both scoped opt-outs restore coverage and reports" "${h2[@]}"
+cmp "$WORK/h2.xml" "$W/core/target/failsafe-reports/TEST-demo.core.ExternalInputTest.xml"
+for f in jacoco.exec jacoco-it.exec; do cmp "$WORK/$f" "$W/core/target/$f"; done
+grep -Fq 'name="database" value="h2"' "$WORK/h2.xml"
+build "$W" 4 "explicit Failsafe disable overrides extended" "${h2[@]}" -Dcacheteria.extended=true -Dcacheteria.failsafe=false
+grep -Fq 'Running demo.core.ExternalInputTest' "$W.build.log"
+build "$W" 3 "PostgreSQL profile cannot reuse H2 tests" "${postgres[@]}"
+grep -Fq 'name="database" value="postgres"' "$W/core/target/failsafe-reports/TEST-demo.core.ExternalInputTest.xml"
+touch "$W/core/offline"
+build "$W" fail "unit hit cannot hide integration failure" "${postgres[@]}"
+grep -Fq 'HIT  core surefire:test' "$W.build.log"
+grep -Fq 'cache bypassed for core failsafe:integration-test: Testcontainers strict mode' "$W.build.log"
+grep -Fq 'service offline' "$W.build.log"
+rm "$W/core/offline"
+build "$W" 5 "switch back to H2" "${h2[@]}"
+cmp "$WORK/h2.xml" "$W/core/target/failsafe-reports/TEST-demo.core.ExternalInputTest.xml"
+
+# The child adds a second binding to the parent's execution, as in Spring Boot projects.
+sed -i.bak 's|</project>|<build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><executions><execution><id>integration-test</id><goals><goal>integration-test</goal></goals></execution></executions></plugin></plugins></build></project>|' "$W/core/pom.xml"
+build "$W" 3 "inherited duplicate bindings bypass before save" "${h2[@]}"
+build "$W" 4 "overlapping reports never restore or append coverage" "${h2[@]}"
+grep -Fq 'Overlapping test outputs for failsafe (default) and failsafe (integration-test)' "$W.build.log"
+test "$(grep -o '<sessioninfo ' "$W/core/target/site/jacoco-it/jacoco.xml" | wc -l)" -eq 1
+"$CACHETERIA_BIN" analyze "$W/core/target/cacheteria-analysis.json" > "$WORK/conflicts.txt"
+grep -Fq 'Check inherited test bindings' "$WORK/conflicts.txt"
+mv "$W/core/pom.xml.bak" "$W/core/pom.xml"
+
+sed -i.bak 's/return s;/return s * 2;/' "$W/core/src/main/java/demo/core/C1.java"
+build "$W" 1 "Java bytecode edit invalidates both test results" "${h2[@]}"
+grep -Fq 'HIT  core compiler:testCompile' "$W.build.log"
+for goal in surefire:test failsafe:integration-test; do grep -Fq "MISS core $goal" "$W.build.log"; done
+mv "$W/core/src/main/java/demo/core/C1.java.bak" "$W/core/src/main/java/demo/core/C1.java"
+sed -i.bak 's/assertFalse(new java.io.File("offline").exists()/assertFalse(true/' "$W/core/src/test/java/demo/core/ExternalInputTest.java"
+for attempt in 1 2; do
+  build "$W" fail "failed integration result never reused ($attempt)" "${h2[@]}"
+  grep -Fq 'service offline' "$W.build.log"
+  grep -Fq 'could not store core failsafe:integration-test' "$W.build.log"
+done
+rm "$W/core/src/test/java/demo/core/ExternalInputTest.java"{,.bak}
 
 # Maven user properties promoted to Surefire system properties must participate in the key.
 build "$W" 3 "new -Ddemo.mode=good re-keys Surefire" -pl core -Ddemo.mode=good
@@ -590,6 +679,8 @@ assert len(data["builds"]) == 3
 latest = data["builds"][0]
 assert latest["state"] == "passed" and latest["worktree"] == "wt2"
 assert latest["counts"]["hit"] == 24
+assert all(g["original_execution_ns"] > 0 for g in data["goals"] if g["outcome"] == "hit")
+assert any(g.get("advice") for g in data["goals"])
 assert any(g["outcome"] == "unsupported" and g["goal"] == "clean:clean" for g in data["goals"])
 assert all(g["start_ns"] + g["duration_ns"] <= latest["elapsed_ns"] for g in data["goals"])
 PY

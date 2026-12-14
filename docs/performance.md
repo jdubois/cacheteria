@@ -208,7 +208,10 @@ path, which can differ with `-f`, `-pl` or a custom build directory. The
 JSON and optional self-contained HTML stay local. They include project
 names and diagnostic labels, so review them before sharing.
 
-Read the slowest rows first:
+**Cache opportunities** ranks up to five completed goals that ran without
+a hit, excluding failures. Each row names the execution and suggests what
+to check. Its duration is an observed cost, not a promise that the goal
+can be cached. The full table includes hits and failures too:
 
 | Outcome | What happened |
 |---|---|
@@ -217,6 +220,13 @@ Read the slowest rows first:
 | `bypass` | Maven ran the goal because a safety check or cache operation prevented reuse. Check the reason and Maven log. |
 | `unsupported` / `disabled` | No matching rule, an optional rule is off, or caching is disabled or unavailable. |
 | `unsaved` / `failed` | Maven ran the goal but the result couldn't be stored, or execution failed. Check Maven's verdict. |
+
+**Estimated goal time saved** subtracts each hit's full cost (including
+lookup and publication) from the time Maven spent producing that result,
+then sums the differences. A negative total is shown as **time added**.
+The report shows how many hits had original timings. It excludes older
+entries without them. Machine load and the producer's environment can
+differ from today's build.
 
 **Stored work is not time saved.** It measures just the Maven execution
 time of successful misses. A fully warm build can show zero stored work.

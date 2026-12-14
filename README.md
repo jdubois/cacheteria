@@ -61,7 +61,9 @@ adds space.
 In modules that depend on [Testcontainers](docs/reference.md#testcontainers),
 Cacheteria runs test goals normally by default, so a test skipped without
 Docker can run when Docker becomes available. Compilation and packaging
-can still hit the cache. No extra library or test changes are needed.
+can still hit the cache. If only the integration tests need Docker, you can
+[allow reuse for a specific Surefire execution](docs/reference.md#testcontainers)
+without opting out for the whole module.
 
 ## Quick start
 
@@ -99,7 +101,7 @@ the second restores them (`HIT`). The file count can vary:
 
 ```text
 [cacheteria] 0 hits, 4 misses (0% hit rate), 0 files restored, 3 unsupported, 0 of 7 goals reused
-[cacheteria] 4 hits, 0 misses (100% hit rate), 31 files restored, 3 unsupported, 4 of 7 goals reused
+[cacheteria] 4 hits, 0 misses (100% hit rate), 33 files restored, 3 unsupported, 4 of 7 goals reused
 ```
 
 The hit rate counts only hits and misses. The final fraction includes all
@@ -156,10 +158,11 @@ cached_mvn -Dcacheteria.analyze=true clean verify
 "$CACHETERIA_BIN" analyze
 ```
 
-Start with the slowest goals. Did an expensive `surefire:test` turn into a
-hit, or did most of the time go to goals Maven still runs? The report shows
-durations, changed inputs and bypass reasons. [Compare elapsed times](docs/performance.md#analyze-a-local-build)
-with plain Maven to measure savings. A hit rate alone can't tell you.
+Start with **Cache opportunities** in the report or dashboard. It shows
+the slowest goals Maven still ran and what to check, such as duplicate
+test bindings inherited from a parent POM. The estimate compares earlier
+goal executions with the cost of restoring them. [Compare elapsed times](docs/performance.md#analyze-a-local-build)
+with plain Maven to measure end-to-end savings.
 
 ## Where to go next
 

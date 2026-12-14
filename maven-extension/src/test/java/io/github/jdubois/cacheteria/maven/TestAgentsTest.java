@@ -2,6 +2,7 @@ package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -9,10 +10,86 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import org.apache.maven.execution.DefaultMavenExecutionRequest;
+import org.apache.maven.execution.DefaultMavenExecutionResult;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.model.Build;
+import org.apache.maven.model.Plugin;
+import org.apache.maven.plugin.MojoExecution;
+import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class TestAgentsTest {
+    @Test
+    void detectsNestedReportsAndSharedCoverageBeforeEitherExecution(@TempDir Path base) {
+        var session =
+                new MavenSession(null, null, new DefaultMavenExecutionRequest(), new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        project.setFile(base.resolve("pom.xml").toFile());
+        project.getProperties().setProperty("argLine", "");
+        project.setBuild(new Build());
+        project.getBuild().setDirectory(base.resolve("target").toString());
+        session.setCurrentProject(project);
+        var unit = testMojo("surefire", "test", "target/reports");
+        var it = testMojo("failsafe", "integration-test", "target/reports/integration");
+        var tests = List.of(unit, it);
+        assertEquals(2, TestPlan.conflicts(tests, session).size());
+        it.getConfiguration().getChild("reportsDirectory").setValue("target/reports-it");
+        assertTrue(TestPlan.conflicts(tests, session).isEmpty());
+        var jacoco = new Plugin();
+        jacoco.setGroupId("org.jacoco");
+        jacoco.setArtifactId("jacoco-maven-plugin");
+        var prepare = new MojoExecution(jacoco, "prepare-agent", "coverage");
+        assertTrue(TestPlan.conflicts(List.of(prepare, unit, it), session).isEmpty());
+        project.getProperties().setProperty("cacheteria.failsafe", "true");
+        assertEquals(2, TestPlan.conflicts(List.of(prepare, unit, it), session).size());
+        var prepareIT = new MojoExecution(jacoco, "prepare-agent-integration", "integration");
+        assertTrue(TestPlan.conflicts(List.of(prepare, unit, prepareIT, it), session)
+                .isEmpty());
+        var skip = new Xpp3Dom("skipITs");
+        skip.setValue("true");
+        it.getConfiguration().addChild(skip);
+        assertTrue(TestPlan.conflicts(List.of(prepare, unit, it), session).isEmpty());
+    }
+
+    @Test
+    void separateFailsafeReportsCanStillShareASummary(@TempDir Path base) {
+        var session =
+                new MavenSession(null, null, new DefaultMavenExecutionRequest(), new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        project.setFile(base.resolve("pom.xml").toFile());
+        project.setBuild(new Build());
+        project.getBuild().setDirectory(base.resolve("target").toString());
+        project.getProperties().setProperty("cacheteria.failsafe", "true");
+        project.getProperties().setProperty("argLine", "");
+        session.setCurrentProject(project);
+        var first = testMojo("failsafe", "integration-test", "target/first");
+        var second = testMojo("failsafe", "integration-test", "target/second");
+        var tests = List.of(first, second);
+        assertEquals(2, TestPlan.conflicts(tests, session).size());
+        var summary = new Xpp3Dom("summaryFile");
+        summary.setValue("target/second/summary.xml");
+        second.getConfiguration().addChild(summary);
+        assertTrue(TestPlan.conflicts(tests, session).isEmpty());
+    }
+
+    private static MojoExecution testMojo(String name, String goal, String reports) {
+        var plugin = new Plugin();
+        plugin.setArtifactId("maven-" + name + "-plugin");
+        var mojo = new MojoExecution(plugin, goal, "default");
+        var config = new Xpp3Dom("configuration");
+        var dir = new Xpp3Dom("reportsDirectory");
+        dir.setValue(reports);
+        config.addChild(dir);
+        var arg = new Xpp3Dom("argLine");
+        arg.setValue("@{argLine}");
+        config.addChild(arg);
+        mojo.setConfiguration(config);
+        return mojo;
+    }
+
     @Test
     void bypassesArgumentFilesEvenWithoutCoverage(@TempDir Path base) throws IOException {
         for (String line : List.of("@args", "-ea '@args'", "\"@test options.txt\"", "@\"test options.txt\"")) {

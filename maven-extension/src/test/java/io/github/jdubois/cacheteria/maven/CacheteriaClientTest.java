@@ -69,6 +69,51 @@ class CacheteriaClientTest {
     }
 
     @Test
+    void scopesContainerExceptionsByPluginAndExecutionAndHonorsCommandLineStrict(@TempDir Path base) throws Exception {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        project.setFile(base.resolve("pom.xml").toFile());
+        session.setCurrentProject(project);
+        project.setArtifacts(Set.of(new DefaultArtifact(
+                "org.testcontainers", "testcontainers", "2", "test", "jar", null, new DefaultArtifactHandler("jar"))));
+        Plugin unit = new Plugin();
+        unit.setArtifactId("maven-surefire-plugin");
+        Plugin integration = new Plugin();
+        integration.setArtifactId("maven-failsafe-plugin");
+        var safe = new MojoExecution(unit, "test", "same");
+        String key = "cacheteria.testcontainers.surefire.same";
+        project.getProperties().setProperty(key, "off");
+        TestPolicy.appendInputs(new StringBuilder(), session, safe);
+        for (var other : List.of(
+                new MojoExecution(unit, "test", "other"), new MojoExecution(integration, "integration-test", "same"))) {
+            assertThrows(
+                    IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, other));
+        }
+        request.getUserProperties().setProperty("cacheteria.testcontainers", "strict");
+        assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, safe));
+        request.getUserProperties().setProperty(key, "unknown");
+        assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, safe));
+        request.getUserProperties().setProperty(key, "off");
+        TestPolicy.appendInputs(new StringBuilder(), session, safe);
+    }
+
+    @Test
+    void failsafeCanOptInOrOutWithoutChangingOtherExtendedRules() {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        session.setCurrentProject(new MavenProject());
+        assertFalse(TestPolicy.failsafeEnabled(session));
+        request.getUserProperties().setProperty("cacheteria.extended", "true");
+        assertTrue(TestPolicy.failsafeEnabled(session));
+        session.getCurrentProject().getProperties().setProperty("cacheteria.failsafe", "false");
+        assertFalse(TestPolicy.failsafeEnabled(session));
+        request.getUserProperties().remove("cacheteria.extended");
+        request.getUserProperties().setProperty("cacheteria.failsafe", "true");
+        assertTrue(TestPolicy.failsafeEnabled(session));
+    }
+
+    @Test
     void declaredEnvironmentIsRequiredAndNotSentToTheEngine(@TempDir Path base) throws Exception {
         var inputs = new StringBuilder();
         TestPolicy.appendInputs(inputs, base, "", null, "MODE", Map.of("MODE", "line-one\nline-two"));
@@ -281,6 +326,10 @@ class CacheteriaClientTest {
     void requiresCompleteUnambiguousHits() throws IOException {
         String hit = "{\"hit\":true,\"key\":\"" + "a".repeat(64) + "\",\"files\":0,\"state\":[]}";
         assertTrue(new CacheteriaClient.Response("lookup", hit).hit);
+        assertEquals(
+                5_000_000_000L,
+                new CacheteriaClient.Response("lookup", hit.replace("[]", "[],\"execution_ns\":5000000000"))
+                        .executionNanos);
         for (String invalid : List.of(
                 "{\"hit\":true}",
                 hit.replace(",\"state\":[]", ""),

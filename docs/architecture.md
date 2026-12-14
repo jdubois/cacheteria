@@ -55,7 +55,9 @@ also includes unsupported, disabled, bypassed and failed executions in its total
 
 Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
 separate JARs attached by Shade and Spring Boot, and selected verification
-checks. Only Quarkus and Failsafe require `-Dcacheteria.extended=true`.
+checks. `-Dcacheteria.extended=true` enables Quarkus and Failsafe.
+An explicit `cacheteria.failsafe` setting overrides that default for
+Failsafe alone.
 `-Dcacheteria.tests=false` routes Surefire `test` and Failsafe `integration-test`
 directly to Maven before cache lookup, even when extended rules are on.
 It does not disable Java or Kotlin test compilation caching.
@@ -63,7 +65,8 @@ By default, after Maven resolves dependencies for a test goal, the extension
 checks the module's resolved artifacts for the `org.testcontainers` group.
 A match bypasses both lookup and save for that goal, including JaCoCo data.
 This covers transitive dependencies even when earlier goals were cache hits.
-`-Dcacheteria.testcontainers=off` disables only this check.
+`cacheteria.testcontainers=off` disables only this check. The
+[scoped form](reference.md#testcontainers) matches both plugin and execution ID.
 See [supported goals](reference.md#supported-goals) for versions and constraints.
 
 Java compilation evaluates the mojo's effective source roots,
@@ -92,6 +95,17 @@ or `classpathDependencyScopeExclude` are set. Maven execution errors propagate;
 failed executions are never saved, and `save` re-verifies that inputs did not
 mutate while the mojo ran.
 
+Before the first test lookup, the extension compares canonical report,
+Failsafe summary and JaCoCo paths across the module's execution plan.
+It tracks agent property assignments in plan order because
+`prepare-agent-integration` can replace the unit test `argLine`. Equal or
+nested outputs prevent conflicting restores. Failsafe with `skipITs` writes
+no test outputs. With Failsafe caching off, Maven can append fresh integration
+coverage to restored unit data without restoring a second coverage file.
+If separation cannot be established,
+the test plan runs uncached. This leaves duplicate detection to the plugin:
+a hit cannot replay its in-memory record of executions already run.
+
 For [supported JaCoCo configurations](reference.md#jacoco-coverage), Surefire
 and opt-in Failsafe add a `jacoco-v1` component with the module-relative
 destination and agent options. An `ordered` component hashes the raw agent
@@ -119,7 +133,10 @@ without changing Maven's verdict. The report file is independent of the
 `elapsed_ns`, `failed` and a `goals` array. Each row has `module`, `goal`,
 `execution`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
 Only a successful save contributes the measured Maven execution time to
-the last field. See [timing semantics](performance.md#analyze-a-local-build).
+the last field. Hits can also carry `original_execution_ns` from the saved
+manifest. The CLI, HTML and dashboard derive advice from the outcome, goal
+and reason, and estimate the net cost of timed hits separately from stored
+work. See [timing semantics](performance.md#analyze-a-local-build).
 
 ## Keys and portability
 
@@ -127,7 +144,10 @@ Test policy applies before lookup and save. A disabled execution runs through
 the normal Maven runner. Declared test files add `test-input-names-v1` and
 an `ordered` raw-content component `test-inputs-v1`. `test-env-v1` contains
 SHA-256 of serialized name/value pairs, never the literal values. Scoped
-components append the execution ID. With no declarations the policy adds no components.
+components append the execution ID. For Testcontainers modules with the
+dependency check turned off, `testcontainers-profiles-v1` records requested
+active profiles and injected profile IDs grouped by model, including parent
+POMs. This invalidates earlier opt-out results without changing other keys.
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
@@ -368,7 +388,8 @@ The extension sends UTF-8 JSON lines in this order:
 2. For each goal, a start with `id`, `module`, `goal`, `execution` and
    `start_ns` relative to session observation, then a completion with the
    same `id`, `outcome`, `reason`, `duration_ns` and `stored_execution_ns`.
-   Parallel starts and completions can interleave.
+   A hit can include `original_execution_ns`. Parallel starts and completions
+   can interleave.
 3. `elapsed_ns` and `failed` from Maven at session end. A disconnect
    before this event marks the trace interrupted, not failed.
 
@@ -390,12 +411,19 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
 | `repo_open` | `worktree` | `worktree_id`, `overlay`, `pool`; holds an overlay lease on this connection |
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
-| `lookup` | `id`, absolute module `base`, optional `outputs`, `components` | `hit`, `key`; `files` and `state` on hit, `changed` and `first` on miss |
+| `lookup` | `id`, absolute module `base`, `components`, optional `outputs` and `timing` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
-| `save` | `id`, `key`, `base`, `snapshot`, optional `state` | `stored` file count |
+| `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
+
+`execution_ns` is the producer's Maven execution duration in nanoseconds,
+measured even without analysis. It is optional manifest metadata, not
+key material or restored state. Both lookup variants return it only with
+`timing: true` and an available duration that fits a Java `long`. Untimed
+entries remain usable and older clients keep their response shape. Use
+matching versions: older engines may reject requests with new fields.
 
 Components are tagged by `kind`: `text` uses `name`/`value`, `files` uses
 `name`/`paths`, and `classpath` uses `name`/`entries` (plus optional boolean
@@ -418,8 +446,11 @@ pass javac's pre-existing-class guard, with paths and bytes keyed separately.
 Shade and Spring Boot restore classified artifacts via the existing attachment
 replay. Quarkus snapshots fast-jar output and metadata, requiring an explicit
 directory of extra build inputs. Failsafe uses the Surefire guards plus packaged
-artifacts, and checks the summary for actual success before save. Its verify
-goal is never intercepted. See [optional goals](reference.md#optional-goals)
+artifacts, and checks the summary for actual success before save. Maven 4's
+generated consumer POM keeps its position and raw content hash but uses
+`maven4-consumer-pom-v1` instead of its random temporary filename in key
+metadata. Other attachments retain their paths. Failsafe's verify goal is
+never intercepted. See [optional goals](reference.md#optional-goals)
 for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.

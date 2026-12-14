@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import javax.inject.Inject;
@@ -84,6 +85,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             throws LifecycleExecutionException {
         DependencyContext context = null;
         BuildAnalysis analysis = client.analysis;
+        Map<MojoExecution, String> conflicts = null;
         for (MojoExecution m : mojos) {
             client.goals.incrementAndGet();
             Rule rule = Rule.of(m);
@@ -93,12 +95,29 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
                 String fresh = rule != null && rule.isTestExecution() ? TestPolicy.freshReason(session, m) : null;
+                if (conflicts == null && rule != null && rule.isTestExecution() && client.enabled(session)) {
+                    conflicts = TestPlan.conflicts(mojos, session);
+                    conflicts.values().stream()
+                            .distinct()
+                            .forEach(reason -> LOG.warn(
+                                    "[cacheteria] {}: {}. Bypassing test cache; check inherited bindings and separate reports and coverage.",
+                                    session.getCurrentProject().getArtifactId(),
+                                    reason));
+                }
+                String conflict = conflicts == null ? null : conflicts.get(m);
                 if (fresh != null) {
                     client.disabled.incrementAndGet();
                     LOG.info("[cacheteria] {}:{} ({}): {}", m.getArtifactId(), m.getGoal(), m.getExecutionId(), fresh);
                     runner.run(m);
                     if (goal != null) {
                         goal.result("disabled", fresh);
+                    }
+                    context = null;
+                } else if (active && conflict != null) {
+                    client.bypassed.incrementAndGet();
+                    runner.run(m);
+                    if (goal != null) {
+                        goal.result("bypass", conflict);
                     }
                     context = null;
                 } else if (!active || !client.enabled(session)) {
@@ -130,7 +149,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     }
 
     private static boolean ruleEnabled(Rule rule, MavenSession session) {
-        if (rule == Rule.QUARKUS || rule == Rule.FAILSAFE) {
+        if (rule == Rule.FAILSAFE) {
+            return TestPolicy.failsafeEnabled(session);
+        }
+        if (rule == Rule.QUARKUS) {
             return Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.extended", "false"));
         }
         return !rule.isCheck() || Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.checks", "true"));
@@ -295,6 +317,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + q(base)
                     + ",\"outputs\":"
                     + paths(outs)
+                    + (goal == null ? "" : ",\"timing\":true")
                     + ",\"components\":"
                     + components;
             if (TRACE) {
@@ -332,7 +355,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 client.restoredFiles.addAndGet(lookup.files);
                 LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
                 if (goal != null) {
-                    goal.result("hit", lookup.files + (lookup.files == 1 ? " file restored" : " files restored"));
+                    goal.restored(lookup.files, lookup.executionNanos);
                 }
                 return context;
             }
@@ -360,9 +383,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         Set<String> compileRootsBefore = new LinkedHashSet<>(p.getCompileSourceRoots());
         Set<String> testRootsBefore = new LinkedHashSet<>(p.getTestCompileSourceRoots());
 
-        long start = goal == null ? 0 : System.nanoTime();
+        long start = System.nanoTime();
         runner.run(m); // a failing mojo throws here, so failures are never cached
-        long execution = goal == null ? 0 : System.nanoTime() - start;
+        long execution = System.nanoTime() - start;
         if (goal != null) {
             goal.result("unsaved", "Could not store outputs; see Maven log");
         }
@@ -417,6 +440,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                             + q(base)
                             + ",\"snapshot\":"
                             + snapshot
+                            + ",\"execution_ns\":"
+                            + execution
                             + ",\"state\":"
                             + strings(state)
                             + "}");

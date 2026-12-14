@@ -90,6 +90,13 @@ names. Missing inputs bypass reuse. Names and order matter; use relative
 paths for portable keys. Only an environment digest goes to the engine,
 but test reports themselves may contain sensitive data. Don't use secrets.
 
+If **Overlapping test outputs** names two executions, inspect
+`mvn help:effective-pom` for a binding already supplied by a parent POM.
+Remove redundant bindings. For genuinely different suites, keep report
+directories, Failsafe summaries and JaCoCo files separate. Cacheteria
+leaves conflicting executions to Maven before restoring anything for them:
+restoring reports alone cannot tell the plugin it already ran a suite.
+
 ### Testcontainers
 
 By default (`cacheteria.testcontainers=strict`), a direct or transitive
@@ -99,11 +106,36 @@ in that module** run normally. This includes mixed suites, even with
 reports or coverage data. Compilation and packaging remain eligible for reuse.
 
 Maven cannot predict Docker availability, image selection or skip conditions
-in a test JVM. A previous pass or skip could hide a failure today. Use
-`-Dcacheteria.testcontainers=off` only if those inputs don't affect the tests
-you cache. Other safeguards still apply, and Failsafe caching still requires
-opt-in. For Docker Compose or custom clients without that dependency, use
-`-Dcacheteria.tests=false`.
+in a test JVM. A previous pass or skip could hide a failure today. If only
+the integration suite needs Docker, allow reuse of **just** the self-contained
+unit suite with `-Dcacheteria.testcontainers.surefire.default-test=off`.
+Use the exact execution ID shown by Maven, not a test class name.
+
+If an existing `h2` profile also makes the integration suite self-contained,
+put the exceptions in that profile's `<properties>`:
+
+```xml
+<properties>
+  <cacheteria.testcontainers.surefire.default-test>off</cacheteria.testcontainers.surefire.default-test>
+  <cacheteria.failsafe>true</cacheteria.failsafe>
+  <cacheteria.testcontainers.failsafe.default>off</cacheteria.testcontainers.failsafe.default>
+</properties>
+```
+
+Here `default` is the Failsafe execution ID. Activate the profile only for
+the self-contained configuration. Cacheteria keys these exceptions by
+Maven profiles, including inherited profiles. It does **not** infer safety
+from a profile name or detect a live database. Declare other inputs
+[explicitly](#fresh-tests-and-declared-inputs) or keep tests fresh.
+
+Modes are `strict` and `off`. Maven `-D` properties take precedence over
+JVM system properties, then module or profile properties. Within one source
+the plugin and execution setting wins over `cacheteria.testcontainers`.
+For example, `-Dcacheteria.testcontainers=strict` overrides the POM above.
+Unknown modes bypass reuse. Global `off` removes the dependency check for
+all executions; neither form overrides `cacheteria.tests=false` or other
+safety checks. For Docker Compose or custom clients without a Testcontainers
+dependency, use `-Dcacheteria.tests=false`.
 
 No extra library or test changes are needed. If you used the former
 `cacheteria-testcontainers` helper, switch back to your usual container and
@@ -143,8 +175,12 @@ collect fresh coverage, disable Cacheteria, not JaCoCo.
 
 ### Optional goals
 
-Quarkus and Failsafe caching are **off by default**. Use `-Dcacheteria.extended=true`
-only for deterministic, self-contained clean builds.
+Quarkus and Failsafe caching are **off by default**. For deterministic,
+self-contained clean builds, use `-Dcacheteria.failsafe=true` to enable
+only Failsafe, or `-Dcacheteria.extended=true` for both. An explicit
+`cacheteria.failsafe=false` keeps integration tests fresh even with
+extended rules on. You can also set `cacheteria.failsafe` in the module
+POM or an active profile.
 
 | Goal | Constraints |
 |---|---|
@@ -176,8 +212,10 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.tests.<id>=false` | Inherited | Disable test caching by execution ID. |
 | `-Dcacheteria.testInputs` / `-Dcacheteria.testEnv` | Unset | Declare extra files, directories or environment variables for test results. |
 | `-Dcacheteria.testcontainers=off` | `strict` | Opt out of the automatic [Testcontainers](#testcontainers) test-cache bypass. |
+| `-Dcacheteria.testcontainers.surefire.<id>` / `-Dcacheteria.testcontainers.failsafe.<id>` | Inherited | Set `strict` or `off` for one plugin execution. |
 | `-Dcacheteria.prefetchImages` | Unset | Prefetch explicitly pinned Docker images. |
 | `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
+| `-Dcacheteria.failsafe` | `cacheteria.extended` | Enable or disable Failsafe caching independently of Quarkus. |
 | `CACHETERIA_TRACE=1` | Unset | Log dependency preparation, input construction, restored-file publication and private engine operation timings. |
 | `CACHETERIA_IMMUTABLE_M2` | Unset | Absolute root of a [sealed Maven repository](#immutable-maven-repositories). |
 | `CACHETERIA_REMOTE` and `CACHETERIA_REMOTE_SHA256` | Unset | Fetch missing objects from a [pinned snapshot](#read-only-remote-snapshots). |
@@ -248,7 +286,9 @@ recent build if none are running. Select a build or inspect a goal to stay
 on that build. The worktree label is a directory name, not a Git branch.
 Click a module to search for its goals, or a bar to see its
 [outcome and timing](performance.md#analyze-a-local-build). Parallel goals
-can overlap. **Pause updates** freezes the display, not Maven.
+can overlap. Expand **Cache opportunities** for the slowest uncached
+goals and estimated goal time saved or added across the retained rows.
+**Pause updates** freezes the display, not Maven.
 
 **Reports hit** means Maven did not rerun the test goal. Expand a bypassed
 goal to see why Maven ran it, for example because of a Testcontainers dependency.

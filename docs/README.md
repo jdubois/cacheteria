@@ -73,6 +73,9 @@ Modules with [Testcontainers dependencies](reference.md#testcontainers)
 run tests without reusing or saving their results by default. Use
 `-Dcacheteria.tests=false` to do this for all modules. Compilation,
 including test compilation, can still hit the cache.
+For mixed suites, [scope an exception](reference.md#testcontainers) to an
+execution that needs no external services. Self-contained integration tests
+also need the [Failsafe opt-in](reference.md#optional-goals).
 
 Cacheteria also reuses [supported verification checks](reference.md#verification-checks)
 by default. A hit restores any reports or indexes without running the check.

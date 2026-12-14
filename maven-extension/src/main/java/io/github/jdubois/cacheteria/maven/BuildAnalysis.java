@@ -94,6 +94,7 @@ final class BuildAnalysis implements AutoCloseable {
         private String outcome = "failed";
         private String reason = "Maven execution failed";
         private long execution;
+        private long original;
 
         Goal(int id, String identity) {
             this.id = id;
@@ -109,6 +110,11 @@ final class BuildAnalysis implements AutoCloseable {
             result("miss", why);
             this.execution = execution;
         }
+
+        void restored(int files, long original) {
+            result("hit", files + (files == 1 ? " file restored" : " files restored"));
+            this.original = original;
+        }
     }
 
     Goal begin(String module, MojoExecution mojo) {
@@ -123,7 +129,8 @@ final class BuildAnalysis implements AutoCloseable {
 
     void record(Goal goal) {
         String result = ",\"outcome\":" + q(goal.outcome) + ",\"reason\":" + q(goal.reason) + ",\"duration_ns\":"
-                + (System.nanoTime() - goal.start) + ",\"stored_execution_ns\":" + goal.execution + "}";
+                + (System.nanoTime() - goal.start) + ",\"stored_execution_ns\":" + goal.execution
+                + (goal.original == 0 ? "" : ",\"original_execution_ns\":" + goal.original) + "}";
         send("{\"id\":" + goal.id + result);
         if (rows != null) {
             rows.add("{" + goal.identity + result);

@@ -42,6 +42,17 @@ That's an 80% hit rate, but only 16 of 42 goals were reused. Filter by
 **Bypass** to see why a safety check prevented reuse, or **Unsupported**
 to find work that has no cache rule.
 
+Expand **Cache opportunities** below the timeline to see up to five of
+the slowest goals Maven ran. Select a suggestion to clear the filters and
+open that exact execution in **Goals**. For example, if two Failsafe
+executions write the same reports, check the parent POM before adding
+another binding.
+
+**Estimated goal time saved** compares the original executions with the
+cost of the hits. If restoration took longer, it shows **time added**.
+Expand a hit to see its original duration when available. [These estimates](performance.md#analyze-a-local-build)
+exclude untimed hits and aren't elapsed build time.
+
 ## Did the tests run?
 
 Search for `surefire` to compare test goals across modules. Select a
