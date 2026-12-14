@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="engine/assets/cacheteria-dark.svg">
+  <img align="right" src="engine/assets/cacheteria.svg" width="96" height="80" alt="">
+</picture>
+
 # Cacheteria
 
 **Fast, isolated Maven builds for developers and AI coding agents.**

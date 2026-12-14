@@ -1124,13 +1124,15 @@ def render_html_report(current: dict[str, Any], baseline: dict[str, Any] | None 
         )
 
     host = current.get("host", {})
+    logo = (REPO_ROOT / "engine/assets/cacheteria-dark.svg").read_text(encoding="utf-8")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Cacheteria Performance Audit</title>
 <style>
   @page {{ size: A4 portrait; margin: 13mm 14mm; }}
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 9.2pt; color: #1f2328; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
   .hero {{ background: linear-gradient(135deg, #0d1117, #0969da); color: #fff; padding: 15px 20px; border-radius: 8px; margin-bottom: 12px; }}
-  .hero h1 {{ margin: 0 0 4px 0; font-size: 15.5pt; }}
+  .hero h1 {{ display: flex; align-items: center; gap: .45em; margin: 0 0 4px 0; font-size: 15.5pt; }}
+  .hero h1 svg {{ width: 1.5em; flex: none; }}
   .hero p {{ margin: 0; font-size: 8.6pt; opacity: 0.9; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 8pt; margin-top: 10px; }}
   th {{ background: #0d1117; color: #fff; padding: 5px 6px; text-align: left; }}
@@ -1139,7 +1141,7 @@ def render_html_report(current: dict[str, Any], baseline: dict[str, Any] | None 
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }}
 </style></head><body>
 <div class="hero">
-  <h1>Cacheteria Performance &amp; Parity Audit</h1>
+  <h1>{logo}Cacheteria Performance &amp; Parity Audit</h1>
   <p>Commit: <strong>{esc(host.get('git_commit', ''))}</strong> · Host: {esc(host.get('os', ''))} {esc(host.get('arch', ''))} ({esc(host.get('cpu_count', ''))} cores) · {esc(host.get('maven', ''))} · {esc(host.get('timestamp_utc', ''))}</p>
 </div>
 {"\n".join(svg)}
