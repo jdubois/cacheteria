@@ -23,6 +23,7 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
     <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 7.5v9M18 7.5c0 7-12 2.5-12 9"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="external-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m6 0v6H5V7h6"/></symbol>
   </svg>
   <header>
     <img class="brand" src="/cacheteria-dark.svg" alt="">
@@ -46,6 +47,9 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         <button id="follow" aria-pressed="true">Follow latest</button>
       </div>
       <div id="builds"><p>Connecting to the shared instance…</p></div>
+      <a class="repo-link" href="https://github.com/jdubois/cacheteria" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository (opens in a new tab)">
+        GitHub repository <svg aria-hidden="true"><use href="#external-link"/></svg>
+      </a>
     </aside>
     <main id="trace">
       <section id="empty" hidden>
@@ -134,6 +138,9 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         <div id="breakdown"></div>
         <p>File sizes in this store, across all sessions. Excludes checkout directories, logs and temporary files.</p>
       </div>
+      <a class="repo-link" href="https://github.com/jdubois/cacheteria" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository (opens in a new tab)">
+        GitHub repository <svg aria-hidden="true"><use href="#external-link"/></svg>
+      </a>
     </aside>
     <main id="cache-detail">
       <h1 id="cache-title" tabindex="-1">Cached goals</h1>

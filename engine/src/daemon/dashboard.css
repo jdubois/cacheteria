@@ -35,17 +35,25 @@ header > button { font-size: .82rem; border: 1px solid #708199; border-radius: 6
 header button:is(:hover, :focus-visible) { background: #344961; outline-color: white }
 #warning, #notice { background: #fff4df; color: #814100; padding: .7rem 1.5rem; font-size: .9rem }
 .workspace { display: grid; grid-template-columns: minmax(16rem, 22%) minmax(0, 1fr); min-height: calc(100vh - 4.25rem) }
-aside { background: var(--paper); border-right: 1px solid var(--line); min-width: 0 }
-aside .heading { padding: 1.5rem 1.3rem .8rem }
-@media (min-width: 55.01rem) {
-  aside { position: sticky; top: 0; height: 100vh; align-self: start }
+aside { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--paper); border-right: 1px solid var(--line) }
+aside .heading { flex: none; padding: 1.5rem 1.3rem .8rem }
+.repo-link {
+  display: flex; align-items: center; gap: .6rem; flex: none; min-height: 2.75rem; margin-top: auto;
+  padding: .6rem 1.3rem; border-top: 1px solid var(--line); color: var(--teal); font-size: .84rem; font-weight: 600; text-decoration: none;
+}
+.repo-link:hover { text-decoration: underline }
+@media (min-width: 55.01rem) and (min-height: 18rem) {
+  body { display: flex; flex-direction: column; height: 100dvh }
+  header, #warning { flex: none }
+  .workspace { flex: 1; min-height: 0 }
+  #storage, main { overflow: auto }
 }
 h2 { font-size: 1.08rem; letter-spacing: -.02em }
 #follow, #clear, #show-all, #clear-cache-query, .more { color: var(--teal); font-size: .84rem; font-weight: 600; padding: .35rem }
 #show-all { display: none }
 #follow[aria-pressed=true]::before { content: "✓ " }
 #follow:hover, #clear:hover, #show-all:hover, #clear-cache-query:hover, .more:hover { text-decoration: underline }
-#builds { max-height: calc(100vh - 9rem); overflow: auto }
+#builds { overflow: auto }
 #builds p, #builds h3 { margin: 1rem 1.4rem .55rem; color: var(--muted); font-size: .84rem }
 #builds h3 { font-weight: 600 }
 .build { display: block; width: 100%; padding: .95rem 1.4rem; text-align: left; border-block: 1px solid transparent }
@@ -130,7 +138,6 @@ select:hover, input:hover { border-color: var(--muted) }
 .explain { padding: .25rem .7rem 1rem; font-size: .9rem; overflow-wrap: anywhere }
 .explain small { display: block; margin-top: .35rem; color: var(--muted); font-size: .81rem }
 #cache-view { grid-template-columns: minmax(20rem, 25%) minmax(0, 1fr) }
-#cache-view aside { height: auto; min-height: calc(100vh - 4.25rem) }
 #storage { padding: 0 1.3rem 1rem }
 #distribution { display: flex; height: .9rem; border-radius: 3px; overflow: hidden; background: var(--line) }
 #distribution span { background: var(--mark) }
@@ -233,7 +240,7 @@ button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding:
 @media (max-width: 55rem) {
   .workspace { display: block }
   aside { border: 0; border-bottom: 1px solid var(--line) }
-  #cache-view aside { min-height: 0 }
+  .repo-link { padding-inline: 1rem }
   #storage { padding: .3rem 1rem 1rem }
   #breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem }
   .storage-line:not(:has(.key), .child) { margin-top: .6rem }

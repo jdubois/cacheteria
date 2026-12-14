@@ -24,6 +24,9 @@ private: it contains a temporary access token. Run
 `-Dcacheteria.dir=/path/to/store`, pass `--dir /path/to/store` to
 `start`, `status` and `stop` too.
 
+The **GitHub repository** link at the bottom of the sidebar opens the
+Cacheteria project in a new tab without leaving the dashboard.
+
 ## Why did this build take longer?
 
 Select a build on the left to keep it in view while other builds start.
