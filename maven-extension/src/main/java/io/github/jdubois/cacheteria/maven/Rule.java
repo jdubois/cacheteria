@@ -117,6 +117,10 @@ enum Rule {
         return this == SPOTLESS || this == CHECKSTYLE || this == PMD || this == ENFORCER;
     }
 
+    boolean isTestExecution() {
+        return this == SUREFIRE || this == FAILSAFE;
+    }
+
     boolean isCompiler() {
         return this == COMPILE || this == TEST_COMPILE;
     }

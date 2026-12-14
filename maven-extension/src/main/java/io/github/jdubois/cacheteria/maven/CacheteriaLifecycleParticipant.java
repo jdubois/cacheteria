@@ -27,6 +27,7 @@ public class CacheteriaLifecycleParticipant extends AbstractMavenLifecyclePartic
         if (root != null) {
             client.projectName = root.getArtifactId();
             client.analysis = BuildAnalysis.open(session, root);
+            client.prefetch = ImagePrefetch.start(session);
         }
         List<MavenProject> all = session.getAllProjects() != null ? session.getAllProjects() : session.getProjects();
         for (MavenProject p : all) {

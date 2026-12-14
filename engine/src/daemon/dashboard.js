@@ -23,8 +23,16 @@ function button(className, action, text) {
   return el;
 }
 
-function status(state) {
-  return node("span", `status ${state}`, labels[state]);
+function status(state, label = labels[state]) {
+  return node("span", `status ${state}`, label);
+}
+
+function goalLabel(goal) {
+  if (["surefire:test", "failsafe:integration-test"].includes(goal.goal)) {
+    if (goal.outcome === "hit") return "Reports hit";
+    if (goal.outcome === "disabled") return "Cache off";
+  }
+  return labels[outcome(goal)];
 }
 
 function duration(ns) {
@@ -128,7 +136,7 @@ function renderTimeline(build, goals) {
     }
     const bar = button(`bar ${outcome(goal)}`, () => inspect(goal.id));
     bar.id = `bar-${goal.id}`;
-    bar.title = `${goal.module} · ${goal.goal} · ${labels[outcome(goal)]} · ${duration(elapsed(goal))}`;
+    bar.title = `${goal.module} · ${goal.goal} · ${goalLabel(goal)} · ${duration(elapsed(goal))}`;
     bar.setAttribute("aria-label", bar.title);
     bar.setAttribute("aria-pressed", expanded === goal.id);
     bar.style.left = `${goal.start_ns / total * 100}%`;
@@ -148,6 +156,19 @@ function chevron() {
   return arrow;
 }
 
+function fixtureDetails(timing) {
+  const group = node("div", "fixture");
+  const title = node("div", "heading");
+  title.append(node("strong", "", `${timing.database} fixture`), status(timing.outcome));
+  const phases = node("dl", "");
+  for (const [name, ns] of [["Container start", timing.startup_ns], ["Cache lookup", timing.lookup_ns],
+    ["Migration", timing.migration_ns], ["Snapshot", timing.save_ns], ["Restore", timing.restore_ns]]) {
+    if (ns) phases.append(node("dt", "", name), node("dd", "", duration(ns)));
+  }
+  group.append(title, phases);
+  return group;
+}
+
 function goalRow(goal) {
   const entry = node("div", "entry");
   const open = expanded === goal.id;
@@ -157,14 +178,25 @@ function goalRow(goal) {
   });
   row.id = `goal-${goal.id}`;
   row.setAttribute("aria-expanded", open);
-  row.append(node("span", "", goal.module), node("strong", "", goal.goal),
-    status(outcome(goal)), node("span", "duration", duration(elapsed(goal))), chevron());
+  const name = node("strong", "", goal.goal);
+  if (goal.containers?.length) {
+    name.append(node("small", "", [...new Set(goal.containers.map(c => c.database))].join(", ")));
+  }
+  row.append(node("span", "", goal.module), name,
+    status(outcome(goal), goalLabel(goal)), node("span", "duration", duration(elapsed(goal))), chevron());
   entry.append(row);
   if (open) {
     const reason = goal.reason || (goal.outcome ? "No additional details." :
       outcome(goal) === "running" ? "Waiting for the goal to finish." : "The event stream ended before this goal finished.");
     const detail = node("div", "explain", reason);
+    if (goal.outcome === "hit" && ["surefire:test", "failsafe:integration-test"].includes(goal.goal)) {
+      detail.prepend("Test goal skipped. Cached reports are not a fresh test run. ");
+    }
     detail.append(node("small", "", `Execution: ${goal.execution} · Started at ${duration(goal.start_ns)}`));
+    if (goal.containers?.length) {
+      detail.append(...goal.containers.map(fixtureDetails),
+        node("small", "", "Fixture times are part of this goal and may overlap. A fixture hit reuses the database setup, not test results."));
+    }
     entry.append(detail);
   }
   return entry;
@@ -174,7 +206,7 @@ function renderGoals() {
   const query = $("query").value.trim().toLowerCase();
   const filter = $("filter").value;
   const goals = snapshot.goals.filter(g => (!filter || filter === outcome(g)) &&
-    `${g.module} ${g.goal} ${g.execution}`.toLowerCase().includes(query));
+    `${g.module} ${g.goal} ${g.execution} ${g.containers?.map(c => `${c.database} fixture ${c.outcome}`).join(" ") || ""}`.toLowerCase().includes(query));
   if ($("order").value === "duration") goals.sort((a, b) => elapsed(b) - elapsed(a));
   $("count").textContent = `${goals.length} of ${snapshot.current.total}`;
   $("goals").replaceChildren(...goals.map(goalRow));
@@ -297,7 +329,7 @@ function size(bytes) {
 }
 
 function renderStorage(data) {
-  const cache = data.output_bytes + data.metadata_bytes;
+  const cache = data.output_bytes + data.metadata_bytes + (data.fixture_bytes || 0);
   const repos = data.pool_bytes + data.worktree_bytes;
   const total = cache + repos;
   $("total-size").textContent = size(total);
@@ -331,6 +363,7 @@ function renderStorage(data) {
   line("Build cache", cache);
   line(`Stored outputs (${data.blobs.toLocaleString()})`, data.output_bytes, "outputs");
   line("Metadata & indexes", data.metadata_bytes, "indexes");
+  if (data.fixture_bytes) line("Database fixtures", data.fixture_bytes, "fixtures");
   line("Maven repositories", repos);
   line(categories.pool.title, data.pool_bytes, "pool");
   line(`${categories.overlays.title} (${data.overlays.toLocaleString()})`, data.worktree_bytes, "overlays");

@@ -1,5 +1,6 @@
 //! Read-only browser view. Neither listener shares a lock or transport with cache operations.
 use super::run_dir;
+use crate::analysis::ContainerTiming;
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,8 @@ struct Goal {
     outcome: Option<Outcome>,
     #[serde(skip_deserializing)]
     reason: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    containers: Vec<ContainerTiming>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +74,8 @@ enum Event {
         duration_ns: u64,
         outcome: Outcome,
         reason: String,
+        #[serde(default)]
+        containers: Vec<ContainerTiming>,
     },
     Finish {
         elapsed_ns: u64,
@@ -154,11 +159,13 @@ impl History {
                 duration_ns,
                 outcome,
                 reason,
+                containers,
             }) => {
                 *b.summary.counts.entry(outcome).or_default() += 1;
                 if let Some(goal) = b.goals.get_mut(&id) {
                     goal.duration_ns = Some(duration_ns);
                     goal.reason = reason;
+                    goal.containers = containers;
                     goal.outcome = Some(outcome);
                 }
             }
@@ -445,6 +452,7 @@ mod tests {
                     duration_ns: 1,
                     outcome: Outcome::Hit,
                     reason: String::new(),
+                    containers: vec![],
                 }),
             );
         }

@@ -1,4 +1,5 @@
 mod abi;
+pub mod analysis;
 #[cfg(unix)]
 pub mod daemon;
 pub mod hash;

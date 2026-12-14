@@ -78,6 +78,7 @@ public class CacheteriaClient {
     private final ThreadLocal<Conn> threadConn = new ThreadLocal<>();
     private volatile Boolean enabled;
     volatile BuildAnalysis analysis;
+    volatile ImagePrefetch prefetch;
     private ExecutorService io;
     private int timeoutMillis;
 
@@ -423,6 +424,10 @@ public class CacheteriaClient {
     }
 
     public synchronized void close() {
+        if (prefetch != null) {
+            prefetch.close();
+            prefetch = null;
+        }
         if (analysis != null) {
             analysis.close();
             analysis = null;
