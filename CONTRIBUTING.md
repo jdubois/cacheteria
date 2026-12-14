@@ -52,6 +52,17 @@ versions does not establish support for every release or plugin.
 
 ## Releases
 
+To preview the Maven extension artifacts locally with JDK 21, run:
+
+```sh
+mvn -B -ntp -f maven-extension/pom.xml -Prelease clean package
+```
+
+This builds the extension, sources and Javadoc JARs without signing or
+uploading them. With `-Prelease`, `verify` also signs the POM and all three
+JARs using the Cacheteria key selected by `gpg.keyname`. Ordinary builds
+do not require GPG or attach extra JARs.
+
 `.github/workflows/release.yml` publishes binaries; nothing is uploaded by hand.
 After CI passes for a push to `main`, it replaces the rolling `edge` prerelease
 (skipping commits that are no longer the tip of `main`). Pushing a `v*` tag

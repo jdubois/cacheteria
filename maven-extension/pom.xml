@@ -14,6 +14,13 @@
       <distribution>repo</distribution>
     </license>
   </licenses>
+  <developers>
+    <developer>
+      <id>jdubois</id>
+      <name>Julien Dubois</name>
+      <url>https://github.com/jdubois</url>
+    </developer>
+  </developers>
   <scm>
     <connection>scm:git:https://github.com/jdubois/cacheteria.git</connection>
     <developerConnection>scm:git:ssh://git@github.com/jdubois/cacheteria.git</developerConnection>
@@ -101,4 +108,51 @@
       <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>release</id>
+      <properties>
+        <gpg.keyname>FA78D6756362FB1C28BC84CD6EC0CFF7D26F05CD</gpg.keyname>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.4.0</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals><goal>jar-no-fork</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <executions>
+              <execution>
+                <id>attach-javadoc</id>
+                <goals><goal>jar</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <configuration>
+              <bestPractices>true</bestPractices>
+            </configuration>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals><goal>sign</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
