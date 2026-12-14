@@ -1,0 +1,149 @@
+name: Engine container
+
+# CI builds and tests without credentials. Only the versioned release caller
+# enables publishing; edge and manual release runs never call this publisher.
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      revision:
+        type: string
+        required: true
+      version:
+        type: string
+        default: ""
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Container (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Check image version and publication request
+        id: metadata
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/release_version.py)
+          if [[ "$PUBLISH" == true ]]; then
+            test "$GITHUB_EVENT_NAME" = push
+            test "$GITHUB_REF" = "refs/tags/v$VERSION"
+            python3 scripts/release_version.py --tag "v$VERSION"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build local image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: cacheteria:test
+          labels: |
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            org.opencontainers.image.revision=${{ inputs.revision }}
+          provenance: false
+          cache-from: type=gha,scope=engine-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=engine-${{ matrix.arch }}
+      - name: Test hardened image and output parity
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: python3 scripts/test_docker.py cacheteria:test "$VERSION"
+      - name: Log in to Docker Hub
+        if: inputs.publish
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push tested image by digest
+        if: inputs.publish
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            org.opencontainers.image.revision=${{ inputs.revision }}
+          outputs: type=image,name=${{ secrets.DOCKERHUB_USERNAME }}/cacheteria,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=engine-${{ matrix.arch }}
+          provenance: mode=max
+          # Image-only catalogers miss crates inside a stripped static binary.
+          sbom: '"SELECT_CATALOGERS=image,+rust-cargo-lock-cataloger"'
+      - name: Verify the exact published digest
+        if: inputs.publish
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/cacheteria
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE@$DIGEST"
+          python3 scripts/test_docker.py "$IMAGE@$DIGEST" "$VERSION"
+      - name: Record platform digest
+        if: inputs.publish
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish
+        with:
+          name: container-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish multi-platform image
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: container-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Tag verified platforms
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/cacheteria
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          sources=()
+          for digest in digests/*; do
+            sources+=("$IMAGE@sha256:$(basename "$digest")")
+          done
+          test "${#sources[@]}" -eq 2
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" "${sources[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"

@@ -203,6 +203,7 @@ with plain Maven to measure end-to-end savings.
 | I want to… | Guide |
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
+| Use the engine in a container build | [Minimal Docker image](docs/docker.md) |
 | Inspect a live build or browse cached files | [Dashboard tour](docs/dashboard.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
 | Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |

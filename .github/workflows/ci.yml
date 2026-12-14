@@ -18,6 +18,12 @@ env:
   RUST_VERSION: 1.100.1
 
 jobs:
+  container:
+    name: Engine container
+    uses: ./.github/workflows/docker.yml
+    with:
+      revision: ${{ github.sha }}
+
   quality:
     name: Quality (${{ matrix.os }})
     strategy:

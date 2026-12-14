@@ -157,6 +157,13 @@ attestations are published, use
 `gh attestation verify "$tools/$ASSET" --repo jdubois/cacheteria`. `COMMIT` identifies
 the source revision.
 
+### Docker image
+
+Versioned releases also publish a minimal Linux engine image for amd64 and
+arm64 on Docker Hub. It contains no Maven or JDK and is not a remote cache
+server. See [Docker usage](docker.md) for running commands and copying the
+static engine into an existing Maven build image.
+
 ### From source
 
 For development, build both components from the **same revision** instead
