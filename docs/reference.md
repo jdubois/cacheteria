@@ -325,7 +325,10 @@ the selected build. Select a row in **Storage** to browse its contents:
   Search by checkout name, repository ID or file path. Expand a checkout
   to see files under `worktrees/<id>/`, including `meta.json` and its own
   `m2/` with local installs, snapshots and unverified downloads. The ID
-  distinguishes checkouts with the same name or missing metadata.
+  distinguishes checkouts with the same name or missing metadata. The
+  Storage rail lists each checkout beneath **Private worktrees**, sorted by
+  name with the first eight shown; select one to open only that checkout
+  with its files expanded.
 
 The Maven lists don't scan your usual `~/.m2/repository`. They can be
 empty when [repository isolation](#repository-selection) is off.

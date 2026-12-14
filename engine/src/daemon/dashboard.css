@@ -141,8 +141,14 @@ button.storage-line { text-align: left; width: calc(100% + 1rem); margin-inline:
 button.storage-line[aria-pressed=true] { background: var(--selected); color: var(--teal); font-weight: 600 }
 button.storage-line > :last-child { display: flex; align-items: center; gap: .25rem }
 button.storage-line svg { width: 1rem; color: var(--teal) }
-.storage-line:not(:has(.key)) { font-weight: 650; margin-top: 1.15rem; border-bottom: 1px solid var(--line); margin-bottom: .35rem }
+.storage-line:not(:has(.key), .child) { font-weight: 650; margin-top: 1.15rem; border-bottom: 1px solid var(--line); margin-bottom: .35rem }
 .storage-line > :last-child, .files li :last-child { white-space: nowrap }
+.storage-tree { margin: .15rem 0 .35rem .3rem; padding-left: .55rem; border-left: 1px solid var(--line) }
+button.storage-line.child { width: 100%; margin: 0; min-height: 2.1rem; padding: .25rem 1.25rem .25rem .5rem; font-size: .84rem }
+.child > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.child > :last-child { color: var(--muted) }
+.child[aria-pressed=true] > :last-child { color: inherit }
+.storage-tree .more { margin: .15rem 0 0; padding: .35rem .5rem }
 #storage p, .size-note, #scan-message, #no-entries { color: var(--muted); font-size: .85rem; max-width: 68ch }
 #storage p { margin-top: 1rem }
 .size-note, #scan-message:not(:empty) { margin: .5rem 0 1.75rem }
@@ -169,8 +175,8 @@ button.storage-line svg { width: 1rem; color: var(--teal) }
   aside { border: 0; border-bottom: 1px solid var(--line) }
   #cache-view aside { min-height: 0 }
   #storage { padding: .3rem 1rem 1rem }
-  #breakdown { display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(3, auto); grid-auto-flow: column; column-gap: 2rem }
-  .storage-line:not(:has(.key)) { margin-top: .6rem }
+  #breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem }
+  .storage-line:not(:has(.key), .child) { margin-top: .6rem }
   #storage p { margin-top: .4rem }
   aside .heading { padding: .75rem 1rem .3rem }
   #show-all { display: block }
@@ -206,7 +212,7 @@ button.storage-line svg { width: 1rem; color: var(--teal) }
   .row span:first-child { font-size: .8rem; color: var(--muted) }
   #breakdown { display: block }
   .storage-line { padding-block: .14rem }
-  button.storage-line { min-height: 2.75rem }
+  button.storage-line, button.storage-line.child, .storage-tree .more { min-height: 2.75rem }
   #cache-query { width: 100% }
   #inventory .controls label { flex: 1 1 16rem; min-width: 0 }
   #cache-order { flex: 1 0 8rem }

@@ -159,6 +159,7 @@ Keep rows square, controls gently rounded and bars tighter. Round dots mark stat
 - **Build directory.** Group Running above Recent. Hover shades a row; selecting it pins the trace. The checked Follow latest action resumes automatic selection. Pause updates affects the view only.
 - **Module timeline.** Quarter-width guides register start and duration across lanes. A module name fills search. A bar clears filters and focuses its expanded goal; the matching bar stays outlined. Keyboard users can skip to search.
 - **Goal ledger.** Search module, goal or execution, filter by outcome and sort by start or duration. Expand one row to pin the build and reveal the reason, execution and start offset. Rotate the chevron and tint the open entry.
+- **Storage rail.** Section rows select a cache category. Private worktrees nests one row per checkout behind a fine rule, sorted by name; names that repeat gain a short ID. Selecting a checkout scopes the list to it and opens its files. Show eight, then offer Show all.
 - **Notices.** Amber strips distinguish incomplete history or connection problems from build outcomes. An empty session shows a Maven command; an empty search offers Clear filters.
 
 ## Do's and Don'ts

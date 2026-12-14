@@ -116,8 +116,9 @@ see measured container startup, migration and restore times.
 
 Open **Cache** and select **Stored outputs** to search saved goals by
 module or goal. Under **Maven repositories**, select **Shared dependencies**
-to find an artifact version or **Private worktrees** to inspect one checkout's
-repository. Expand a row to see files and sizes. **Refresh** rescans the
+to find an artifact version or **Private worktrees** to compare checkouts.
+Each checkout is listed beneath **Private worktrees**; select one to open
+its repository files directly. Expand a row to see files and sizes. **Refresh** rescans the
 store, including earlier sessions. The quick start disables repository
 isolation, so both Maven lists can be empty.
 

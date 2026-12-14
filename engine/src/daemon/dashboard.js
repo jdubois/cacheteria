@@ -296,7 +296,8 @@ async function refresh() {
 
 const pageSize = 50;
 let entries = [], largest = 0, fileRequest;
-let inventory, category = "outputs";
+let inventory, category = "outputs", scope = "", allTrees = false;
+const treeLimit = 8;
 const categories = {
   outputs: {
     title: "Cached goals", label: "Entries", name: "Module", detail: "Goal",
@@ -314,7 +315,8 @@ const categories = {
     title: "Private worktrees", label: "Repositories", name: "Worktree", detail: "Repository ID",
     search: "Find worktree, ID or file",
     note: "Each checkout keeps its own installs, snapshots and unverified downloads. Expand a private repository to see its Maven files and worktree metadata.",
-    empty: "No private repositories yet. Build with repository isolation enabled, then refresh."
+    empty: "No private repositories yet. Build with repository isolation enabled, then refresh.",
+    scoped: "This checkout keeps its own installs, snapshots and unverified downloads. Select Private worktrees to compare every checkout."
   }
 };
 
@@ -335,25 +337,22 @@ function renderStorage(data) {
   $("total-size").textContent = size(total);
   $("distribution").replaceChildren();
   $("breakdown").replaceChildren();
+  let group;
   function line(label, bytes, kind) {
     const row = node(categories[kind] ? "button" : "div", "storage-line");
     const value = node("span", "", size(bytes));
     if (categories[kind]) {
       row.dataset.kind = kind;
       row.setAttribute("aria-controls", "cache-detail");
-      row.onclick = () => {
-        if (category !== kind) {
-          category = kind;
-          $("cache-query").value = "";
-          $("cache-order").value = "bytes";
-          showInventory();
-        }
-        $("cache-title").focus();
-      };
+      row.onclick = () => selectCategory(kind);
       value.append(chevron());
     }
+    if (!kind) {
+      group = node("div", "storage-group");
+      $("breakdown").append(group);
+    }
     row.append(node("span", kind ? `key ${kind}` : "", label), value);
-    $("breakdown").append(row);
+    group.append(row);
     if (kind && bytes) {
       const segment = node("span", kind);
       segment.style.width = `${100 * bytes / total}%`;
@@ -367,7 +366,57 @@ function renderStorage(data) {
   line("Maven repositories", repos);
   line(categories.pool.title, data.pool_bytes, "pool");
   line(`${categories.overlays.title} (${data.overlays.toLocaleString()})`, data.worktree_bytes, "overlays");
+  group.append(worktreeList(data));
   $("storage").hidden = false;
+}
+
+function worktreeName(tree) {
+  return tree.name || "Unknown checkout";
+}
+
+function worktreeList(data) {
+  const trees = Object.entries(data.worktrees).map(([id, tree]) => ({
+    id, name: worktreeName(tree), bytes: tree.files.reduce((sum, file) => sum + file.size, 0)
+  })).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const names = new Map();
+  for (const tree of trees) names.set(tree.name, (names.get(tree.name) || 0) + 1);
+  const list = node("div", "storage-tree");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", categories.overlays.title);
+  const open = allTrees;
+  const shown = open ? trees : trees.filter((tree, index) => index < treeLimit || tree.id === scope);
+  for (const tree of shown) {
+    const label = names.get(tree.name) > 1 ? `${tree.name} · ${tree.id.slice(0, 8)}` : tree.name;
+    const row = button("storage-line child", () => selectCategory("overlays", tree.id));
+    row.dataset.kind = "overlays";
+    row.dataset.id = tree.id;
+    row.title = `${tree.name} · ${tree.id}`;
+    row.setAttribute("aria-controls", "cache-detail");
+    row.append(node("span", "", label), node("span", "", size(tree.bytes)));
+    list.append(row);
+  }
+  if (trees.length > treeLimit) {
+    const toggle = button("more", () => {
+      allTrees = !open;
+      list.replaceWith(worktreeList(data));
+      markSelection();
+      $("breakdown").querySelector(".storage-tree .more").focus();
+    }, open ? "Show fewer" : `Show all ${trees.length.toLocaleString()}`);
+    toggle.setAttribute("aria-expanded", open);
+    list.append(toggle);
+  }
+  return list;
+}
+
+function selectCategory(kind, id = "") {
+  if (category !== kind || scope !== id) {
+    category = kind;
+    scope = id;
+    $("cache-query").value = "";
+    $("cache-order").value = "bytes";
+    showInventory();
+  }
+  $("cache-title").focus();
 }
 
 function appendPage(list, items, renderItem, more, start = 0) {
@@ -469,6 +518,7 @@ function renderEntries() {
   $("entries").replaceChildren();
   $("no-entries").hidden = matches.length > 0;
   appendPage($("entries"), matches, cacheRow, $("more-entries"));
+  if (scope) $("entries").querySelector(".row")?.click();
 }
 
 function repositoryEntry(directory, name, detail, contents, group = "") {
@@ -489,8 +539,8 @@ function inventoryEntries(data) {
     });
   }
   if (category === "overlays") {
-    return Object.entries(data.worktrees).map(([id, tree]) =>
-      repositoryEntry(`worktrees/${id}/`, tree.name || "Unknown checkout", id, tree.files));
+    return Object.entries(data.worktrees).filter(([id]) => !scope || id === scope).map(([id, tree]) =>
+      repositoryEntry(`worktrees/${id}/`, worktreeName(tree), id, tree.files));
   }
   return data.entries.map(item => {
     const [group, module, plugin, name, ...execution] = item.id.split(":");
@@ -500,13 +550,17 @@ function inventoryEntries(data) {
   });
 }
 
+function markSelection() {
+  for (const row of $("breakdown").querySelectorAll("button[data-kind]")) {
+    row.setAttribute("aria-pressed", row.dataset.kind === category && (row.dataset.id || "") === scope);
+  }
+}
+
 function showInventory() {
   const view = categories[category];
-  for (const row of $("breakdown").querySelectorAll("button")) {
-    row.setAttribute("aria-pressed", row.dataset.kind === category);
-  }
-  $("cache-title").textContent = view.title;
-  $("cache-note").textContent = view.note;
+  markSelection();
+  $("cache-title").textContent = scope ? worktreeName(inventory.worktrees[scope]) : view.title;
+  $("cache-note").textContent = scope ? view.scoped : view.note;
   $("entry-label").textContent = view.label;
   $("name-label").textContent = view.name;
   $("detail-label").textContent = view.detail;
@@ -524,6 +578,7 @@ function showInventory() {
 
 function renderCache(data) {
   inventory = data;
+  if (scope && !data.worktrees[scope]) scope = "";
   renderStorage(data);
   showInventory();
   if (data.skipped) {
