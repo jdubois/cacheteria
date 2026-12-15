@@ -93,9 +93,11 @@ checkout's absolute paths. For declared sibling roots under the Maven root,
 `compiler-siblings-v1` keys ordered checkout-relative root names alongside
 the existing ordered source content. `compiler_sibling` state stores an
 input relative to the Maven root. Java checks that it exists under a current
-declared sibling before staged publication. Replay uses the consumer's
-literal source root, including `../` when present, because Maven compares
-filenames without canonicalizing them. The record is never an output. Inputs
+declared sibling before staged publication. Root checks and ancestor
+`lombok.config` discovery use canonical paths. Compiler tracking keeps Maven's
+literal module path and declared sibling root, including `../` when present,
+because Maven compares filenames without canonicalizing them. The record
+is never an output. Inputs
 outside the checkout, pre-existing execution status or missing compiler
 tracking files prevent reuse.
 JAR goals bypass caching if path normalization would change an evaluated

@@ -103,9 +103,10 @@ From the Maven project root (the reactor root for a multi-module build):
 "$CACHETERIA_BIN" doctor
 ```
 
-`init` creates `.mvn/extensions.xml` with the matching version. It never
-overwrites an existing file. [Doctor](docs/README.md#check-your-setup)
-checks the setup without building your project.
+`init` creates `.mvn/extensions.xml` with the matching version. If the
+file already exists, it checks the configuration without overwriting it.
+[Doctor](docs/README.md#check-your-setup) checks your setup without running
+a build. If you use the Maven Wrapper, check its version with `./mvnw --version`.
 
 <details>
 <summary>Manual setup for Docker, older releases or an existing extensions.xml</summary>

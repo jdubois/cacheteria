@@ -55,11 +55,19 @@ fn project_root() -> Result<PathBuf> {
         cwd.join("pom.xml").is_file(),
         "run this command in a Maven project containing pom.xml"
     );
-    Ok(cwd
-        .ancestors()
-        .find(|p| p.join(".mvn").is_dir())
-        .unwrap_or(&cwd)
-        .to_owned())
+    let mut root = cwd.as_path();
+    for dir in cwd.ancestors() {
+        if dir.join(".mvn").is_dir() {
+            return Ok(dir.to_owned());
+        }
+        if dir.join("pom.xml").is_file() {
+            root = dir;
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    Ok(root.to_owned())
 }
 
 pub fn init() -> Result<()> {
@@ -135,8 +143,13 @@ fn settings(root: &Path) -> Result<HashMap<String, String>> {
 
 // These commands have small, fixed outputs. Bound hangs and never print command stderr.
 fn probe(program: &str, args: &[&str]) -> Result<String> {
+    // Keep Maven's launcher from loading the project's .mvn/jvm.config for a version probe.
     let mut child = Command::new(program)
         .args(args)
+        .current_dir(env::temp_dir())
+        .env_remove("MAVEN_BASEDIR")
+        .env_remove("MAVEN_PROJECTBASEDIR")
+        .env_remove("MAVEN_ARGS")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -155,9 +168,22 @@ fn probe(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn maven() -> Result<()> {
+fn maven(project: &Path) -> Result<()> {
     let mvn = if cfg!(windows) { "mvn.cmd" } else { "mvn" };
-    let output = probe(mvn, &["--version"])?;
+    let wrapper = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
+    let output = match probe(mvn, &["--version"]) {
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == ErrorKind::NotFound)
+                && project.join(wrapper).is_file() =>
+        {
+            println!(
+                "Info  No Maven on PATH. Check the project's Maven and Java versions with ./{wrapper} --version."
+            );
+            return Ok(());
+        }
+        result => result?,
+    };
     let maven = output
         .lines()
         .find_map(|l| l.split_once("Apache Maven "))
@@ -168,7 +194,7 @@ fn maven() -> Result<()> {
         .find_map(|l| l.split_once("Java version: "))
         .and_then(|(_, tail)| tail.split(',').next())
         .context("unknown Java version")?;
-    println!("Maven {maven} | Java {java}");
+    println!("Maven {maven} | Java {java} (mvn on PATH)");
     let major = java
         .split(['.', '-'])
         .next()
@@ -176,6 +202,31 @@ fn maven() -> Result<()> {
         .parse::<u32>()?;
     ensure!(major >= 17, "Maven needs Java 17 or newer for Cacheteria");
     Ok(())
+}
+
+fn repository_override(props: &HashMap<String, String>) -> Result<bool> {
+    if ["MAVEN_OPTS", "MAVEN_ARGS"]
+        .iter()
+        .any(|name| env::var(name).is_ok_and(|value| value.contains("-Dmaven.repo.local")))
+    {
+        return Ok(true);
+    }
+    if props.contains_key("maven.repo.local") {
+        return Ok(false);
+    }
+    let Some(home) = env::home_dir() else {
+        return Ok(false);
+    };
+    let xml = match fs::read_to_string(home.join(".m2/settings.xml")) {
+        Ok(xml) => xml,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).context("cannot check Maven repository settings"),
+    };
+    let doc = Document::parse(&xml).context("cannot parse Maven repository settings")?;
+    Ok(doc
+        .root_element()
+        .children()
+        .any(|n| n.tag_name().name() == "localRepository"))
 }
 
 fn extension_check(project: &Path, props: &HashMap<String, String>) -> Result<()> {
@@ -212,6 +263,10 @@ fn extension_check(project: &Path, props: &HashMap<String, String>) -> Result<()
             .by_name("io/github/jdubois/cacheteria/maven/CacheteriaEventSpy.class")
             .context("extension JAR missing CacheteriaEventSpy")?;
         println!("OK  Extension JAR found in the local repository");
+    } else if repository_override(props)? {
+        println!(
+            "WARN  Extension JAR not found in the checked repository. Confirm Maven's effective repository in your settings and environment."
+        );
     } else if VERSION.ends_with("-SNAPSHOT") {
         bail!(
             "snapshot JAR not found in the checked repository; install the extension there or check Maven settings"
@@ -266,7 +321,7 @@ pub fn doctor(dir: Option<PathBuf>) -> Result<()> {
             println!("ERROR  {name}: {e:#}");
         }
     };
-    check("mvn --version", maven());
+    check("mvn --version", maven(&project));
     check("Maven extension", extension_check(&project, &props));
     let executable = env::current_exe()?.canonicalize()?;
     let bin = props

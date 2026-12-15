@@ -215,6 +215,23 @@ class CacheteriaClientTest {
     }
 
     @Test
+    @EnabledOnOs({OS.LINUX, OS.MAC})
+    void moduleInputsKeepMavensSymlinkedBasedir(@TempDir Path temp) throws Exception {
+        Path root = temp.toRealPath();
+        Path real = Files.createDirectory(root.resolve("real"));
+        Path module = Files.createSymbolicLink(root.resolve("app"), real);
+        Path sources = Files.createDirectories(module.resolve("src/main/java"));
+        Path input = Files.writeString(sources.resolve("App.java"), "class App {}");
+        var inputs = CompilerInputs.resolve(root, module, List.of(sources.toFile()), new StringBuilder());
+        assertEquals("compiler_input:src/main/java/App.java", inputs.capture(input));
+        Path external = Files.createDirectory(root.resolve("external"));
+        Path alias = Files.createSymbolicLink(module.resolve("alias"), external);
+        assertThrows(
+                IllegalStateException.class,
+                () -> CompilerInputs.resolve(root, module, List.of(alias.toFile()), new StringBuilder()));
+    }
+
+    @Test
     void siblingStatusOnlyAcceptsFilesInDeclaredCheckoutRoots(@TempDir Path temp) throws Exception {
         var root = Files.createDirectory(temp.resolve("checkout")).toRealPath();
         var module = Files.createDirectory(root.resolve("app"));

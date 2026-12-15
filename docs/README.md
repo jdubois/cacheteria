@@ -187,9 +187,12 @@ POM in the XML. Do not mix `edge` with a versioned release.
 
 Run `"$CACHETERIA_BIN" init` in the Maven root containing `pom.xml`.
 It creates `.mvn/extensions.xml` using the engine version and does nothing
-if already configured. If other extensions are present, it prints the
-element to add manually. It never changes an existing file, installs a JAR
-or edits a POM. For older binaries use the [manual XML](../README.md#2-enable-it-in-your-project).
+if already configured. If you run it in a module, it looks for the nearest
+`.mvn` directory or, without one, the outermost POM up to the Git root.
+It points you to that directory instead of creating a nested Maven root.
+If the XML already lists other extensions, `init` prints the element to add
+manually. It never overwrites an existing file, installs a JAR or edits a POM.
+For older binaries use the [manual XML](../README.md#2-enable-it-in-your-project).
 Commit this file only after the extension is available
 to everyone. Maven resolves published releases from Maven Central, but
 each developer and CI job still needs the matching engine.
@@ -197,7 +200,7 @@ each developer and CI job still needs the matching engine.
 **Maven resolves the extension at startup**, even when caching is disabled.
 A missing Java extension stops Maven. A missing engine produces a warning
 and Maven proceeds without caching or repository isolation if no shared
-engine is available. There is no Maven `setup` or `init` goal.
+engine is available. `init` is a Cacheteria command, not a Maven goal.
 
 ```sh
 mvn clean verify
@@ -214,23 +217,28 @@ XML entry to stop loading the extension entirely.
 ## Check your setup
 
 Run `"$CACHETERIA_BIN" doctor` from a Maven project or module. It checks
-`mvn --version`, the JDK Maven uses, the declared extension version and
-local JAR, the engine Maven would select, and the shared instance for
-the store. It probes `docker info` and summarizes bypasses and unsaved
-goals from the last `target/cacheteria-analysis.json` when present. That
-report may be older than the current checkout. Generate a fresh one with
-`mvn -Dcacheteria.analyze=true verify`.
+the extension declaration and local JAR, the engine path, the shared
+instance for the selected store and Docker availability. It runs
+`mvn --version` outside the project, so the Maven and Java versions are
+those of `mvn` on `PATH`, not necessarily your build. Doctor never runs
+the project wrapper. In a trusted wrapper-only project, check it separately
+with `./mvnw --version`.
+
+If `target/cacheteria-analysis.json` exists in the module or root, Doctor
+shows up to five of the slowest bypassed or unsaved goals. The report may
+be stale. Refresh it with `mvn -Dcacheteria.analyze=true verify`.
 
 Doctor doesn't run a build, download extensions, start a daemon or print
 the dashboard token. A missing optional daemon or Docker engine isn't a
 setup failure. Errors such as a mismatched extension or missing local
 snapshot return a nonzero exit status. A release can resolve on first use.
 
-The checks use `mvn` on `PATH`, not a wrapper, and inspect simple `-D`
-settings in `.mvn/jvm.config` and `.mvn/maven.config`. They don't evaluate
-profiles, custom Maven settings, shell aliases or flags from a future
-command. Use `--dir` to inspect a particular store. Equal version numbers
-can't distinguish different builds of the same snapshot.
+Doctor reads simple `-D` options in `.mvn/jvm.config` and `.mvn/maven.config`.
+If the JAR isn't found and `~/.m2/settings.xml`, `MAVEN_ARGS` or `MAVEN_OPTS`
+suggest a different local repository, Doctor warns rather than reporting
+a missing snapshot as an error. It doesn't evaluate Maven profiles or
+resolve the full effective settings. Use `--dir` to inspect a particular
+store. Equal version numbers can't distinguish builds of the same snapshot.
 
 ## Why am I not seeing hits?
 

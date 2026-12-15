@@ -38,7 +38,8 @@ record CompilerInputs(Path reactor, Path module, List<Path> siblings) {
                     .append(CacheteriaMojosExecutionStrategy.text(
                             "compiler-siblings-v1", CacheteriaClient.strings(names)));
         }
-        return new CompilerInputs(root, base, siblings);
+        // Maven writes module-local inputs using its literal basedir, even through a symlink.
+        return new CompilerInputs(root, module.toAbsolutePath().normalize(), siblings);
     }
 
     String capture(Path input) throws IOException {

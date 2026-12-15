@@ -28,7 +28,8 @@ Java compiler goals can use additional source roots in sibling directories
 under the Maven project root, including those registered by `build-helper`.
 Declare them before compilation. Cacheteria fingerprints the roots and
 rebuilds Maven's input list for the current checkout. Source directories
-outside that checkout and outputs outside the module are not supported.
+outside that checkout, symlinks to sibling source roots and outputs outside
+the module are not supported.
 
 ### Verification checks
 

@@ -571,12 +571,11 @@ enum Rule {
             for (String r : roots) {
                 files.add(ConfigNormalizer.alignToBase(new File(r), p.getBasedir()));
             }
-            Path root =
-                    Path.of(ConfigNormalizer.rootDir(session)).toAbsolutePath().normalize();
-            Path module = p.getBasedir().toPath().toAbsolutePath().normalize();
+            Path root = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
+            Path module = Path.of(ConfigNormalizer.canonical(p.getBasedir()));
             for (File source : List.copyOf(files)) {
-                Path dir = source.toPath().toAbsolutePath().normalize();
-                if (dir.startsWith(root) && !dir.startsWith(module) && source.isDirectory()) {
+                Path dir = Path.of(ConfigNormalizer.canonical(source));
+                if (dir.startsWith(root) && !dir.startsWith(module) && !dir.equals(root) && source.isDirectory()) {
                     files.addAll(lombokConfigs(root, dir.getParent()));
                 }
             }
