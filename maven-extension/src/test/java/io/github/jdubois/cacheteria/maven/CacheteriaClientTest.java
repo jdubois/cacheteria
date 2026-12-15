@@ -2,6 +2,7 @@ package io.github.jdubois.cacheteria.maven;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -122,7 +123,7 @@ class CacheteriaClientTest {
         assertTrue(TestPolicy.freshReason(session, mojo).contains("cacheteria.tests"));
 
         request.getUserProperties().remove("cacheteria.tests");
-        assertFalse(TestPolicy.appendInputs(new StringBuilder(), session, mojo));
+        assertNull(TestPolicy.appendInputs(new StringBuilder(), session, mojo));
         assertFalse(request.getData().containsKey(DockerProbe.class.getName()));
         project.getProperties().setProperty("cacheteria.testcontainers", "strict");
         project.setArtifacts(Set.of(new DefaultArtifact(
@@ -181,35 +182,43 @@ class CacheteriaClientTest {
         String key = DockerProbe.class.getName();
         request.getData().put(key, new DockerProbe("private-daemon-A", null));
         var first = new StringBuilder();
-        assertTrue(TestPolicy.appendInputs(first, session, mojo));
+        assertNotNull(TestPolicy.appendInputs(first, session, mojo));
         assertFalse(first.toString().contains("private-daemon"));
+        String scoped = "cacheteria.expectedSkips.surefire.unit";
+        project.getProperties().setProperty(scoped, "demo.Test#optional=private reason");
+        var declared = new StringBuilder();
+        assertNotNull(TestPolicy.appendInputs(declared, session, mojo));
+        assertFalse(declared.toString().contains("private reason"));
+        assertFalse(first.toString().contentEquals(declared));
+        project.getProperties().remove(scoped);
         request.getData().put(key, new DockerProbe("private-daemon-B", null));
         var second = new StringBuilder();
-        assertTrue(TestPolicy.appendInputs(second, session, mojo));
+        assertNotNull(TestPolicy.appendInputs(second, session, mojo));
         assertFalse(first.toString().contentEquals(second));
         request.getData().put(key, new DockerProbe(null, "Docker unavailable"));
         assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, mojo));
         project.getProperties().setProperty("cacheteria.testcontainers", "off");
         var off = new StringBuilder();
-        assertFalse(TestPolicy.appendInputs(off, session, mojo));
+        assertNull(TestPolicy.appendInputs(off, session, mojo));
         assertFalse(first.toString().contentEquals(off));
     }
 
     @Test
     void autoRequiresFreshCompleteReportsAndNoSkippedTests(@TempDir Path dir) throws Exception {
-        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.SUREFIRE));
+        var reports = TestReports.parse("");
+        assertThrows(IllegalStateException.class, () -> reports.validate(dir, Map.of(), Rule.SUREFIRE));
         String success = """
                 <testsuite tests="1" skipped="0" errors="0" failures="0"><testcase/></testsuite>
                 """;
         Path report = Files.writeString(dir.resolve("TEST-unit.xml"), success);
-        TestReports.validate(dir, Map.of(), Rule.SUREFIRE);
+        reports.validate(dir, Map.of(), Rule.SUREFIRE);
         var stale = TestReports.snapshot(dir);
-        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, stale, Rule.SUREFIRE));
+        assertThrows(IllegalStateException.class, () -> reports.validate(dir, stale, Rule.SUREFIRE));
         Files.writeString(dir.resolve("failsafe-summary.xml"), """
                 <failsafe-summary timeout="false"><completed>2</completed><errors>0</errors>
                 <failures>0</failures><skipped>1</skipped></failsafe-summary>
                 """);
-        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.FAILSAFE));
+        assertThrows(IllegalStateException.class, () -> reports.validate(dir, Map.of(), Rule.FAILSAFE));
         for (String invalid : List.of(
                 success.replace("skipped=\"0\"", "skipped=\"1\""),
                 success.replace("<testcase/>", "<testcase><skipped/></testcase>"),
@@ -217,7 +226,48 @@ class CacheteriaClientTest {
                 success.replace("<testcase/>", ""),
                 "<testsuite/>")) {
             Files.writeString(report, invalid);
-            assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.SUREFIRE));
+            assertThrows(IllegalStateException.class, () -> reports.validate(dir, Map.of(), Rule.SUREFIRE));
+        }
+    }
+
+    @Test
+    void expectedSkipsMatchBothTestAndReasonAndRequireAnExecutedTest(@TempDir Path dir) throws Exception {
+        var reports = TestReports.parse("""
+                demo.Sample#benchmark=System property [benchmark] does not exist
+                demo.Sample#optional=Assumption failed: optional feature
+                """);
+        String suite = """
+                <testsuite tests="3" skipped="2" failures="0" errors="0">
+                  <testcase classname="demo.Sample" name="always"/>
+                  <testcase classname="demo.Sample" name="benchmark">
+                    <skipped message="System property [benchmark] does not exist"/>
+                  </testcase>
+                  <testcase classname="demo.Sample" name="optional">
+                    <skipped type="org.opentest4j.TestAbortedException">org.opentest4j.TestAbortedException: Assumption failed: optional feature
+                \tat demo.Sample.optional(Sample.java:23)</skipped>
+                  </testcase>
+                </testsuite>
+                """;
+        Path xml = Files.writeString(dir.resolve("TEST-demo.Sample.xml"), suite);
+        Files.writeString(dir.resolve("failsafe-summary.xml"), """
+                <failsafe-summary timeout="false"><completed>3</completed><errors>0</errors>
+                <failures>0</failures><skipped>2</skipped></failsafe-summary>
+                """);
+        reports.validate(dir, Map.of(), Rule.SUREFIRE);
+        reports.validate(dir, Map.of(), Rule.FAILSAFE);
+        for (String invalid : List.of(
+                suite.replace("optional feature", "Docker unavailable"),
+                suite.replace("optional feature", "optional feature\nDocker unavailable"),
+                suite.replace("name=\"benchmark\"", "name=\"other\""),
+                suite.replace("demo.Sample", "demo.Other"),
+                suite.replace("skipped=\"2\"", "skipped=\"1\""),
+                suite.replace("tests=\"3\"", "tests=\"2\"")
+                        .replace("<testcase classname=\"demo.Sample\" name=\"always\"/>", ""))) {
+            Files.writeString(xml, invalid);
+            assertThrows(IllegalStateException.class, () -> reports.validate(dir, Map.of(), Rule.SUREFIRE));
+        }
+        for (String invalid : List.of("Test#*=anything", "Test#test=", "Test#test", "Test#test=a\nTest#test=b")) {
+            assertThrows(IllegalStateException.class, () -> TestReports.parse(invalid));
         }
     }
 

@@ -71,8 +71,10 @@ always bypasses and `off` uses ordinary test caching, both without probing. The
 
 Auto validates `TEST-*.xml` before save and again in staging before publishing
 a hit. It requires at least one executed test, consistent test counts, no
-skips, errors, failures or flakes, and a successful zero-skip summary for
-Failsafe. On non-clean runs, an unchanged XML modification time prevents
+unexpected skips, errors, failures or flakes, and a successful Failsafe
+summary with matching completed and skipped counts. Each reported skip
+must consume a distinct [declaration](reference.md#expected-skips) matching
+both its test identifier and reason. On non-clean runs, an unchanged XML modification time prevents
 stale evidence from qualifying a save. A rejected result leaves Maven's
 verdict intact. These checks apply to the entire execution, including JaCoCo.
 
@@ -161,6 +163,10 @@ and values for `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`,
 `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and `TESTCONTAINERS_*`. Only the
 digest goes to the engine. This is a snapshot, not a check of image contents,
 configuration file contents, forked JVM connectivity or service readiness.
+When the effective `cacheteria.expectedSkips` list is nonempty, `auto`
+also keys the SHA-256 digest of that declaration as
+`testcontainers-expected-skips-v1`. Adding, changing or removing an exception
+therefore cannot reuse a result from a different policy.
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:

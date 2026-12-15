@@ -105,10 +105,12 @@ build has reported settings yet. **Reset** clears the draft only.
 
 In **Settings → Testcontainers**, **Inherit** keeps any project policy.
 Choosing **Auto** explicitly requests the default, `-Dcacheteria.testcontainers=auto`.
-Cacheteria checks Docker once per build and can reuse passing results with
-no skipped tests when the Docker fingerprint and other inputs match. Expand
+Cacheteria checks Docker once per build and can reuse passing results when
+the Docker fingerprint and other inputs match. Expand
 a test goal to distinguish **Bypass** (for example, Docker was unavailable)
-from **Unsaved** (for example, a test was skipped).
+from **Unsaved** (for example, an unexpected skip). To allow a known skip,
+[declare the exact test and reason](reference.md#expected-skips) in Maven.
+The dashboard doesn't edit these declarations.
 
 Choose **Strict** to run tests fresh in [Testcontainers modules](reference.md#testcontainers),
 especially when images or external services can change. **Off** removes the

@@ -60,8 +60,9 @@ adds space.
 > For a fully uncached release check, use `mvn -Dcacheteria.enabled=false clean verify`.
 
 For [Testcontainers](docs/reference.md#testcontainers), the default **Auto**
-mode checks Docker once per build. It can reuse a passing suite with no
-skipped tests when the Docker fingerprint and other inputs match. If Docker
+mode checks Docker once per build. It can reuse a passing suite when the
+Docker fingerprint and other inputs match. Skips prevent reuse unless
+you [declare the exact test and reason](docs/reference.md#expected-skips). If Docker
 is unavailable, Maven runs the tests normally and Cacheteria saves no results.
 The check doesn't track image contents or live services. Use
 `-Dcacheteria.testcontainers=strict` to always run tests in those modules.

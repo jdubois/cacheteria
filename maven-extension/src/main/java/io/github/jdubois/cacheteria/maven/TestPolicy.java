@@ -30,13 +30,6 @@ final class TestPolicy {
                 session, "cacheteria.failsafe", CacheteriaClient.prop(session, "cacheteria.extended", "false")));
     }
 
-    private static String containerMode(MavenSession session, MojoExecution mojo) {
-        String plugin = Rule.of(mojo) == Rule.FAILSAFE ? "failsafe" : "surefire";
-        return CacheSetting.containerMode(
-                        session, session.getCurrentProject(), String.valueOf(mojo.getExecutionId()), plugin)
-                .value();
-    }
-
     static String freshReason(MavenSession session, MojoExecution mojo) {
         if (!Boolean.parseBoolean(setting(session, "cacheteria.tests", "true"))) {
             return "Test result caching disabled by cacheteria.tests";
@@ -48,21 +41,37 @@ final class TestPolicy {
         return null;
     }
 
-    /** Returns whether the test reports must pass the auto-mode checks. */
-    static boolean appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
+    /** Returns the report policy for Testcontainers auto mode, or null for ordinary test caching. */
+    static TestReports appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
             throws NoSuchAlgorithmException {
         var project = session.getCurrentProject();
-        String mode = containerMode(session, mojo);
+        String plugin = Rule.of(mojo) == Rule.FAILSAFE ? "failsafe" : "surefire";
+        String execution = String.valueOf(mojo.getExecutionId());
+        String mode =
+                CacheSetting.containerMode(session, project, execution, plugin).value();
         if (!CacheSetting.CONTAINER_MODES.contains(mode)) {
             throw new IllegalStateException("Unknown cacheteria.testcontainers mode");
         }
-        boolean auto = false;
+        TestReports reports = null;
         if (project.getArtifacts().stream().anyMatch(a -> "org.testcontainers".equals(a.getGroupId()))) {
             if ("strict".equals(mode)) {
                 throw new IllegalStateException("Testcontainers strict mode requires fresh tests");
             }
-            auto = "auto".equals(mode);
-            if (auto) {
+            if ("auto".equals(mode)) {
+                String key = "cacheteria.expectedSkips";
+                String declarations = CacheSetting.resolve(
+                                session,
+                                project,
+                                key,
+                                key + "." + plugin + "." + execution,
+                                new CacheSetting("", "Default"))
+                        .value();
+                reports = TestReports.parse(declarations);
+                if (!declarations.isBlank()) {
+                    components
+                            .append(',')
+                            .append(text("testcontainers-expected-skips-v1", digest(List.of(declarations))));
+                }
                 components
                         .append(',')
                         .append(text("testcontainers-docker-v1", DockerProbe.fingerprint(session.getRequest())));
@@ -88,7 +97,7 @@ final class TestPolicy {
                     setting(session, "cacheteria.testEnv" + scope, null),
                     System.getenv());
         }
-        return auto;
+        return reports;
     }
 
     static void appendInputs(

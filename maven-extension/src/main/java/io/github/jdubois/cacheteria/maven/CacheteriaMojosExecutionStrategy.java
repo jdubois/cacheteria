@@ -188,7 +188,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
         TestAgents coverage = null;
-        Path autoReports = null;
+        TestReports autoReports = null;
         Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
         long snapshot;
@@ -216,9 +216,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v3"));
             if (rule.isTestExecution()) {
-                if (TestPolicy.appendInputs(components, session, m)) {
-                    autoReports = outs.get(0).toPath();
-                }
+                autoReports = TestPolicy.appendInputs(components, session, m);
                 TestAgents agents = TestAgents.resolve(m, session, p);
                 if (agents.coverage() != null) {
                     coverage = agents;
@@ -335,8 +333,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
                     if (autoReports != null) {
-                        Path reports = stage.directory.resolve(toModuleRelative(Path.of(base), autoReports));
-                        TestReports.validate(reports, Map.of(), rule);
+                        Path reports = stage.directory.resolve(
+                                toModuleRelative(Path.of(base), outs.get(0).toPath()));
+                        autoReports.validate(reports, Map.of(), rule);
                     }
                     if (coverage != null) {
                         coverage.validate(stage.directory);
@@ -370,7 +369,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 Files.deleteIfExists(outs.get(0).toPath());
             }
             if (autoReports != null) {
-                previousReports = TestReports.snapshot(autoReports);
+                previousReports = TestReports.snapshot(outs.get(0).toPath());
             }
             snapshot = client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
         } catch (Exception e) {
@@ -409,7 +408,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 coverage.validate(Path.of(base));
             }
             if (autoReports != null) {
-                TestReports.validate(autoReports, previousReports, rule);
+                autoReports.validate(outs.get(0).toPath(), previousReports, rule);
             } else if (rule.extended()) {
                 Extended.validate(rule, p, outs);
             }

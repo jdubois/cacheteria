@@ -426,7 +426,7 @@ cat > "$W/core/src/test/java/demo/core/ExternalInputTest.java" <<'EOF'
 package demo.core;
 class ExternalInputTest {
     @org.junit.jupiter.api.Test void check() {
-        org.junit.jupiter.api.Assumptions.assumeFalse(new java.io.File("skip-container").exists());
+        org.junit.jupiter.api.Assumptions.assumeFalse(new java.io.File("skip-container").exists(), "optional feature");
         org.junit.jupiter.api.Assertions.assertFalse(new java.io.File("offline").exists(), "service offline");
     }
 }
@@ -474,7 +474,17 @@ for suite in surefire failsafe; do
 done
 touch "$W/core/skip-container"
 PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "changed Docker engine invalidates both suites" "${auto[@]}"
-grep -Fq 'zero skipped tests' "$W.build.log"
+grep -Fq 'unexpected skip' "$W.build.log"
+expected='-Dcacheteria.expectedSkips.surefire.default-test=demo.core.ExternalInputTest#check=Assumption failed: optional feature'
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "declared unit skip is eligible" "${auto[@]}" "$expected"
+grep -Fq 'MISS core surefire:test' "$W.build.log"
+cp "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml" "$WORK/skipped.xml"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 4 "declared skip restores only the unit suite" "${auto[@]}" "$expected"
+grep -Fq 'HIT  core surefire:test' "$W.build.log"
+grep -Fq 'could not store core failsafe:integration-test' "$W.build.log"
+cmp "$WORK/skipped.xml" "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "a different skip reason invalidates reuse" "${auto[@]}" "$expected changed"
+grep -Fq 'could not store core surefire:test' "$W.build.log"
 rm "$W/core/skip-container"
 PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "skipped tests were not saved" "${auto[@]}"
 grep -Fq 'skipped="0"' "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml"

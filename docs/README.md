@@ -72,7 +72,7 @@ hit puts real files back where the plugin would have written them:
 
 Modules with [Testcontainers dependencies](reference.md#testcontainers)
 default to `auto`: reuse requires a matching Docker fingerprint and a
-successful execution with no reported skips. To run fresh tests, use
+successful execution with no [unexpected skips](reference.md#expected-skips). To run fresh tests, use
 `-Dcacheteria.testcontainers=strict` for those modules or
 `-Dcacheteria.tests=false` for all modules. Neither disables compilation
 caching. Integration tests still require the [Failsafe opt-in](reference.md#optional-goals).

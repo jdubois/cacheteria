@@ -298,10 +298,13 @@ final class Extended {
         return factory.newDocumentBuilder();
     }
 
+    record TestCounts(int completed, int skipped) {}
+
     // integration-test defers failure to verify, so runner.run() returning is not evidence of success.
-    static int checkSummary(File file) throws Exception {
+    static TestCounts checkSummary(File file) throws Exception {
         Element root = reportReader().parse(file).getDocumentElement();
         var messages = root.getElementsByTagName("failureMessage");
+        int completed = count(root, "completed");
         int skipped = count(root, "skipped");
         require(
                 "failsafe-summary".equals(root.getTagName())
@@ -310,13 +313,13 @@ final class Extended {
                         && count(root, "errors") == 0
                         && count(root, "failures") == 0
                         && (root.getElementsByTagName("flakes").getLength() == 0 || count(root, "flakes") == 0)
-                        && count(root, "completed") > skipped
+                        && completed > skipped
                         && (messages.getLength() == 0
                                 || (messages.getLength() == 1
                                         && "true".equals(((Element) messages.item(0)).getAttribute("xsi:nil"))
                                         && messages.item(0).getTextContent().isBlank())),
                 "Failsafe summary does not establish success");
-        return skipped;
+        return new TestCounts(completed, skipped);
     }
 
     private static int count(Element root, String field) {

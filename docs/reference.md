@@ -106,9 +106,9 @@ not compilation or packaging. Failsafe caching still requires [opt-in](#optional
 
 | `cacheteria.testcontainers` | When can Cacheteria reuse results? |
 |---|---|
-| `auto` (default) | Docker responds, its fingerprint and other inputs match, and the saved run passed with no reported skips. |
+| `auto` (default) | Docker responds, its fingerprint and other inputs match, and the saved run passed with no [unexpected skips](#expected-skips). |
 | `strict` | Never. Maven runs the goal normally, with no test cache lookup or save. Use this for live services or mutable images. |
-| `off` | Apply the usual test cache rules without checking Docker or requiring zero skips. Use only for self-contained suites. |
+| `off` | Apply the usual test cache rules without checking Docker or skipped tests. Use only for self-contained suites. |
 
 **Auto** runs `docker info` once, on the first eligible Testcontainers goal
 of the Maven invocation. If the CLI is missing, fails, returns incomplete
@@ -123,8 +123,9 @@ The CLI and forked test JVM may use different endpoints. A hit won't detect
 a change during the build or prove that tests would still pass. Pin images
 by digest and use `strict` when those assumptions don't hold.
 
-Auto needs fresh `TEST-*.xml` reports showing that tests ran. **One skipped
-test, even an unrelated disabled test, prevents saving the whole execution.**
+Auto needs fresh `TEST-*.xml` reports showing that at least one test ran.
+**One unexpected skip prevents saving the whole execution.** You can
+[declare an intentional skip](#expected-skips) without disabling the Docker check.
 Missing, stale or invalid reports also prevent saving. Check Maven's
 `could not store` message or the dashboard's **Test caching by module**.
 Run `mvn clean verify` to discard stale reports.
@@ -174,6 +175,40 @@ uses the Docker CLI to inspect and pull missing images in the background.
 Use the same Docker endpoint and pinned references as your tests. Offline
 Maven and `cacheteria.enabled=false` disable prefetching. Testcontainers
 retains its normal pull policy.
+
+#### Expected skips
+
+If a mixed suite deliberately skips a benchmark or an inapplicable test,
+add one `classname#name=reason` line per test to the module's POM:
+
+```xml
+<properties>
+  <cacheteria.expectedSkips.surefire.default-test>
+    demo.BenchmarkTest#measure=System property [benchmark] does not exist
+    demo.ApiTest#optional=Assumption failed: optional feature
+  </cacheteria.expectedSkips.surefire.default-test>
+</properties>
+```
+
+Use `classname` and `name` from the report's `<testcase>` and the exact
+`message` from `<skipped>`. If JUnit reports `org.opentest4j.TestAbortedException`
+as text instead, copy the first line after the exception class and `: `,
+including `Assumption failed: ` but not the stack trace. Use single-line
+reasons only. No wildcards or duplicate test IDs.
+
+`cacheteria.expectedSkips` applies to all Auto executions. Append
+`.surefire.<id>` or `.failsafe.<id>` to replace that list for one execution,
+using the same precedence as `cacheteria.testcontainers`. The default is empty.
+The list doesn't skip tests or require them to skip. It allows each listed
+skip once, only for that reason. A different reason, an unlisted skip or
+an entirely skipped execution prevents saving. Changing the list changes
+the cache key. `strict` and `off` ignore the list.
+
+**Only declare skips determined by tracked inputs.** A hit restores reports
+without reevaluating JUnit conditions. For instance, pass `-Dbenchmark=true`
+to Maven to change the test key when enabling the benchmark. Declare other
+[inputs](#fresh-tests-and-declared-inputs) as needed. Never allow a skip due
+to unavailable Docker, a live service or another untracked condition.
 
 ### JaCoCo coverage
 
@@ -241,6 +276,7 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.testInputs` / `-Dcacheteria.testEnv` | Unset | Declare extra files, directories or environment variables for test results. |
 | `-Dcacheteria.testcontainers=strict` | `auto` | Choose [Testcontainers](#testcontainers) reuse: `auto`, `strict` or `off`. |
 | `-Dcacheteria.testcontainers.surefire.<id>` / `-Dcacheteria.testcontainers.failsafe.<id>` | Inherited | Set `auto`, `strict` or `off` for one plugin execution. |
+| `-Dcacheteria.expectedSkips` | Empty | Allow [exact test and reason pairs](#expected-skips) in Auto. Optionally scope to `.surefire.<id>` or `.failsafe.<id>`. |
 | `-Dcacheteria.prefetchImages` | Unset | Prefetch explicitly pinned Docker images. |
 | `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
 | `-Dcacheteria.failsafe` | `cacheteria.extended` | Enable or disable Failsafe caching independently of Quarkus. |

@@ -645,7 +645,7 @@ const switches = {
   daemon: ["Shared engine", "Connect to a running instance when available."],
   extended: ["Extended rules", "Allow eligible Quarkus fast JARs and Failsafe integration tests."],
   failsafe: ["Failsafe", "Override the extended rule for integration tests. Verify always runs."],
-  testcontainers: ["Testcontainers", "Auto (default) reuses passing results only when Docker is reachable, its fingerprint matches and no tests were skipped. Strict always runs these tests. Off removes these checks."]
+  testcontainers: ["Testcontainers", "Auto (default) requires a matching Docker fingerprint and passing tests. Skips block reuse unless the test and reason match cacheteria.expectedSkips. Strict runs tests fresh. Off removes these checks."]
 };
 const values = { true: "On", false: "Off", auto: "Auto", strict: "Strict", off: "Off", invalid: "Invalid" };
 
