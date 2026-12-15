@@ -43,17 +43,23 @@ also be worth reusing, especially in a new checkout with no local classes.
 You don't need worktrees: a single-module project can benefit from repeated
 clean builds, but a code change can invalidate its entire test suite.
 
-![BootUI: 93.5% less build time and 95.7% less CPU time on repeat clean tests. Two isolated worktrees used 24.6% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
+In our [Spring Boot benchmarks](docs/performance.md#spring-boot-builds),
+Spring Petclinic's `clean verify` took **7.7 seconds instead of 45.5** with a
+warm cache. On BootUI's Spring sample, a repeat `mvn package` took
+**4.5 seconds instead of 98.5**. Both builds restored test reports rather
+than rerunning tests. BootUI reported 403 cases, including three
+[declared skips](docs/reference.md#expected-skips).
 
-In our [BootUI CLI study](docs/performance.md#bootui-cli), a repeat `clean test`
+The first build can be slower. Changing one test in the Spring sample
+invalidated the whole test suite and brought `mvn package` back to 94.4 seconds.
+
+In a separate [BootUI CLI study](docs/performance.md#bootui-cli), a repeat `clean test`
 took **7.30 seconds instead of 112.97**. Most tests belonged to the shared engine.
 Two [simulated agents](docs/performance.md#working-in-parallel) editing the
 CLI finished in **34 seconds instead of 178**. Changing the engine itself
 saved **19 seconds** because both test suites had to run.
 
-Filling an empty cache was slower in all [seven benchmarks](docs/performance.md).
-Even with a warm cache, Spring Petclinic took about **43 seconds either
-way**: that benchmark used the previous strict Testcontainers default.
+![BootUI CLI: 93.5% less build time and 95.7% less CPU time on repeat clean tests. Two isolated worktrees used 24.6% less disk than with separate Maven repositories.](docs/images/bootui-savings.svg)
 
 The [disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees)
 compare two isolated repositories. If you already share one, the cache

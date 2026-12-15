@@ -1,17 +1,72 @@
 # Performance: build time, CPU and disk usage
 
-[Seven-project benchmark](#clean-builds-across-seven-projects) ·
-[BootUI study](#bootui-cli) · [Parallel builds](#working-in-parallel) ·
+[Spring Boot builds](#spring-boot-builds) · [Seven-project benchmark](#clean-builds-across-seven-projects) ·
+[BootUI CLI study](#bootui-cli) · [Parallel builds](#working-in-parallel) ·
 [Measure your project](#estimate-the-gain-for-your-project)
+
+## Spring Boot builds
+
+On 15 December 2026, both applications reused their executable Spring Boot
+JARs and **restored Surefire reports without rerunning tests**. The two
+experiments used different Maven commands and controls:
+
+| Workload (raw results) | Uncached | Warm | Goals reused |
+|---|---:|---:|---:|
+| [Spring Petclinic](../benchmarks/2026-12-15/petclinic.json) · `mvn clean verify` | 45.514 s | **7.729 s** | 6/16 |
+| [BootUI Spring sample](../benchmarks/2026-12-15/bootui-spring-package.json) · repeat `mvn package` | 98.512 s | **4.488 s** | 3/10 |
+
+Both ran on an Apple M1 Pro with Maven 3.10.3, Docker running, repository
+isolation off and Cacheteria
+[`26b9aae`](https://github.com/jdubois/cacheteria/commit/26b9aae678c00f0c8161093b0ed6ae03dd7f59a8).
+SHA-256 fingerprints of classes, normalized JAR contents and Surefire
+outcomes matched the corresponding uncached builds.
+
+### Spring Petclinic
+
+The [pinned Petclinic project](https://github.com/spring-projects/spring-petclinic/tree/1a87d2987d2cb7bd4247859db286b068cad1c40c)
+ran on JDK 25. The table compares the median of two runs with caching
+disabled against two with a warm shared engine. The extension was loaded
+in both modes. The first fill took 44.197 s. After a bytecode change, only
+one goal hit and the build took 52.354 s.
+
+**What changed since [14 December](#clean-builds-across-seven-projects)?**
+In a [separate comparison](../benchmarks/2026-12-15/petclinic-matched.json),
+we alternated the two revisions on the same machine, four warm runs each.
+Median time fell from **32.602 s to 5.843 s**. The earlier revision reused
+four goals but ran the tests and repackaged the JAR. The new revision
+reused both under [Testcontainers Auto](reference.md#testcontainers) and
+[Spring Boot main JAR support](reference.md#supported-goals).
+The cache occupied 195.76 MiB after the benchmark, including edits, versus
+[1.75 MiB in the earlier run](../benchmarks/2026-12-14/petclinic.json).
+
+### BootUI Spring sample
+
+This is the [Spring sample application](https://github.com/jdubois/boot-ui/tree/cfd156ae4ab4eb555d75d14abe9606fb6028a11f/bootui-spring-sample-app),
+not the [CLI study](#bootui-cli). We ran `mvn package` on JDK 27 in the
+sample module with its dependencies already installed. The table compares
+one repeat build without the extension to the median of three repeats with
+a warm private engine (5.132, 4.488 and 4.080 s). Neither side used `clean`.
+With an empty `target/`, plain Maven took 104.983 s, the first cache fill
+took 108.512 s and a warm build restored five goals in 4.521 s.
+
+The control reported 400 passes and three skips: an optional benchmark and
+two inapplicable conformance tests. We [declared those three skips](reference.md#expected-skips)
+for Surefire's `default-test` execution so Auto could save the results. All 55 warm
+XML reports matched the first fill byte for byte. Renaming one test method
+reran Surefire (94.417 s for the build). Without Docker, Auto bypassed test
+reuse and the MySQL and PostgreSQL tests skipped, just as in plain Maven.
+
+The large saving is **versus plain Maven**. In [six alternating warm runs
+per revision](../benchmarks/2026-12-15/bootui-spring-matched.json), the
+previous Auto implementation and the new one were effectively tied
+(3.656 s versus 3.632 s).
 
 ## Clean builds across seven projects
 
-On 14 December 2026, a warm shared cache cut the BootUI CLI build from
-**114.27 s to 7.12 s**. Petclinic took **43.40 s versus 42.83 s**, a
-difference small enough to be noise. Both reported **100% hit rates**.
-BootUI reused 10 of 25 goals, including tests. Petclinic reused only 4
-of 16 and ran tests fresh under the then-default `strict`
-[Testcontainers policy](reference.md#testcontainers). The current default is `auto`.
+This table preserves the **14 December 2026** comparison on a single
+revision. BootUI CLI and Petclinic both reported 100% hit rates for eligible
+goals, but Petclinic ran tests fresh under the then-default `strict` policy.
+See [Spring Boot builds](#spring-boot-builds) for the newer Auto results.
 
 | Workload (raw results) | Cache off | First fill | Warm, private | Warm, shared | Shared hits / all goals |
 |---|---:|---:|---:|---:|---:|
@@ -268,7 +323,7 @@ MAVEN_ARGS=-Dmaven.compiler.release=8 python3 scripts/benchmark.py \
 python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
 ```
 
-`boot-ui` runs `-pl bootui-cli -am clean test`, not the full repository.
+`boot-ui` runs `-pl bootui-cli -am clean test`, not the Spring sample or the full repository.
 `petclinic` runs `clean verify`, including executable JAR packaging. Use
 `JAVA_HOME_25` to select JDK 25 for these projects and start Docker to run
 Petclinic's database tests; the project can skip them without Docker. For
@@ -295,4 +350,5 @@ with a path and Chrome/Chromium for a PDF, or `MVN=mvnd` for a warm Maven
 JVM. The [historical baseline](../benchmarks/baseline.json) used Maven
 3.9.9 and an earlier schema. Compare modes within a run, not revisions
 across different toolchains. Use the [dated results](../benchmarks/2026-12-14)
-for the measurements above.
+for the seven-project comparison and the [15 December results](../benchmarks/2026-12-15)
+for the Spring Boot follow-up.

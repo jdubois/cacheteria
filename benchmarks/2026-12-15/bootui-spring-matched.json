@@ -1,0 +1,740 @@
+{
+  "previous": "2bcd63f807640d0fc91a63be957117b3f6d02b7b",
+  "current": "26b9aae678c00f0c8161093b0ed6ae03dd7f59a8",
+  "project": "cfd156ae4ab4eb555d75d14abe9606fb6028a11f",
+  "method": "Six warm private package runs on each revision. Alternating AB, BA. Identical inputs, independent stores. Compared each against the uncached output fingerprints.",
+  "trials": {
+    "previous": [
+      {
+        "name": "ab-previous-1",
+        "wall_s": 3.679,
+        "cpu_s": 11.819,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.078
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.028
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.515
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.096
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.471
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-previous-2",
+        "wall_s": 3.648,
+        "cpu_s": 11.766,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.078
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.029
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.492
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.093
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.456
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-previous-3",
+        "wall_s": 4.208,
+        "cpu_s": 13.17,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.099
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.029
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.609
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.156
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.606
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-previous-4",
+        "wall_s": 3.664,
+        "cpu_s": 11.91,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.083
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.028
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.483
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.093
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.461
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-previous-5",
+        "wall_s": 3.461,
+        "cpu_s": 11.169,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.078
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.028
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.456
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.107
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.443
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-previous-6",
+        "wall_s": 3.556,
+        "cpu_s": 12.031,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 2,
+        "misses": 0,
+        "bypassed": 3,
+        "hit_pct": 100,
+        "restored_files": 166,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.082
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.029
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.486
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.098
+          ],
+          [
+            "spring-boot:repackage",
+            "bypass",
+            "requires a separate archive classifier",
+            0.531
+          ]
+        ],
+        "matches_previous": true
+      }
+    ],
+    "current": [
+      {
+        "name": "ab-current-1",
+        "wall_s": 3.789,
+        "cpu_s": 11.81,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.085
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.03
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.558
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.092
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.256
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-current-2",
+        "wall_s": 3.514,
+        "cpu_s": 11.629,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.092
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.028
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.533
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.092
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.241
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-current-3",
+        "wall_s": 3.888,
+        "cpu_s": 10.902,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.08
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.029
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.577
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.091
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.247
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-current-4",
+        "wall_s": 3.318,
+        "cpu_s": 10.879,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.084
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.031
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.536
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.091
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.235
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-current-5",
+        "wall_s": 3.749,
+        "cpu_s": 11.766,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.133
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.033
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.632
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.115
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.246
+          ]
+        ],
+        "matches_previous": true
+      },
+      {
+        "name": "ab-current-6",
+        "wall_s": 3.416,
+        "cpu_s": 11.737,
+        "counts": {
+          "pass": 400,
+          "skipped": 3
+        },
+        "live": {
+          "DockerMySqlProfileLiveTests": "pass",
+          "DockerPostgreSqlProfileLiveTests": "pass"
+        },
+        "outputs": 300,
+        "reports": 55,
+        "changed": [
+          "ninePairsUseTheSecondLowestAndSecondHighest"
+        ],
+        "hits": 3,
+        "misses": 0,
+        "bypassed": 2,
+        "hit_pct": 100,
+        "restored_files": 168,
+        "unsupported": 5,
+        "disabled": 0,
+        "goals": 10,
+        "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+        "decisions": [
+          [
+            "compiler:compile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.083
+          ],
+          [
+            "compiler:testCompile",
+            "bypass",
+            "compiler execution already has incremental status",
+            0.029
+          ],
+          [
+            "surefire:test",
+            "hit",
+            "165 files restored",
+            0.564
+          ],
+          [
+            "jar:jar",
+            "hit",
+            "1 file restored",
+            0.097
+          ],
+          [
+            "spring-boot:repackage",
+            "hit",
+            "2 files restored",
+            0.24
+          ]
+        ],
+        "matches_previous": true
+      }
+    ]
+  },
+  "wall_s": {
+    "previous": 3.656,
+    "current": 3.6315
+  },
+  "cpu_s": {
+    "previous": 11.8645,
+    "current": 11.683
+  }
+}

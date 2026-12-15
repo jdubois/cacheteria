@@ -1,0 +1,697 @@
+{
+  "cacheteria": "26b9aae678c00f0c8161093b0ed6ae03dd7f59a8",
+  "bootui": "cfd156ae4ab4eb555d75d14abe9606fb6028a11f",
+  "module": "bootui-spring-sample-app",
+  "command": "mvn -B -ntp package",
+  "jdk": "Homebrew 27.0.1.1",
+  "maven": "3.10.3",
+  "docker": "29.10.1",
+  "configuration": "Isolated BootUI source archive, copy of Maven head repo plus BootUI tail. Three scoped expected skips. Plain Maven without the extension; cached runs explicitly load this worktree extension and engine with analysis and trace, repository isolation off. Fresh target for plain, cold and plain-edited; otherwise incremental.",
+  "method": "scripts/benchmark.py fingerprint_outputs and assert_parity: 244 classes, 1 normalized executable JAR and 55 Surefire outcome sets. CPU seconds include child processes of Maven, not Docker Desktop. Offline means invalid DOCKER_HOST only (fallback worked); plain-offline and offline-socket additionally blocked Docker sockets for each build. Renamed one test method for edited runs. Added clean-warm: package with target absent, store populated. No extra timings included in warm median.",
+  "warm_median_s": 4.488,
+  "runs": [
+    {
+      "name": "plain",
+      "wall_s": 104.983,
+      "cpu_s": 421.258,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 0,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": null,
+      "disabled": null,
+      "goals": null,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "plain-repeat",
+      "wall_s": 98.512,
+      "cpu_s": 401.127,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 0,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": null,
+      "disabled": null,
+      "goals": null,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "cold",
+      "wall_s": 108.512,
+      "cpu_s": 431.004,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 0,
+      "misses": 5,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "miss",
+          "first build",
+          2.275
+        ],
+        [
+          "compiler:testCompile",
+          "miss",
+          "first build",
+          2.971
+        ],
+        [
+          "surefire:test",
+          "miss",
+          "first build",
+          98.795
+        ],
+        [
+          "jar:jar",
+          "miss",
+          "first build",
+          0.378
+        ],
+        [
+          "spring-boot:repackage",
+          "miss",
+          "first build",
+          1.133
+        ]
+      ],
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "warm",
+      "wall_s": 5.132,
+      "cpu_s": 13.259,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 3,
+      "misses": 0,
+      "bypassed": 2,
+      "hit_pct": 100,
+      "restored_files": 168,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.12
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.047
+        ],
+        [
+          "surefire:test",
+          "hit",
+          "165 files restored",
+          1.086
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.11
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.505
+        ]
+      ],
+      "identical_reports": true,
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "warm2",
+      "wall_s": 4.488,
+      "cpu_s": 12.918,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 3,
+      "misses": 0,
+      "bypassed": 2,
+      "hit_pct": 100,
+      "restored_files": 168,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.123
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.04
+        ],
+        [
+          "surefire:test",
+          "hit",
+          "165 files restored",
+          0.668
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.163
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.406
+        ]
+      ],
+      "identical_reports": true,
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "warm3",
+      "wall_s": 4.08,
+      "cpu_s": 11.964,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 3,
+      "misses": 0,
+      "bypassed": 2,
+      "hit_pct": 100,
+      "restored_files": 168,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.108
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.03
+        ],
+        [
+          "surefire:test",
+          "hit",
+          "165 files restored",
+          0.64
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.113
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.277
+        ]
+      ],
+      "identical_reports": true,
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "offline",
+      "wall_s": 123.042,
+      "cpu_s": 438.016,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 2,
+      "misses": 0,
+      "bypassed": 3,
+      "hit_pct": 100,
+      "restored_files": 3,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.092
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.03
+        ],
+        [
+          "surefire:test",
+          "bypass",
+          "Testcontainers auto mode - Docker unavailable",
+          118.52
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.164
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.574
+        ]
+      ],
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "plain-offline",
+      "wall_s": 106.216,
+      "cpu_s": 411.652,
+      "counts": {
+        "pass": 398,
+        "skipped": 5
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "skipped",
+        "DockerPostgreSqlProfileLiveTests": "skipped"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 0,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": null,
+      "disabled": null,
+      "goals": null,
+      "output_set_sha256": "e0a3e9d3acccba59213995036118e1e73a5ca0c55af8009d5de61478d956dba3",
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain-offline"
+    },
+    {
+      "name": "offline-socket",
+      "wall_s": 83.495,
+      "cpu_s": 382.076,
+      "counts": {
+        "pass": 398,
+        "skipped": 5
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "skipped",
+        "DockerPostgreSqlProfileLiveTests": "skipped"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 2,
+      "misses": 0,
+      "bypassed": 3,
+      "hit_pct": 100,
+      "restored_files": 3,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "e0a3e9d3acccba59213995036118e1e73a5ca0c55af8009d5de61478d956dba3",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.096
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.036
+        ],
+        [
+          "surefire:test",
+          "bypass",
+          "Testcontainers auto mode - Docker unavailable",
+          79.721
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.135
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.553
+        ]
+      ],
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain-offline"
+    },
+    {
+      "name": "warm-recovered",
+      "wall_s": 4.778,
+      "cpu_s": 11.23,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 3,
+      "misses": 0,
+      "bypassed": 2,
+      "hit_pct": 100,
+      "restored_files": 168,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.085
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.028
+        ],
+        [
+          "surefire:test",
+          "hit",
+          "165 files restored",
+          1.038
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.092
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.235
+        ]
+      ],
+      "identical_reports": true,
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    },
+    {
+      "name": "edited",
+      "wall_s": 94.417,
+      "cpu_s": 414.557,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighestAfterEdit"
+      ],
+      "hits": 2,
+      "misses": 1,
+      "bypassed": 2,
+      "hit_pct": 66,
+      "restored_files": 3,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "c6a59b93e20c812cb0f808f7de6160efc504bd7939338b1532f29e56c2681fd0",
+      "decisions": [
+        [
+          "compiler:compile",
+          "bypass",
+          "compiler execution already has incremental status",
+          0.078
+        ],
+        [
+          "compiler:testCompile",
+          "bypass",
+          "compiler execution already has incremental status",
+          2.333
+        ],
+        [
+          "surefire:test",
+          "miss",
+          "changed: classpath > target/test-classes",
+          89.003
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.118
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.489
+        ]
+      ],
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain-edited"
+    },
+    {
+      "name": "plain-edited",
+      "wall_s": 90.05,
+      "cpu_s": 397.344,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighestAfterEdit"
+      ],
+      "hits": 0,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 0,
+      "restored_files": 0,
+      "unsupported": null,
+      "disabled": null,
+      "goals": null,
+      "output_set_sha256": "c6a59b93e20c812cb0f808f7de6160efc504bd7939338b1532f29e56c2681fd0",
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain-edited"
+    },
+    {
+      "name": "clean-warm",
+      "wall_s": 4.521,
+      "cpu_s": 12.082,
+      "counts": {
+        "pass": 400,
+        "skipped": 3
+      },
+      "live": {
+        "DockerMySqlProfileLiveTests": "pass",
+        "DockerPostgreSqlProfileLiveTests": "pass"
+      },
+      "outputs": 300,
+      "reports": 55,
+      "changed": [
+        "ninePairsUseTheSecondLowestAndSecondHighest"
+      ],
+      "hits": 5,
+      "misses": 0,
+      "bypassed": 0,
+      "hit_pct": 100,
+      "restored_files": 414,
+      "unsupported": 5,
+      "disabled": 0,
+      "goals": 10,
+      "output_set_sha256": "56824c7e8de3cec33fa8e37afafc56adc65a8142c3926512af7b082467890b44",
+      "decisions": [
+        [
+          "compiler:compile",
+          "hit",
+          "122 files restored",
+          0.182
+        ],
+        [
+          "compiler:testCompile",
+          "hit",
+          "124 files restored",
+          0.127
+        ],
+        [
+          "surefire:test",
+          "hit",
+          "165 files restored",
+          0.884
+        ],
+        [
+          "jar:jar",
+          "hit",
+          "1 file restored",
+          0.095
+        ],
+        [
+          "spring-boot:repackage",
+          "hit",
+          "2 files restored",
+          0.455
+        ]
+      ],
+      "identical_reports": true,
+      "matches_previous": true,
+      "parity": true,
+      "parity_reference": "plain"
+    }
+  ]
+}
