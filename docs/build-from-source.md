@@ -23,13 +23,19 @@ in a POSIX shell:
 ```sh
 cargo build --locked --release --manifest-path engine/Cargo.toml
 mvn -B -ntp -f maven-extension/pom.xml install
-export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
-"$CACHETERIA_BIN" --version
+export PATH="$PWD/engine/target/release:$PATH"
+cacheteria --version
 ```
 
-`install` puts the extension in your local Maven repository. Keep
-`CACHETERIA_BIN` set when you switch to your Maven project. From its root,
-run `"$CACHETERIA_BIN" init` and `"$CACHETERIA_BIN" doctor`. For an existing
+`mvn install` puts the extension in your local Maven repository. The `export`
+line puts the engine you just built first on `PATH` for this shell.
+If you prefer not to change `PATH`, run
+`export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"` in the
+Cacheteria checkout and use `"$CACHETERIA_BIN"` instead of `cacheteria`
+for CLI commands.
+
+In the same shell, switch to your Maven project and run `cacheteria init`
+and `cacheteria doctor` from its root. For an existing
 `.mvn/extensions.xml`, add just the `<extension>` element. This example
 matches [the current POM](../maven-extension/pom.xml):
 

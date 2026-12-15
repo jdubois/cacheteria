@@ -243,9 +243,9 @@ Use the same `CACHETERIA_DIR` as your builds or pass `--dir PATH` to the CLI.
 For a store you own, with builds stopped:
 
 ```sh
-"$CACHETERIA_BIN" stats
-"$CACHETERIA_BIN" gc --max-size 2G
-"$CACHETERIA_BIN" stats
+cacheteria stats
+cacheteria gc --max-size 2G
+cacheteria stats
 ```
 
 `stats` reports manifests, blobs, combined output and index size, then the

@@ -92,24 +92,26 @@ If no matching release is available yet, see
 Download the binary for your OS and CPU from
 [GitHub Releases](https://github.com/jdubois/cacheteria/releases) and
 [verify its checksum](docs/README.md#prebuilt-tools). On macOS or Linux,
-set the path to the downloaded file and make it executable:
+install it as `cacheteria` on your `PATH`. Adjust the filename for your platform:
 
 ```sh
-export CACHETERIA_BIN="$HOME/Downloads/cacheteria-macos-arm64"  # Adjust for your platform
-chmod +x "$CACHETERIA_BIN"
-"$CACHETERIA_BIN" --version
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$HOME/Downloads/cacheteria-macos-arm64" "$HOME/.local/bin/cacheteria"
+export PATH="$HOME/.local/bin:$PATH"
+cacheteria --version
 ```
 
-Keep `CACHETERIA_BIN` set in new shells or put the executable on `PATH` as
-`cacheteria`.
+If `~/.local/bin` isn't already on your `PATH`, add the `export` line to
+your shell profile for future sessions. On Windows, rename the download
+to `cacheteria.exe` and put it in a directory on your `PATH`.
 
 ### 2. Enable it in your project
 
 From the Maven project root (the reactor root for a multi-module build):
 
 ```sh
-"$CACHETERIA_BIN" init
-"$CACHETERIA_BIN" doctor
+cacheteria init
+cacheteria doctor
 ```
 
 `init` creates `.mvn/extensions.xml` with the matching version. If the
@@ -209,7 +211,7 @@ Docker to watch local builds. On Unix, start the shared engine on the same
 machine as Maven, using the same cache directory:
 
 ```sh
-"$CACHETERIA_BIN" start --daemon
+cacheteria start --daemon
 # Open the full Dashboard link printed above, then run:
 mvn clean verify
 ```
@@ -239,8 +241,8 @@ installs. **Refresh** rescans the store, including earlier sessions.
 If repository isolation is disabled, both Maven lists can be empty.
 
 ```sh
-"$CACHETERIA_BIN" status  # Show the private link again
-"$CACHETERIA_BIN" stop    # Discard live history, keep the cache
+cacheteria status  # Show the private link again
+cacheteria stop    # Discard live history, keep the cache
 ```
 
 Keep the full [dashboard](docs/reference.md#live-dashboard) link private.
@@ -257,13 +259,13 @@ If you ran `clean` since then, run that build again before reading it:
 
 ```sh
 mvn -Dcacheteria.analyze=true clean verify
-"$CACHETERIA_BIN" analyze
+cacheteria analyze
 ```
 
 To save an HTML report (use your build directory if it is not `target/`):
 
 ```sh
-"$CACHETERIA_BIN" analyze target/cacheteria-analysis.json --html build.html
+cacheteria analyze target/cacheteria-analysis.json --html build.html
 ```
 
 Start with **Cache opportunities** in the report or dashboard. It shows

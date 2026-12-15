@@ -33,9 +33,9 @@ of using XML. Don't use `-Dcacheteria.repo=false` for concurrent installs
 unless you already give each checkout a separate writable repository.
 
 From the project root, set an absolute store path outside the worktrees.
-Make the same `CACHETERIA_BIN`, `CACHETERIA_DIR` and `CACHETERIA_REPO`
-available to each agent process, including those started by an IDE. Use
-the same JDK, Maven version, profiles and build flags where possible.
+Make sure every agent, including those started by an IDE, finds the same
+`cacheteria` on `PATH` and inherits `CACHETERIA_DIR` and `CACHETERIA_REPO`.
+Use the same JDK, Maven version, profiles and build flags where possible.
 
 ```sh
 export CACHETERIA_DIR="$HOME/.cache/cacheteria-my-app"
@@ -47,7 +47,7 @@ git worktree add -b task-a ../my-app-a HEAD
 git worktree add -b task-b ../my-app-b HEAD
 ```
 
-To watch both agents on Unix, optionally run `"$CACHETERIA_BIN" start`
+To watch both agents on Unix, optionally run `cacheteria start`
 in another terminal with the same store. Open the printed
 [dashboard link](dashboard.md) and select `my-app-a` or
 `my-app-b` to inspect that checkout's goals. No additional agent flags

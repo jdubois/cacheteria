@@ -277,7 +277,9 @@ effects. The same hidden-input warning applies to integration tests.
 
 Maven user properties (`-D`) take precedence over system properties, then
 the listed environment variables. Use absolute paths. CLI examples assume
-`CACHETERIA_BIN` points to the engine; use `cacheteria` instead if on `PATH`.
+`cacheteria` is on `PATH`. To use another binary, export `CACHETERIA_BIN` with
+its absolute path for Maven and run `"$CACHETERIA_BIN"` instead of
+`cacheteria` in the shell. Setting the variable doesn't change `PATH`.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -306,7 +308,7 @@ the listed environment variables. Use absolute paths. CLI examples assume
 
 Online local builds normally use [worktree isolation](worktrees.md). The
 first build may download dependencies again. To import eligible releases
-from `~/.m2/repository`, run `"$CACHETERIA_BIN" seed-pool` first, optionally
+from `~/.m2/repository`, run `cacheteria seed-pool` first, optionally
 with `--from PATH` to select another source.
 
 - Use `-Dcacheteria.repo=false` to read or write installs in Maven's usual
@@ -319,7 +321,7 @@ with `--from PATH` to select another source.
   `-Dcacheteria.repo=true`.
 
 External scripts that need to hold an overlay lease outside the extension's
-lifecycle can use `"$CACHETERIA_BIN" exec -- <command>`.
+lifecycle can use `cacheteria exec -- <command>`.
 
 ## Shared instance
 
@@ -328,13 +330,13 @@ on Unix or launches a private `cacheteria serve` process. A shared engine
 also reuses in-memory digests and shows concurrent build activity.
 
 ```sh
-"$CACHETERIA_BIN" start --daemon
-"$CACHETERIA_BIN" status
+cacheteria start --daemon
+cacheteria status
 mvn clean verify
-"$CACHETERIA_BIN" stop
+cacheteria stop
 ```
 
-For live progress run `"$CACHETERIA_BIN" start` in another terminal instead.
+For live progress run `cacheteria start` in another terminal instead.
 Use the same store in both terminals and keep its path short (Unix socket
 paths are limited to about 100 bytes). Stop the foreground instance with
 Ctrl-C. `status` exits 1 if no instance is running. `stop` waits up to
@@ -463,7 +465,7 @@ On a trusted producer, set `CACHETERIA_DIR` to a project-specific store.
 Stop builds and garbage collection. Outside the store, run:
 
 ```sh
-"$CACHETERIA_BIN" remote-index > index.json
+cacheteria remote-index > index.json
 shasum -a 256 index.json
 ```
 

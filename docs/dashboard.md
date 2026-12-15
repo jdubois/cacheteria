@@ -16,7 +16,7 @@ start the shared instance before building. Use the same `CACHETERIA_DIR`
 for the instance and all the builds you want to watch.
 
 ```sh
-"$CACHETERIA_BIN" start --daemon
+cacheteria start --daemon
 # Open the full Dashboard link printed above, then run:
 mvn clean verify
 mvn clean verify
@@ -25,7 +25,7 @@ mvn clean verify
 Live updates don't require `-Dcacheteria.analyze=true`. Keep the link
 private: its temporary token lets anyone with access to the dashboard
 view builds and, by default, queue settings for the next build. Run
-`"$CACHETERIA_BIN" status` to see it again. If Maven uses
+`cacheteria status` to see it again. If Maven uses
 `-Dcacheteria.dir=/path/to/store`, pass `--dir /path/to/store` to
 `start`, `status` and `stop` too.
 
@@ -191,7 +191,7 @@ install different bytes under the same version without replacing these.
 
 ## Finish a session
 
-`"$CACHETERIA_BIN" stop` expires the link and clears **Builds** history,
+`cacheteria stop` expires the link and clears **Builds** history,
 but keeps the files shown in **Cache**. To keep a build report, enable
 [`-Dcacheteria.analyze=true`](performance.md#analyze-a-local-build) when
 you run Maven. See [dashboard settings and limits](reference.md#live-dashboard)

@@ -138,24 +138,34 @@ tools="$HOME/.local/share/cacheteria/$VERSION"
 mkdir -p "$tools"
 gh release download "v$VERSION" --repo jdubois/cacheteria --dir "$tools" \
   --pattern "$ASSET" --pattern COMMIT --pattern SHA256SUMS &&
-  (cd "$tools" && shasum -a 256 --check --ignore-missing SHA256SUMS) &&
-  chmod +x "$tools/$ASSET"
-export CACHETERIA_BIN="$tools/$ASSET"
+  (cd "$tools" && shasum -a 256 --check --ignore-missing SHA256SUMS)
 ```
 
 Choose `cacheteria-linux-x64` or `cacheteria-linux-arm64` (glibc 2.39+),
 `cacheteria-macos-x64` or `cacheteria-macos-arm64`, or
-`cacheteria-windows-x64.exe`. On Windows use your shell's environment syntax
-and the absolute `.exe` path. On Linux you can use `sha256sum --check --ignore-missing`.
-Check that the engine and `COMMIT` each report `OK` before using them.
-There is no need to download or locally install the extension JAR: Maven
-resolves it after you [enable the extension](#enable-the-extension).
+`cacheteria-windows-x64.exe`. On Linux you can use `sha256sum --check --ignore-missing`.
+Check that the engine and `COMMIT` each report `OK` before installing.
 
 The binaries are unsigned and not notarized. Checksums verify integrity
 against the release, not the identity of its publisher. Where build
 attestations are published, use
 `gh attestation verify "$tools/$ASSET" --repo jdubois/cacheteria`. `COMMIT` identifies
 the source revision.
+
+On macOS or Linux, install the verified binary as `cacheteria`:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$tools/$ASSET" "$HOME/.local/bin/cacheteria"
+export PATH="$HOME/.local/bin:$PATH"
+cacheteria --version
+```
+
+Keep `~/.local/bin` on your `PATH` in new shells. On Windows, rename the
+verified download to `cacheteria.exe` and put it in a directory on your `PATH`.
+Maven finds `cacheteria` there unless you [override the engine path](reference.md#settings).
+There is no need to download or locally install the extension JAR: Maven
+resolves it after you [enable the extension](#enable-the-extension).
 
 ### Docker image
 
@@ -180,12 +190,14 @@ mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file \
   -Dfile=cacheteria-maven-extension.jar -DpomFile=cacheteria-maven-extension.pom
 ```
 
-Set `CACHETERIA_BIN` to that engine and use the version from the downloaded
-POM in the XML. Do not mix `edge` with a versioned release.
+Keep `edge` separate from your regular installation. In a dedicated shell,
+run `export CACHETERIA_BIN=/absolute/path/to/edge-binary` with the path to
+your executable, then use `"$CACHETERIA_BIN"` instead of `cacheteria` for
+CLI commands. Use the version from the downloaded POM in the XML.
 
 ## Enable the extension
 
-Run `"$CACHETERIA_BIN" init` in the Maven root containing `pom.xml`.
+Run `cacheteria init` in the Maven root containing `pom.xml`.
 It creates `.mvn/extensions.xml` using the engine version and does nothing
 if already configured. If you run it in a module, it looks for the nearest
 `.mvn` directory or, without one, the outermost POM up to the Git root.
@@ -205,7 +217,7 @@ engine is available. `init` is a Cacheteria command, not a Maven goal.
 ```sh
 mvn clean verify
 mvn clean verify
-"$CACHETERIA_BIN" stats
+cacheteria stats
 ```
 
 `./mvnw` works with the same configuration. Regular online
@@ -216,7 +228,7 @@ XML entry to stop loading the extension entirely.
 
 ## Check your setup
 
-Run `"$CACHETERIA_BIN" doctor` from a Maven project or module. It checks
+Run `cacheteria doctor` from a Maven project or module. It checks
 the extension declaration and local JAR, the engine path, the shared
 instance for the selected store and Docker availability. It runs
 `mvn --version` outside the project, so the Maven and Java versions are
@@ -257,5 +269,5 @@ store. Equal version numbers can't distinguish builds of the same snapshot.
 
 For more detail, run `CACHETERIA_TRACE=1 mvn clean verify`. Compare lookup,
 restore and save costs with time spent on the goals themselves. Inspect the
-default store with `"$CACHETERIA_BIN" stats`. If you set `-Dcacheteria.dir`
+default store with `cacheteria stats`. If you set `-Dcacheteria.dir`
 for a build, pass that same directory to the CLI with `--dir`.

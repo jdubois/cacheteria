@@ -255,7 +255,7 @@ for run in first repeat; do
   time mvn -Dcacheteria.repo=false -Dcacheteria.dir="$trial/cache" \
     -Dcacheteria.analyze=true clean verify || break
   cp target/cacheteria-analysis.json "$trial/$run.json"
-  "$CACHETERIA_BIN" analyze "$trial/$run.json" --html "$trial/$run.html"
+  cacheteria analyze "$trial/$run.json" --html "$trial/$run.html"
 done
 time mvn -Dcacheteria.enabled=false clean verify
 ```
