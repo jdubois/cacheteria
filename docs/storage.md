@@ -110,17 +110,11 @@ don't qualify. See [worktree isolation](worktrees.md).
 ### Reproduce the repository comparison
 
 From a Cacheteria checkout at `2b717832ea3076f8af32c8a0f909de93e4f6fb83`,
-build the engine and package the matching extension:
-
-```sh
-cargo build --locked --release --manifest-path engine/Cargo.toml
-mvn -B -ntp -f maven-extension/pom.xml package
-export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
-```
-
+[package the tools without installing](build-from-source.md#package-without-installing).
 Use a fresh temporary directory and no remote snapshot. Run each pair in sequence:
 
 ```sh
+export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 lab=$(mktemp -d)
 git clone --no-hardlinks . "$lab/one"
 git -C "$lab/one" worktree add --detach "$lab/two" HEAD

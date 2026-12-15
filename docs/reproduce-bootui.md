@@ -25,8 +25,12 @@ git clone https://github.com/jdubois/boot-ui.git "$LAB/boot"
 git -C "$LAB/boot" checkout --detach 2eeee5391e7003fdcbbfef1dc6729f4814191709
 cd "$LAB/cacheteria"
 git checkout --detach 2b717832ea3076f8af32c8a0f909de93e4f6fb83
-cargo build --locked --release --manifest-path engine/Cargo.toml
-mvn -B -ntp -q -f maven-extension/pom.xml package -Dspotless.check.skip=true
+```
+
+[Package the tools without installing](build-from-source.md#package-without-installing)
+using the BootUI options, then continue in the same shell:
+
+```sh
 BIN="$PWD/engine/target/release/cacheteria"
 EXT="$PWD/maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar"
 STORE="$LAB/full"

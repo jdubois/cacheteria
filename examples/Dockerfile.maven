@@ -1,0 +1,14 @@
+FROM cacheteria:local AS engine
+FROM maven:3.10.2-eclipse-temurin-21 AS base
+
+FROM base AS extension
+WORKDIR /build
+COPY pom.xml .
+COPY src/ src/
+RUN mvn -B -ntp package
+
+FROM base
+COPY --from=engine /cacheteria /usr/local/bin/cacheteria
+COPY --from=extension /build/target/cacheteria-maven-extension-*.jar /opt/cacheteria.jar
+ENV HOME=/data MAVEN_CONFIG=/data/.m2 \
+    MAVEN_OPTS="-Duser.home=/data -Dmaven.ext.class.path=/opt/cacheteria.jar"

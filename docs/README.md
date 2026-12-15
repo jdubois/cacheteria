@@ -113,19 +113,19 @@ comparison. See the [real-project timings](performance.md) for elapsed time.
 
 ## Install the tools
 
-Use the engine and extension from the **same revision**. For the latest
-development changes, [build from source](#from-source). There is no stable
-cross-version protocol. The extension
-targets Java 17. CI uses JDK 21 with Maven 3.10.3 and also runs scenarios on
-Maven 4.0.0-rc-7. The extension uses Maven internals, so other releases may
-behave differently.
+Choose a [prebuilt binary](#prebuilt-tools) or the [Docker image](#docker-image).
+Use the engine and extension from the **same release**. There is no stable
+cross-version protocol. The extension targets Java 17. CI uses JDK 21 with
+Maven 3.10.3 and also runs scenarios on Maven 4.0.0-rc-7. The extension
+uses Maven internals, so other releases may behave differently.
 
 ### Prebuilt tools
 
 Use this option only when the same version is available on both
 [GitHub Releases](https://github.com/jdubois/cacheteria/releases) and
 [Maven Central](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
-No Rust toolchain is needed. Otherwise, [build from source](#from-source).
+No Rust toolchain is needed. If no matching release is available, see
+[Building from source](build-from-source.md).
 Set `VERSION` to the published version without the `v` prefix. With the
 GitHub CLI and a POSIX shell, download into an empty directory **outside**
 the consumer project:
@@ -158,28 +158,15 @@ the source revision.
 
 ### Docker image
 
+To run Maven and Cacheteria together without installing either on the host,
+follow [Install and run with Docker](../README.md#install-and-run-with-docker).
+
 Versioned releases also publish a minimal Linux engine image for amd64 and
 arm64 on Docker Hub. It contains no Maven or JDK and is not a remote cache
-server. See [Docker quick start](docker.md#open-the-dashboard) to open the
+server. See [Docker engine image](docker.md) to open the
 dashboard, run one-off commands or copy the engine into a Maven build image.
 
-### From source
-
-For development, build both components from the **same revision** instead
-of mixing a source build with published artifacts. From the Cacheteria
-checkout, use JDK 21 for explicit Spotless checks and formatting (the pinned
-formatter fails on JDK 27), and Rust 1.100+ with Cargo. The formatter is not
-bound to Maven's build lifecycle, so `install` does not run it.
-
-```sh
-cargo build --locked --release --manifest-path engine/Cargo.toml
-export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
-mvn -B -ntp -f maven-extension/pom.xml install
-```
-
-Copy the source POM's version into `.mvn/extensions.xml`.
-Every developer and CI job using that configuration
-must install the source-built extension first.
+### Optional: try the rolling prerelease
 
 When available, `edge` is a rolling GitHub prerelease from successful `main`
 builds, not a versioned Maven Central release. To use it without building
@@ -197,29 +184,16 @@ POM in the XML. Do not mix `edge` with a versioned release.
 
 ## Enable the extension
 
-Keep `CACHETERIA_BIN` set in new shells or place the executable on `PATH` as
-`cacheteria`. In the **consumer project's root**, create `.mvn/extensions.xml`
-or add just the `<extension>` element to the existing `<extensions>` list:
+Add the [extension XML](../README.md#2-enable-it-in-your-project) to
+`.mvn/extensions.xml` in your project's root. Replace `X.Y.Z` with the
+engine version. Commit this file only after the extension is available
+to everyone. Maven resolves published releases from Maven Central, but
+each developer and CI job still needs the matching engine.
 
-```xml
-<extensions>
-  <extension>
-    <groupId>com.julien-dubois.cacheteria</groupId>
-    <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
-  </extension>
-</extensions>
-```
-
-This example matches the source checkout. For prebuilt tools, replace the
-version with the one you downloaded. Commit this file for project-wide
-setup only after the extension is available to everyone. Maven resolves
-published releases from Maven Central; each developer and CI job needs
-the matching Rust engine. There is no Maven `setup` or `init` goal: resolving the JAR
-alone does not create this configuration or install the engine. **Maven
-resolves the extension at startup**, even when caching is disabled. A missing Java extension stops
-Maven. A missing Rust engine produces a warning and Maven proceeds without
-caching or repository isolation if no shared engine is available.
+**Maven resolves the extension at startup**, even when caching is disabled.
+A missing Java extension stops Maven. A missing engine produces a warning
+and Maven proceeds without caching or repository isolation if no shared
+engine is available. There is no Maven `setup` or `init` goal.
 
 ```sh
 mvn clean verify

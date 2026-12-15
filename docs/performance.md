@@ -242,7 +242,7 @@ The [seven-project benchmark](#clean-builds-across-seven-projects) uses
 [`scripts/benchmark.py`](../scripts/benchmark.py), not the separate
 [BootUI wrapper study](reproduce-bootui.md). It builds local tools without
 installing a snapshot and uses temporary stores. From the Cacheteria root
-with Python 3, Git and the [source prerequisites](README.md#from-source),
+with Python 3, Git and the [source prerequisites](build-from-source.md#native-tools),
 set `JAVA_HOME_21` and `JAVA_HOME_25` to the respective JDK homes. The
 recorded runs used Homebrew OpenJDK 21.0.13.1 and 25.0.5.1, Python 3.15.3,
 Cargo 1.100.1 and a running Docker engine.

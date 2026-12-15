@@ -10,7 +10,7 @@
 Change one application without recompiling and retesting every unchanged
 library. Cacheteria reuses classes, test results and JARs **one Maven goal at
 a time**, even after `clean`, on another branch or in a fresh Git worktree.
-It runs locally, without a build server or changes to your POM.
+It runs locally, without changes to your POM.
 
 Working in parallel? Two branches can `mvn install` different JARs under the
 same version. Git separates the sources, but Maven normally shares the install
@@ -18,8 +18,9 @@ location. With [worktree isolation](docs/worktrees.md), each checkout keeps
 its own installs and `target/` while sharing verified third-party releases
 and matching build results.
 
-[Try two builds](#quick-start) · [Set up worktrees](docs/worktrees.md) ·
-[Open the dashboard](#watch-live-builds) · [See benchmarks](docs/performance.md)
+[Quick start](#quick-start) · [Run with Docker](#install-and-run-with-docker) ·
+[AI agents and git worktrees](docs/worktrees.md) · [Open the dashboard](#watch-live-builds) ·
+[See benchmarks](docs/performance.md) · [FAQ](docs/faq.md)
 
 [![Cacheteria Builds: worktrees on the left, a module timeline and the slowest Maven goals with an expanded cache miss on the right.](docs/images/dashboard-builds.png)](docs/dashboard.md)
 
@@ -67,61 +68,54 @@ The check doesn't track image contents or live services. Use
 
 ## Quick start
 
-Add Cacheteria to an **existing Maven project**, without changing its POM.
-You need Java 17+ and Maven; JDK 21 with Maven 3.10.3 is the tested combination.
-Use the engine and extension from the **same revision**. The XML below
-matches this checkout. For a published version, use the matching
-[prebuilt engine and Maven Central extension](docs/README.md#prebuilt-tools)
-instead and change the XML version to that release.
+Use a **released binary** with your existing Maven installation (Java 17+),
+or [run everything in Docker](#install-and-run-with-docker). Neither option
+requires Rust or changes to your POM.
 
-### 1. Install the tools
+Replace `X.Y.Z` below with the **same version** for the engine and the
+[Maven Central extension](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
+If no matching release is available yet, see
+[Building Cacheteria from source](docs/build-from-source.md).
 
-For the current development version, use Git, Rust 1.100+ with Cargo,
-Maven and JDK 21. In a POSIX shell, build both tools once:
+### 1. Download the engine
+
+Download the binary for your OS and CPU from
+[GitHub Releases](https://github.com/jdubois/cacheteria/releases) and
+[verify its checksum](docs/README.md#prebuilt-tools). On macOS or Linux,
+set the path to the downloaded file and make it executable:
 
 ```sh
-git clone https://github.com/jdubois/cacheteria.git
-cd cacheteria
-cargo build --locked --release --manifest-path engine/Cargo.toml
-mvn -B -ntp -f maven-extension/pom.xml install
-export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
+export CACHETERIA_BIN="$HOME/Downloads/cacheteria-macos-arm64"  # Adjust for your platform
+chmod +x "$CACHETERIA_BIN"
+"$CACHETERIA_BIN" --version
 ```
 
-Keep `CACHETERIA_BIN` set in new shells, or put the binary on `PATH` as
-`cacheteria`. Switch to the Maven project you want to build.
+Keep `CACHETERIA_BIN` set in new shells or put the executable on `PATH` as
+`cacheteria`.
 
 ### 2. Enable it in your project
 
-In your project's root (the reactor root for a multi-module build), create
-`.mvn/extensions.xml`. If it already exists, add only the `<extension>`
-element to its existing `<extensions>` list:
+In your Maven project's root, create `.mvn/extensions.xml` with the release
+version **without the leading `v`**. If the file exists, add only the
+`<extension>` element to its `<extensions>` list:
 
 ```xml
 <extensions>
   <extension>
     <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>X.Y.Z</version>
   </extension>
 </extensions>
 ```
 
-Maven loads the extension at startup. `./mvnw` uses the same configuration.
-Before committing this file, make sure every developer and CI runner has
-both the matching engine and the locally installed snapshot, or use a
-version published on Maven Central.
+Maven downloads the extension from Maven Central at startup. `./mvnw` uses
+the same configuration. Each developer and CI runner needs the matching engine.
 
-There is **no Maven `setup` or `init` goal** today. Downloading the Maven
-artifact alone does not enable a core extension or install the Rust engine.
-Once the binary and XML are in place, the build is the usual one-line command:
+### 3. Run two builds
 
 ```sh
 mvn clean verify
-```
-
-### 3. Repeat the build
-
-```sh
 mvn -Dcacheteria.analyze=true clean verify
 ```
 
@@ -142,20 +136,56 @@ Regular online local builds also use a
 [worktree-specific Maven repository](docs/worktrees.md). To keep Maven's
 usual repository while caching build outputs, add `-Dcacheteria.repo=false`.
 
+## Install and run with Docker
+
+Skip the native download. [Enable the extension](#2-enable-it-in-your-project)
+in your project, then pull the matching [Docker Hub image](https://hub.docker.com/r/jdubois/cacheteria/tags).
+Replace `X.Y.Z` with the version in your XML. There is no `latest` tag.
+
+```sh
+IMAGE=jdubois/cacheteria:X.Y.Z
+docker pull "$IMAGE"
+```
+
+The image contains the engine, not Maven. Mount it inside the official
+Maven container so both run together. This requires a POSIX shell and
+Docker with [image mounts](https://docs.docker.com/engine/storage/image-mounts/)
+and the containerd image store. From your Maven project's root, run:
+
+```sh
+mkdir -p "$HOME/.cache/cacheteria-docker"
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount "type=image,src=$IMAGE,dst=/opt/engine" \
+  -e CACHETERIA_BIN=/opt/engine/cacheteria \
+  -e HOME=/data -e MAVEN_CONFIG=/data/.m2 -e MAVEN_OPTS=-Duser.home=/data \
+  -v "$PWD:$PWD" -w "$PWD" \
+  -v "$HOME/.cache/cacheteria-docker:/data" \
+  maven:3.10.2-eclipse-temurin-21 mvn clean verify
+```
+
+Repeat `docker run` and look for `[cacheteria] HIT`. Each container writes
+`target/` in your checkout and reuses Maven downloads and cached outputs
+under `/data`. If your Docker setup doesn't support image mounts,
+[copy the released engine into a Maven image](docs/docker.md#add-the-engine-to-a-maven-build-image).
+
+Running `mvn` directly on your laptop instead? Start Cacheteria on the
+laptop too. The [standalone Docker dashboard](docs/docker.md#open-the-dashboard)
+publishes a browser port, not a Maven endpoint. Your tests can still use Docker.
+
 ## Watch live builds
 
-Want to try the dashboard with just Docker? [Build and run the engine image](docs/docker.md#open-the-dashboard).
-The published port serves the browser, not Maven. If you run `mvn` on
-your laptop, start Cacheteria there too. Your tests can still use Docker.
-
-On Unix, `cacheteria start` and `cacheteria start --daemon` include a
-**live dashboard**. Start the shared instance before your next build:
+The **live dashboard** is built into the Cacheteria engine. You don't need
+Docker to watch local builds. On Unix, start the shared engine on the same
+machine as Maven, using the same cache directory:
 
 ```sh
 "$CACHETERIA_BIN" start --daemon
-# Open the printed Dashboard link, then run:
+# Open the full Dashboard link printed above, then run:
 mvn clean verify
 ```
+
+The dashboard shows builds that connect to this engine after it starts.
+Caching also works without the dashboard or a running daemon.
 
 In **Builds**, search for `surefire:test` and expand the row. **Reports hit**
 means Maven restored the reports instead of running the tests. Switch to
@@ -190,7 +220,7 @@ start a web server.
 
 ## Analyze your build
 
-For a report you can keep after the shared instance stops, use
+To save a report without starting the dashboard, use
 `-Dcacheteria.analyze=true`. The second quick-start build recorded one.
 If you ran `clean` since then, run that build again before reading it:
 
@@ -216,7 +246,7 @@ with plain Maven to measure end-to-end savings.
 | I want to… | Guide |
 |---|---|
 | Use Cacheteria with `mvn` or `./mvnw` | [Installation, prebuilt tools and troubleshooting](docs/README.md) |
-| Try the dashboard in Docker or build a Maven image | [Docker quick start](docs/docker.md) |
+| Run Cacheteria in a container | [Docker image and Maven integration](docs/docker.md) |
 | Inspect a live build or browse cached files | [Dashboard tour](docs/dashboard.md) |
 | Run several AI agents without mixing their builds | [Git worktrees and isolated Maven installs](docs/worktrees.md) |
 | Estimate time, CPU and disk savings | [Performance](docs/performance.md) · [Disk usage](docs/storage.md) |

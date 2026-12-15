@@ -9,7 +9,9 @@ a `CACHETERIA_REMOTE` endpoint.
 ## Set up a consumer repository
 
 1. Add the [extension entry](README.md#enable-the-extension) to the consumer's
-   `.mvn/extensions.xml`. Developers and other jobs that load that XML also
+   `.mvn/extensions.xml`. Use the version from your [chosen release](#build-from-source-or-download-a-release)
+   or, for the pinned source example, the version in that revision's
+   `maven-extension/pom.xml`. Developers and other jobs that load that XML also
    need the extension installed, **even if they disable caching**.
 2. Copy [examples/github-workflow.yml](../examples/github-workflow.yml)
    to `.github/workflows/build.yml` **in the consumer**. Adjust `main` to

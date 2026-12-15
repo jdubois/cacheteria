@@ -13,7 +13,8 @@ Keep one task per branch/worktree. Several builds may share `CACHETERIA_DIR`,
 but every worktree needs its own build outputs. Development tests should use a
 temporary cache rather than `~/.cache/cacheteria`.
 
-After building the release engine and installing the extension, run
+Follow [Building from source](docs/build-from-source.md) for the native tools
+and Docker images. After installing the engine and extension, run
 `scripts/scenarios.sh` for generated reactors, worktree isolation and concurrent
 writers, and `scripts/plugin-scenarios.sh` for optional plugin rules. Set
 `MVN=/absolute/path/to/mvn` to select a Maven release. With `mvnd` on `PATH`,
@@ -57,7 +58,7 @@ versions does not establish support for every release or plugin.
 Run `python3 scripts/release_version.py` to check and print the current
 version. Use `--set X.Y.Z` to prepare a release or `--set X.Y.Z-SNAPSHOT`
 to start the next development cycle. The command updates the Rust manifest
-and lockfile, the extension POM, scenario scripts and current usage examples.
+and lockfile, the extension POM, scenario scripts and source installation example.
 It does not commit, tag or publish anything. Historical reproduction guides
 and the pinned consumer workflow stay on their original revisions.
 
@@ -113,14 +114,30 @@ release's tag can never be reused, so `edge` could not be replaced.
 
 ### Docker Hub
 
-Versioned tag releases also build and smoke-test the minimal engine image on
-native Linux amd64 and arm64 runners. After release download verification,
-the workflow publishes `DOCKERHUB_USERNAME/cacheteria:X.Y.Z` with SBOM and
-provenance attestations. CI checks the same images without publishing.
-Rolling `edge` releases never publish an image. Configure `DOCKERHUB_USERNAME`
-and a scoped Read/Write `DOCKERHUB_TOKEN` before the first versioned release.
-See [Docker usage and publishing](docs/docker.md) for the runtime constraints
-and local validation commands.
+The [release workflow](.github/workflows/release.yml) calls the
+[container workflow](.github/workflows/docker.yml) directly after verifying
+the GitHub release downloads for a `vX.Y.Z` push. CI runs the same
+[image checks](docs/build-from-source.md#check-the-engine-image) without
+publishing. Neither `main` nor a manual `edge` release publishes images.
+
+Before the first release, create the Docker Hub repository with the intended
+visibility. Set `DOCKERHUB_USERNAME` to the image namespace (`jdubois`) and
+`DOCKERHUB_TOKEN` to a scoped token with Read and Write access to `cacheteria`.
+No Delete permission, Docker Hub password or GitHub package-write permission
+is needed. Enable immutable tags matching `^[0-9]+\.[0-9]+\.[0-9]+$` and
+check for an existing tag before retrying a partial release.
+
+Native Linux amd64 and arm64 runners build and smoke-test the engine image,
+push by digest, then pull and retest the published digest. Only after both
+succeed does the workflow create `jdubois/cacheteria:X.Y.Z`. A failed run
+can leave an untagged digest. There is no rolling `latest` tag.
+
+Each image carries OCI version and source revision labels, maximum-mode
+BuildKit provenance and SBOM attestations. The SBOM covers the runtime,
+builder and restricted build context. Cargo lockfile cataloging includes
+development and platform-specific dependencies, not just the crates linked
+into the stripped executable. These attestations aren't an image signature
+or vulnerability scan. Shipping patched dependencies requires a new release.
 
 ## License
 
