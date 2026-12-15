@@ -1,9 +1,12 @@
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts import release_version
+from scripts import central_bundle, release_version
 
 
 class ReleaseVersionTest(unittest.TestCase):
@@ -36,3 +39,81 @@ class ReleaseVersionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cargo.lock"):
             release_version.sync(self.root, new_version="1.2.3")
         self.assertEqual(before, {name: (self.root / name).read_bytes() for name in before})
+
+    def test_prepare_only_advances_to_a_stable_release(self):
+        release_version.sync(self.root, new_version="1.9.0-SNAPSHOT")
+        release_version.prepare(self.root, "1.9.0")
+        for invalid in ("1.9.0", "1.8.9", "1.9.1-SNAPSHOT", "v1.9.1"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                release_version.prepare(self.root, invalid)
+        self.assertEqual("1.9.0", release_version.sync(self.root))
+        release_version.prepare(self.root, "1.10.0")
+        self.assertEqual("1.10.0", release_version.sync(self.root))
+
+    def test_release_requires_green_ci_and_owner_review_before_atomic_tag_push(self):
+        release_version.sync(self.root, new_version="1.2.3-SNAPSHOT")
+        shutil.copyfile(release_version.__file__, self.root / "scripts/release_version.py")
+        remote = self.root / "remote.git"
+        home = self.root / "gnupg"
+        home.mkdir(mode=0o700)
+        env = {
+            **os.environ, "GNUPGHOME": str(home), "GIT_CONFIG_GLOBAL": os.devnull,
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": "demo/cacheteria", "GITHUB_RUN_ID": "1", "VERSION": "1.2.3",
+            "GITHUB_OUTPUT": str(self.root / "output"), "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
+            "MAVEN_GPG_PASSPHRASE": "",
+        }
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, env=env, text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.invalid")
+        git("add", "engine", "scripts", "maven-extension", "docs")
+        git("commit", "-qm", "Initial")
+        env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+        git("init", "--bare", "-q", str(remote))
+        git("remote", "add", "origin", str(remote))
+        git("push", "-q", "origin", "main")
+        mock = r"""
+            gh() {
+                case "$2" in
+                    */commits/main) echo "${SOURCE:-$GITHUB_SHA}" ;;
+                    */workflows/ci.yml/runs*) echo "${CI_RESULT:-success}" ;;
+                    */approvals) echo "$REVIEWS" ;;
+                    *) return 1 ;;
+                esac
+            }
+            source "$0"
+        """
+
+        def run(step, **overrides):
+            return subprocess.run(
+                ["bash", "-c", mock, str(Path(__file__).with_name("release.sh").resolve()), step],
+                cwd=self.root, env={**env, **overrides}, capture_output=True, text=True, timeout=15,
+            )
+
+        env["REVIEWS"] = '[{"user":{"login":"jdubois"},"state":"approved","environments":[{"name":"release"}]}]'
+        for denied in (
+            {"CI_RESULT": "failure"}, {"REVIEWS": "[]"}, {"REVIEWS": env["REVIEWS"].replace("jdubois", "other")},
+            {"GITHUB_REF": "refs/tags/v1.2.3"}, {"SOURCE": "different"},
+        ):
+            with self.subTest(denied=denied):
+                self.assertNotEqual(0, run("prepare", **denied).returncode)
+                self.assertEqual(env["GITHUB_SHA"], git("rev-parse", "HEAD"))
+        result = run("prepare")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("1.2.3", release_version.sync(self.root))
+        with patch.dict(os.environ, env, GIT_DIR=str(self.root / ".git"), GIT_WORK_TREE=str(self.root)):
+            central_bundle.sign_tag("v1.2.3", central_bundle.disposable_key(), home)
+        self.assertNotEqual(0, run("push", SOURCE="changed").returncode)
+        self.assertEqual("", git("ls-remote", "--tags", "origin"))
+        result = run("push")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(git("rev-parse", "HEAD"), git("ls-remote", "origin", "refs/heads/main").split()[0])
+        self.assertEqual(git("rev-parse", "v1.2.3"), git("ls-remote", "origin", "refs/tags/v1.2.3").split()[0])
+        result = run("verify")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotEqual(0, run("verify", REVIEWS="[]").returncode)
+        self.assertNotEqual(0, run("push").returncode)

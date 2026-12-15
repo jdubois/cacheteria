@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,13 +50,29 @@ def sync(root: Path, *, new_version: str | None = None, tag: str | None = None) 
     return new_version or current
 
 
+def prepare(root: Path, version: str) -> None:
+    current = sync(root)
+    if not VERSION.fullmatch(version) or version.endswith("-SNAPSHOT"):
+        raise ValueError("Expected a stable X.Y.Z release")
+    base = current.removesuffix("-SNAPSHOT")
+    if tuple(map(int, version.split("."))) < tuple(map(int, base.split("."))) or version == current:
+        raise ValueError(f"Release {version} must advance {current}")
+    sync(root, new_version=version)
+    sync(root, tag=f"v{version}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--set", dest="new_version", metavar="VERSION", help="Update all version references")
     mode.add_argument("--tag", help="Require a matching release tag, for example v0.1.0")
+    mode.add_argument("--prepare", metavar="VERSION", help="Prepare and stage only the release version files")
     args = parser.parse_args()
     try:
-        print(sync(ROOT, new_version=args.new_version, tag=args.tag))
+        if args.prepare is not None:
+            prepare(ROOT, args.prepare)
+            subprocess.run(["git", "add", "--", *REFERENCES], cwd=ROOT, check=True)
+        else:
+            print(sync(ROOT, new_version=args.new_version, tag=args.tag))
     except ValueError as error:
         parser.error(str(error))

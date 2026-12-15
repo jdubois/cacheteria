@@ -45,14 +45,27 @@ def disposable_key() -> str:
     return next(line.split(":")[9] for line in keys.splitlines() if line.startswith("fpr:"))
 
 
-def verify_signature(path: Path, signature: Path, fingerprint: str) -> None:
-    status = subprocess.check_output(
-        ["gpg", "--batch", "--status-fd=1", "--verify", signature, path], text=True
-    )
+def check_signer(status: str, fingerprint: str, name: str) -> None:
     # VALIDSIG ends with the primary fingerprint even when a signing subkey was used.
     signers = [line.split()[-1] for line in status.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
     if signers != [fingerprint] or re.search(r"^\[GNUPG:\] (EXPKEYSIG|EXPSIG|REVKEYSIG) ", status, re.M):
-        raise ValueError(f"Expected one valid signature from {fingerprint} for {path.name}")
+        raise ValueError(f"Expected one valid signature from {fingerprint} for {name}")
+
+
+def sign_tag(tag: str, fingerprint: str, home: Path) -> None:
+    # Git streams the tag on stdin, so supply the passphrase on a separate descriptor.
+    signer = home / "sign-tag"
+    signer.write_text(
+        '#!/bin/bash\nexec gpg --batch --pinentry-mode loopback --passphrase-fd 3 "$@" '
+        '3<<< "$MAVEN_GPG_PASSPHRASE"\n'
+    )
+    signer.chmod(0o700)
+    subprocess.run(
+        ["git", "-c", f"gpg.program={signer}", "tag", "-s", "-u", fingerprint, "-m", f"Release {tag}", tag],
+        check=True,
+    )
+    verification = subprocess.run(["git", "verify-tag", "--raw", tag], check=True, text=True, stderr=subprocess.PIPE)
+    check_signer(verification.stderr, fingerprint, tag)
 
 
 def assemble(bundle: Path, version: str, fingerprint: str) -> None:
@@ -65,7 +78,10 @@ def assemble(bundle: Path, version: str, fingerprint: str) -> None:
         name = base + suffix
         path = target.parent / "pom.xml" if suffix == ".pom" else target / name
         signature = target / (name + ".asc")
-        verify_signature(path, signature, fingerprint)
+        status = subprocess.check_output(
+            ["gpg", "--batch", "--status-fd=1", "--verify", signature, path], text=True
+        )
+        check_signer(status, fingerprint, path.name)
         files[name] = (path, signature)
 
     with zipfile.ZipFile(bundle, "x", zipfile.ZIP_DEFLATED) as archive:
@@ -80,14 +96,14 @@ def assemble(bundle: Path, version: str, fingerprint: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", action="store_true", help="Require a matching release tag and the pinned key")
+    parser.add_argument("--sign-tag", metavar="vX.Y.Z", help="Sign the bundle and matching local Git tag with the pinned key")
     args = parser.parse_args()
-    ref = os.environ.get("GITHUB_REF", "") if args.release else None
+    ref = f"refs/tags/{args.sign_tag}" if args.sign_tag is not None else None
     version, fingerprint = coordinates(EXTENSION / "pom.xml", ref)
-    bundle = EXTENSION / "target" / ("central-bundle.zip" if args.release else "central-dry-run.zip")
+    bundle = EXTENSION / "target" / ("central-bundle.zip" if ref else "central-dry-run.zip")
     with tempfile.TemporaryDirectory(prefix="cacheteria-gpg-") as home:
         os.environ["GNUPGHOME"] = home
-        if args.release:
+        if ref:
             key = os.environ.pop("GPG_PRIVATE_KEY", "")
             if not key or not os.environ.get("MAVEN_GPG_PASSPHRASE"):
                 raise ValueError("The release environment requires GPG_PRIVATE_KEY and MAVEN_GPG_PASSPHRASE")
@@ -102,6 +118,8 @@ def main() -> None:
             check=True,
         )
         assemble(bundle, version, fingerprint)
+        if ref:
+            sign_tag(args.sign_tag, fingerprint, Path(home))
         print(f"Verified {bundle} ({GROUP}:{ARTIFACT}:{version})")
 
 

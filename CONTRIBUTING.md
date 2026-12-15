@@ -53,18 +53,50 @@ versions does not establish support for every release or plugin.
 
 ## Releases
 
-### Project version
+### Publish a version
 
-Run `python3 scripts/release_version.py` to check and print the current
-version. Use `--set X.Y.Z` to prepare a release or `--set X.Y.Z-SNAPSHOT`
-to start the next development cycle. The command updates the Rust manifest
-and lockfile, the extension POM, scenario scripts and source installation example.
-It does not commit, tag or publish anything. Historical reproduction guides
-and the pinned consumer workflow stay on their original revisions.
+1. Wait for CI to pass on `main`. In **Actions → [Release](.github/workflows/release.yml)
+   → Run workflow**, select `main` and enter a new version such as `0.1.0`
+   (no `v` or `-SNAPSHOT`). Do not bump versions or push a tag by hand.
+2. Review the source SHA, version diff and candidate checks. As `@jdubois`,
+   choose **Review deployments → release → Approve and deploy**. This one
+   approval authorizes **all three** publications, including Maven Central.
 
-Before tagging, run `python3 scripts/release_version.py --tag vX.Y.Z`.
-Both GitHub Releases and Maven Central require an exact tag match for a
-versioned release. The rolling `edge` build accepts matching snapshot versions.
+Before approval, the workflow checks the proposed version against the Rust
+manifest and lockfile, Maven POM, scenario scripts and source-install example.
+It runs the CI matrix on the versioned sources, including both Maven scenario
+suites, plugin scenarios and both container platforms, without publishing.
+After approval it checks the reviewer and `main` again, prepares the release
+commit, signs the Maven bundle and annotated tag with the pinned key, then
+pushes `main` and `vX.Y.Z` atomically. If `main` moves, review the new commit
+and dispatch again. `main` stays at the released version, not a new snapshot.
+
+Release publishes the GitHub assets with generated notes, verifies downloads,
+publishes Docker Hub, then publishes the extension to Maven Central. A fresh
+consumer checks public downloads, matching JARs and identical uncached, cold and
+warm output. Check the run summary before announcing. A later job can fail
+after earlier artifacts are public: inspect the tag, release, Docker digests and
+[Central deployment](https://central.sonatype.com/publishing/deployments) before
+recovery. Never move a published tag, overwrite a version or blindly repeat an
+upload. Use a new patch release for corrected artifacts.
+
+### One-time repository setup
+
+Make the repository public separately before releasing: public download
+checks and the review gate must work. Allow the workflow's `GITHUB_TOKEN` to
+push the version commit and tag under the repository's branch and tag rules.
+Keep the signing key and Portal credentials separate in **Settings → Environments**:
+
+| Environment | Deployment policy | Environment secrets |
+|---|---|---|
+| `release` | Branch `main` only. Require `@jdubois` as sole reviewer, allow self-review and disable administrator bypass. | `GPG_PRIVATE_KEY` (ASCII-armored, matching `gpg.keyname` in the release profile) and `MAVEN_GPG_PASSPHRASE` |
+| `central` | Branch `main` only, no second reviewer. The approved run uses this only after GitHub and Docker verification. | `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (Central Portal token for the verified namespace) |
+
+These rules are configured outside YAML. Move any existing Portal credentials
+from `release` to `central`; both jobs run from `main`, not the new tag.
+Ensure the public signing key is discoverable and configure [Docker Hub](#docker-hub)
+before the first dispatch. `python3 scripts/release_version.py` prints the
+current synchronized version; `--tag vX.Y.Z` checks a non-snapshot tag match.
 
 ### Extension packaging
 
@@ -81,33 +113,26 @@ do not require GPG or attach extra JARs.
 
 ### Maven Central
 
-The [Maven Central workflow](.github/workflows/maven-central.yml) runs only
-on manual dispatch. With **Stage** unchecked (the default), it uses a
-disposable GPG key and uploads nothing. To run the same dry run locally
+Running [Maven Central](.github/workflows/maven-central.yml) manually is
+always a dry run: it uses a disposable GPG key and uploads nothing.
+To run the same dry run locally
 with JDK 21, Maven, Python 3.10+ and GnuPG, use `python3 scripts/central_bundle.py`.
 Inspect `maven-extension/target/central-dry-run.zip` for the extension POM,
 three JARs, their signatures and checksums. The dry run accepts snapshots;
 it does not validate credentials or contact the Central Portal.
 
-For staging, restrict the GitHub `release` environment to trusted version
-tags and configure `GPG_PRIVATE_KEY` (ASCII-armored), `MAVEN_GPG_PASSPHRASE`,
-`MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` (Central Portal token
-credentials). After CI passes, select the reviewed `vX.Y.Z` tag matching
-the non-SNAPSHOT extension POM and enable **Stage**. The workflow verifies
-each signature against the release profile's primary fingerprint and sends
-only the extension to Central as `USER_MANAGED`. It never publishes automatically.
-
-Review the validated deployment in [Central Portal](https://central.sonatype.com/publishing/deployments)
-before manually publishing it. If the workflow fails or times out after
-upload, check the deployment there before retrying to avoid a duplicate.
+Only the versioned Release caller supplies a revision and the signed bundle.
+It verifies the remote tag, requests `AUTOMATIC` publication and waits for
+`PUBLISHED`. No Portal click is needed. The upload step refuses to repeat
+on a rerun; check the deployment ID in the run summary if interrupted.
 
 ### GitHub Releases
 
 `.github/workflows/release.yml` publishes binaries; nothing is uploaded by hand.
 After CI passes for a push to `main`, it replaces the rolling `edge` prerelease
-(skipping commits that are no longer the tip of `main`). Pushing a `v*` tag
-creates a versioned release from that commit; only maintainers should push such
-tags. Each release holds every platform's engine, the extension JAR/POM, `COMMIT`
+(skipping commits that are no longer the tip of `main`). A tag push alone
+does not trigger publication. Each release holds every platform's engine,
+the extension JAR/POM, `COMMIT`
 and `SHA256SUMS`, plus build-provenance attestations when the repository is
 public. Do not enable immutable releases while `edge` is used: an immutable
 release's tag can never be reused, so `edge` could not be replaced.
@@ -116,12 +141,12 @@ release's tag can never be reused, so `edge` could not be replaced.
 
 The [release workflow](.github/workflows/release.yml) calls the
 [container workflow](.github/workflows/docker.yml) directly after verifying
-the GitHub release downloads for a `vX.Y.Z` push. CI runs the same
+the GitHub release downloads for an approved release. CI runs the same
 [image checks](docs/build-from-source.md#check-the-engine-image) without
-publishing. Neither `main` nor a manual `edge` release publishes images.
+publishing. Neither ordinary `main` pushes nor `edge` publish images.
 
 Before the first release, create the Docker Hub repository with the intended
-visibility. Set `DOCKERHUB_USERNAME` to the image namespace (`jdubois`) and
+visibility. Set the repository secrets `DOCKERHUB_USERNAME` to the image namespace (`jdubois`) and
 `DOCKERHUB_TOKEN` to a scoped token with Read and Write access to `cacheteria`.
 No Delete permission, Docker Hub password or GitHub package-write permission
 is needed. Enable immutable tags matching `^[0-9]+\.[0-9]+\.[0-9]+$` and

@@ -58,15 +58,21 @@ class CentralBundleTest(unittest.TestCase):
                 central.assemble(bundle, "1.2.3", fingerprint)
             self.assertFalse(bundle.exists())
 
-    def test_staging_only_requests_manual_validation(self):
-        script = Path(__file__).with_name("stage-central.sh").resolve()
+    def test_automatic_publication_waits_for_published_and_does_not_repeat_upload(self):
+        script = Path(__file__).with_name("publish-central.sh").resolve()
         mock = r"""
+            sleep() { :; }
+            gh() {
+                printf '[{"jobs":[{"steps":[{"name":"Publish the verified bundle once","conclusion":"%s"}]}]}]' "$PRIOR"
+            }
             curl() {
                 cat >/dev/null
                 echo "$*" >> requests
                 case "$*" in
                     *"/upload?"*) echo 28570f16-da32-4c14-bd2e-c1acc0782365 ;;
-                    *"/status?"*) printf '{"deploymentId":"28570f16-da32-4c14-bd2e-c1acc0782365","deploymentState":"%s"}' "$STATE" ;;
+                    *"/status?"*)
+                        if [[ ! -f validating ]]; then touch validating; STATE=VALIDATED; fi
+                        printf '{"deploymentId":"28570f16-da32-4c14-bd2e-c1acc0782365","deploymentState":"%s"}' "$STATE" ;;
                     *) return 1 ;;
                 esac
             }
@@ -77,16 +83,25 @@ class CentralBundleTest(unittest.TestCase):
             bundle = root / "maven-extension/target/central-bundle.zip"
             bundle.parent.mkdir(parents=True)
             bundle.write_bytes(b"test")
-            for state in ("VALIDATED", "FAILED", "PUBLISHED"):
-                with self.subTest(state=state):
+            for state, prior in (("FAILED", ""), ("PUBLISHED", ""), ("UNKNOWN", ""),
+                                 ("PUBLISHED", "failure"), ("PUBLISHED", "skipped")):
+                with self.subTest(state=state, prior=prior):
                     requests = root / "requests"
                     requests.write_text("")
+                    (root / "validating").unlink(missing_ok=True)
                     result = subprocess.run(
                         ["bash", "-c", mock, "test", script],
                         cwd=root,
                         env={
                             "PATH": os.environ["PATH"],
-                            "GITHUB_REF": "refs/tags/v1.2.3",
+                            "GITHUB_REF": "refs/heads/main",
+                            "GITHUB_EVENT_NAME": "workflow_dispatch",
+                            "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                            "GITHUB_RUN_ATTEMPT": "2" if prior else "1",
+                            "GITHUB_RUN_ID": "1",
+                            "GITHUB_REPOSITORY": "demo/cacheteria",
+                            "PRIOR": prior,
+                            "VERSION": "1.2.3",
                             "MAVEN_CENTRAL_USERNAME": "test",
                             "MAVEN_CENTRAL_PASSWORD": "test",
                             "STATE": state,
@@ -94,7 +109,11 @@ class CentralBundleTest(unittest.TestCase):
                         capture_output=True,
                         timeout=5,
                     )
-                    self.assertEqual(state == "VALIDATED", result.returncode == 0, result.stderr)
-                    upload, status = requests.read_text().splitlines()
-                    self.assertIn("publishingType=USER_MANAGED", upload)
+                    self.assertEqual(state == "PUBLISHED" and prior != "failure", result.returncode == 0, result.stderr)
+                    if prior == "failure":
+                        self.assertEqual("", requests.read_text())
+                        continue
+                    upload, validating, status = requests.read_text().splitlines()
+                    self.assertIn("publishingType=AUTOMATIC", upload)
+                    self.assertEqual(validating, status)
                     self.assertIn("/status?id=28570f16-da32-4c14-bd2e-c1acc0782365", status)

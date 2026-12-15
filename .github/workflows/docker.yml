@@ -1,7 +1,7 @@
 name: Engine container
 
 # CI builds and tests without credentials. Only the versioned release caller
-# enables publishing; edge and manual release runs never call this publisher.
+# enables publishing after approval and download verification.
 on:
   workflow_call:
     inputs:
@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -43,15 +44,16 @@ jobs:
         id: metadata
         env:
           PUBLISH: ${{ inputs.publish }}
-          VERSION: ${{ inputs.version }}
+          REQUESTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(python3 scripts/release_version.py)
           if [[ "$PUBLISH" == true ]]; then
-            test "$GITHUB_EVENT_NAME" = push
-            test "$GITHUB_REF" = "refs/tags/v$VERSION"
-            python3 scripts/release_version.py --tag "v$VERSION"
+            VERSION="$REQUESTED" bash scripts/release.sh verify
+          elif [[ -n "$REQUESTED" ]]; then
+            python3 scripts/release_version.py --set "$REQUESTED"
           fi
+          version=$(python3 scripts/release_version.py)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build local image
@@ -101,6 +103,8 @@ jobs:
         run: |
           set -euo pipefail
           docker pull "$IMAGE@$DIGEST"
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE@$DIGEST")" = "$(git rev-parse HEAD)"
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE@$DIGEST")" = "$VERSION"
           python3 scripts/test_docker.py "$IMAGE@$DIGEST" "$VERSION"
       - name: Record platform digest
         if: inputs.publish
@@ -146,4 +150,8 @@ jobs:
           done
           test "${#sources[@]}" -eq 2
           docker buildx imagetools create --tag "$IMAGE:$VERSION" "${sources[@]}"
-          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" | awk '$1 == "Digest:" {print $2}')
+          [[ "$digest" =~ ^sha256:[[:xdigit:]]{64}$ ]]
+          echo "Docker Hub: $IMAGE:$VERSION at $digest (linux/amd64, linux/arm64)" >> "$GITHUB_STEP_SUMMARY"
