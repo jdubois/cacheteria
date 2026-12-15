@@ -1,47 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 370" width="900" height="370" role="img" aria-labelledby="title desc">
-  <title id="title">BootUI: elapsed time through Maven's test phase</title>
-  <desc id="desc">Seconds for plain Maven versus Cacheteria. First build 112.97 versus 117.06; repeat clean build 112.97 versus 7.30; application change 110.22 versus 43.15; two parallel builds 177.59 versus 33.80.</desc>
-  <rect width="900" height="370" rx="12" fill="#f6f8fa"/>
-  <g font-family="system-ui, sans-serif" fill="#182b42">
-    <text x="24" y="37" font-size="22" font-weight="700">Time to finish the selected tests</text>
-    <g font-size="15">
-      <rect x="584" y="23" width="16" height="14" rx="2" fill="#476382"/>
-      <text x="608" y="36">Plain Maven</text>
-      <rect x="729" y="23" width="16" height="14" rx="2" fill="#00786b"/>
-      <text x="753" y="36">Cacheteria</text>
-      <text x="24" y="76" fill="#465a70">Seconds · lower is better</text>
-      <g fill="#465a70" text-anchor="middle">
-        <text x="220" y="76">0</text><text x="320" y="76">30</text>
-        <text x="420" y="76">60</text><text x="520" y="76">90</text>
-        <text x="620" y="76">120</text><text x="720" y="76">150</text>
-        <text x="820" y="76">180</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="446" viewBox="0 0 960 446" role="img" aria-labelledby="title desc">
+  <title id="title">BootUI CLI: elapsed time through Maven's test phase</title>
+  <desc id="desc">Plain Maven versus Cacheteria, in seconds. First clean build: 112.97 versus 117.06. Repeat clean build: 112.97 versus 7.30. CLI edit without cleaning: 110.22 versus 43.15. Two parallel worktrees: 177.59 versus 33.80.</desc>
+  <rect x=".5" y=".5" width="959" height="445" rx="14" fill="#f6f8fa" stroke="#d5dfe7"/>
+  <g font-family="system-ui, sans-serif" fill="#182b42" style="font-variant-numeric:tabular-nums">
+    <text x="30" y="44" font-size="26" font-weight="700" letter-spacing="-.6">BootUI CLI build times</text>
+    <g font-size="17" font-weight="600">
+      <rect x="609" y="29" width="16" height="16" rx="3" fill="#526c88"/>
+      <text x="634" y="43">Plain Maven</text>
+      <rect x="779" y="29" width="16" height="16" rx="3" fill="#00786b"/>
+      <text x="804" y="43">Cacheteria</text>
+    </g>
+    <path d="M30 66H930 M30 393H930" stroke="#d5dfe7"/>
+    <g font-size="15" fill="#51647a">
+      <text x="30" y="97">Elapsed seconds</text>
+      <g text-anchor="middle">
+        <text x="244" y="97">0</text><text x="346" y="97">30</text><text x="448" y="97">60</text>
+        <text x="550" y="97">90</text><text x="652" y="97">120</text>
+        <text x="754" y="97">150</text><text x="856" y="97">180</text>
       </g>
     </g>
-    <path d="M220 88V320 M320 88V320 M420 88V320 M520 88V320 M620 88V320 M720 88V320 M820 88V320" stroke="#d1dae4"/>
-    <g font-size="16" font-weight="600">
-      <text x="24" y="118">First build</text>
-      <text x="24" y="178">Repeat clean build</text>
-      <text x="24" y="238">App edit, no clean</text>
-      <text x="24" y="298">Two parallel builds</text>
+    <path d="M244 108V376 M346 108V376 M448 108V376 M550 108V376 M652 108V376 M754 108V376 M856 108V376" stroke="#d5dfe7"/>
+    <g font-size="18" font-weight="600">
+      <text x="30" y="143">First clean build</text>
+      <text x="30" y="213">Repeat clean build</text>
+      <text x="30" y="283">CLI edit, no clean</text>
+      <text x="30" y="353">Two parallel builds</text>
     </g>
-    <g fill="#476382">
-      <rect x="220" y="93" width="376.57" height="17"/>
-      <rect x="220" y="153" width="376.57" height="17"/>
-      <rect x="220" y="213" width="367.40" height="17"/>
-      <rect x="220" y="273" width="591.97" height="17"/>
+    <g fill="#526c88">
+      <rect x="244" y="114" width="384.098" height="18" rx="3"/>
+      <rect x="244" y="184" width="384.098" height="18" rx="3"/>
+      <rect x="244" y="254" width="374.748" height="18" rx="3"/>
+      <rect x="244" y="324" width="603.806" height="18" rx="3"/>
     </g>
     <g fill="#00786b">
-      <rect x="220" y="115" width="390.20" height="17"/>
-      <rect x="220" y="175" width="24.33" height="17"/>
-      <rect x="220" y="235" width="143.83" height="17"/>
-      <rect x="220" y="295" width="112.67" height="17"/>
+      <rect x="244" y="141" width="398.004" height="18" rx="3"/>
+      <rect x="244" y="211" width="24.82" height="18" rx="3"/>
+      <rect x="244" y="281" width="146.71" height="18" rx="3"/>
+      <rect x="244" y="351" width="114.92" height="18" rx="3"/>
     </g>
-    <g font-size="15" font-weight="600">
-      <text x="605" y="107">112.97</text><text x="619" y="129">117.06</text>
-      <text x="605" y="167">112.97</text><text x="253" y="189">7.30</text>
-      <text x="596" y="227">110.22</text><text x="372" y="249">43.15</text>
-      <text x="821" y="287">177.59</text><text x="341" y="309">33.80</text>
+    <g font-size="17" font-weight="650" stroke="#f6f8fa" stroke-width="5" paint-order="stroke">
+      <text x="638" y="129">112.97 s</text><text x="652" y="156" fill="#006b60">117.06 s</text>
+      <text x="638" y="199">112.97 s</text><text x="279" y="226" fill="#006b60">7.30 s</text>
+      <text x="629" y="269">110.22 s</text><text x="401" y="296" fill="#006b60">43.15 s</text>
+      <text x="858" y="339">177.59 s</text><text x="369" y="366" fill="#006b60">33.80 s</text>
     </g>
-    <text x="24" y="351" font-size="14" fill="#465a70">Repeat clean build: median of three runs. Other rows: one pair. Parallel builds: time until both finish.</text>
+    <text x="30" y="425" font-size="15" fill="#51647a">Repeat: median of three runs. Other rows: one pair. Parallel: elapsed time until both builds finished.</text>
   </g>
 </svg>

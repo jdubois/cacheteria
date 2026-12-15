@@ -224,6 +224,8 @@ those of `mvn` on `PATH`, not necessarily your build. Doctor never runs
 the project wrapper. In a trusted wrapper-only project, check it separately
 with `./mvnw --version`.
 
+![Example cacheteria doctor output from BootUI, with temporary paths shortened. The extension, engine, shared instance and Docker checks passed.](images/doctor.svg)
+
 If `target/cacheteria-analysis.json` exists in the module or root, Doctor
 shows up to five of the slowest bypassed or unsaved goals. The report may
 be stale. Refresh it with `mvn -Dcacheteria.analyze=true verify`.

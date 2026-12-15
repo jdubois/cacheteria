@@ -68,6 +68,8 @@ revision. BootUI CLI and Petclinic both reported 100% hit rates for eligible
 goals, but Petclinic ran tests fresh under the then-default `strict` policy.
 See [Spring Boot builds](#spring-boot-builds) for the newer Auto results.
 
+![14 December warm shared cache speedups relative to cache off: BootUI CLI 16.05×, OpenFeign 11.71×, Druid core 4.39×, generated reactor 2.55×, jsoup 1.91×, Hutool 1.22× and Spring Petclinic 1.01× under the earlier strict policy.](images/clean-build-speedups.svg)
+
 | Workload (raw results) | Cache off | First fill | Warm, private | Warm, shared | Shared hits / all goals |
 |---|---:|---:|---:|---:|---:|
 | [BootUI CLI + dependencies](../benchmarks/2026-12-14/boot-ui.json) | 114.273 s | 120.216 s | 8.189 s | 7.120 s | 10/25 |
@@ -113,7 +115,7 @@ CPU time adds up work across cores, so it can exceed the time you spend
 waiting. Both percentages compare the medians of the plain and cached runs
 in [trials 2, 3 and 8](reproduce-bootui.md#original-measurements).
 
-![BootUI elapsed time in seconds. The first build took slightly longer. Repeat clean builds, application edits and two parallel builds finished faster.](images/bootui-wall-time.svg)
+![BootUI CLI elapsed times, plain Maven versus Cacheteria: first clean build 112.97 vs. 117.06 seconds, repeat clean build 112.97 vs. 7.30, CLI edit without cleaning 110.22 vs. 43.15, and two parallel builds 177.59 vs. 33.80.](images/bootui-wall-time.svg)
 
 The study ran `./mvnw -pl bootui-cli -am test` with or without `clean`. The
 **app** in the chart is BootUI's command-line application (`bootui-cli`).

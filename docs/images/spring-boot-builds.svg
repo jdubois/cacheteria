@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="350" viewBox="0 0 960 350" role="img" aria-labelledby="title desc">
+  <title id="title">Spring Boot build times with and without a warm cache</title>
+  <desc id="desc">Spring Petclinic clean verify: 45.514 seconds with caching disabled versus 7.729 seconds with a warm shared engine, 5.9 times faster. BootUI Spring sample repeat package: 98.512 seconds without the extension versus 4.488 seconds with a warm private engine, 22 times faster. Both warm builds reused test reports.</desc>
+  <rect x=".5" y=".5" width="959" height="349" rx="14" fill="#f6f8fa" stroke="#d5dfe7"/>
+  <g font-family="system-ui, sans-serif" fill="#182b42" style="font-variant-numeric:tabular-nums">
+    <text x="30" y="44" font-size="26" font-weight="700" letter-spacing="-.6">Spring Boot build times</text>
+    <g font-size="17" font-weight="600">
+      <rect x="624" y="29" width="16" height="16" rx="3" fill="#526c88"/>
+      <text x="649" y="43">Uncached</text>
+      <rect x="770" y="29" width="16" height="16" rx="3" fill="#00786b"/>
+      <text x="795" y="43">Warm cache</text>
+    </g>
+    <path d="M30 66H930 M30 296H930" stroke="#d5dfe7"/>
+    <g font-size="15" fill="#51647a">
+      <text x="30" y="97">Elapsed seconds</text>
+      <g text-anchor="middle">
+        <text x="244" y="97">0</text><text x="369" y="97">25</text><text x="494" y="97">50</text>
+        <text x="619" y="97">75</text><text x="744" y="97">100</text>
+      </g>
+    </g>
+    <path d="M244 108V277 M369 108V277 M494 108V277 M619 108V277 M744 108V277" stroke="#d5dfe7"/>
+    <g font-size="21" font-weight="650">
+      <text x="30" y="142">Spring Petclinic</text>
+      <text x="30" y="236">BootUI Spring</text>
+    </g>
+    <g font-size="16" fill="#51647a">
+      <text x="30" y="168">clean verify · shared</text>
+      <text x="30" y="262">package · private</text>
+    </g>
+    <g fill="#526c88">
+      <rect x="244" y="118" width="227.57" height="22" rx="3"/>
+      <rect x="244" y="212" width="492.56" height="22" rx="3"/>
+    </g>
+    <g fill="#00786b">
+      <rect x="244" y="151" width="38.645" height="22" rx="3"/>
+      <rect x="244" y="245" width="22.44" height="22" rx="3"/>
+    </g>
+    <g font-size="18" font-weight="650" stroke="#f6f8fa" stroke-width="5" paint-order="stroke">
+      <text x="482" y="136">45.5 s</text>
+      <text x="293" y="169" fill="#006b60">7.7 s</text>
+      <text x="747" y="230">98.5 s</text>
+      <text x="277" y="263" fill="#006b60">4.5 s</text>
+    </g>
+    <g text-anchor="middle" fill="#006b60">
+      <g font-size="36" font-weight="750" letter-spacing="-1">
+        <text x="877" y="147">5.9×</text>
+        <text x="877" y="241">22×</text>
+      </g>
+      <g font-size="16" font-weight="600">
+        <text x="877" y="170">faster</text><text x="877" y="264">faster</text>
+      </g>
+    </g>
+    <g font-size="16" fill="#51647a">
+      <text x="30" y="328">Warm builds restored test reports instead of rerunning tests.</text>
+      <text x="930" y="328" text-anchor="end">15 Dec 2026</text>
+    </g>
+  </g>
+</svg>

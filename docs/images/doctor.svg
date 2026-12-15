@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="324" viewBox="0 0 960 324" role="img" aria-labelledby="title desc">
+  <title id="title">Running cacheteria doctor in the BootUI checkout</title>
+  <desc id="desc">Example terminal output with temporary paths shortened. Maven 3.10.3 uses Java 27. The extension is declared and its JAR is available. The shared instance, dashboard and Docker are reachable.</desc>
+  <rect width="960" height="324" rx="14" fill="#182b42"/>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="18" fill="#eef5fa">
+    <text x="30" y="41" font-weight="700"><tspan fill="#6ce0c4">$ </tspan>cacheteria doctor</text>
+    <g fill="#c4d4e3">
+      <text x="30" y="82">Cacheteria 0.1.0-SNAPSHOT | Maven root: …/bootui</text>
+      <text x="30" y="111">Maven 3.10.3 | Java 27.0.1.1 (mvn on PATH)</text>
+    </g>
+    <g xml:space="preserve">
+      <text x="30" y="147"><tspan fill="#6ce0c4" font-weight="700">OK</tspan>  Maven extension 0.1.0-SNAPSHOT declared</text>
+      <text x="30" y="176"><tspan fill="#6ce0c4" font-weight="700">OK</tspan>  Extension JAR found in the local repository</text>
+      <text x="30" y="205"><tspan fill="#6ce0c4" font-weight="700">OK</tspan>  Maven engine: …/bin/cacheteria</text>
+      <text x="30" y="234" fill="#c4d4e3">Store: …/cache</text>
+      <text x="30" y="263"><tspan fill="#6ce0c4" font-weight="700">OK</tspan>  Shared instance reachable | Dashboard enabled</text>
+      <text x="30" y="292"><tspan fill="#6ce0c4" font-weight="700">OK</tspan>  Docker reachable</text>
+    </g>
+  </g>
+</svg>

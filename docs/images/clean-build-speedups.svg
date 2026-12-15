@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="485" viewBox="0 0 960 485" role="img" aria-labelledby="title desc">
+  <title id="title">Warm shared cache speedups across seven clean builds, 14 December 2026</title>
+  <desc id="desc">Uncached time divided by warm shared time. BootUI CLI 16.05 times, OpenFeign 11.71, Druid core 4.39, generated reactor 2.55, jsoup 1.91, Hutool 1.22, Spring Petclinic 1.01. This historical comparison predates Testcontainers Auto.</desc>
+  <rect x=".5" y=".5" width="959" height="484" rx="14" fill="#f6f8fa" stroke="#d5dfe7"/>
+  <g font-family="system-ui, sans-serif" fill="#182b42" style="font-variant-numeric:tabular-nums">
+    <text x="30" y="44" font-size="26" font-weight="700" letter-spacing="-.6">Warm shared cache speedups</text>
+    <text x="930" y="43" font-size="17" fill="#51647a" text-anchor="end">14 Dec 2026 · clean builds</text>
+    <path d="M30 66H930 M30 432H930" stroke="#d5dfe7"/>
+    <g fill="#51647a" font-size="15">
+      <text x="30" y="98">Workload</text>
+      <g text-anchor="middle">
+        <text x="276" y="98">1×</text><text x="372" y="98">4×</text>
+        <text x="500" y="98">8×</text><text x="628" y="98">12×</text><text x="756" y="98">16×</text>
+      </g>
+      <text x="930" y="98" text-anchor="end">Speedup</text>
+    </g>
+    <path d="M244 108V413 M372 108V413 M500 108V413 M628 108V413 M756 108V413" stroke="#d5dfe7"/>
+    <g font-size="18" font-weight="600">
+      <text x="30" y="135">BootUI CLI</text><text x="30" y="179">OpenFeign</text>
+      <text x="30" y="223">Druid core</text><text x="30" y="267">Generated reactor</text>
+      <text x="30" y="311">jsoup</text><text x="30" y="355">Hutool · 4 threads</text>
+      <text x="30" y="399">Spring Petclinic</text>
+    </g>
+    <g fill="#00786b">
+      <rect x="244" y="118" width="513.587" height="21" rx="3"/>
+      <rect x="244" y="162" width="374.846" height="21" rx="3"/>
+      <rect x="244" y="206" width="140.340" height="21" rx="3"/>
+      <rect x="244" y="250" width="81.685" height="21" rx="3"/>
+      <rect x="244" y="294" width="61.090" height="21" rx="3"/>
+      <rect x="244" y="338" width="39.035" height="21" rx="3"/>
+      <rect x="244" y="382" width="32.427" height="21" rx="3"/>
+    </g>
+    <path d="M276 107V413" stroke="#182b42" stroke-dasharray="4 4" stroke-width="1.5"/>
+    <g fill="#006b60" font-size="20" font-weight="700" text-anchor="end">
+      <text x="930" y="135">16.05×</text><text x="930" y="179">11.71×</text>
+      <text x="930" y="223">4.39×</text><text x="930" y="267">2.55×</text>
+      <text x="930" y="311">1.91×</text><text x="930" y="355">1.22×</text>
+      <text x="930" y="399">1.01×</text>
+    </g>
+    <text x="30" y="464" font-size="16" fill="#51647a">1× means no change. Petclinic used the earlier strict policy and ran its tests on every build.</text>
+  </g>
+</svg>

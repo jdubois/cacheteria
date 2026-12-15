@@ -29,11 +29,12 @@ and matching build results.
 [AI agents and git worktrees](docs/worktrees.md) · [Open the dashboard](#watch-live-builds) ·
 [See benchmarks](docs/performance.md) · [FAQ](docs/faq.md)
 
-[![Cacheteria Builds: worktrees on the left, a module timeline and the slowest Maven goals with an expanded cache miss on the right.](docs/images/dashboard-builds.png)](docs/dashboard.md)
+[![BootUI Spring sample after clean package: five of eleven goals hit the cache, including both compiler goals, Surefire, JAR and Spring Boot repackaging. The expanded Surefire row shows 165 files restored.](docs/images/dashboard-bootui.png)](docs/dashboard.md)
 
-**Read the timeline:** green bars are cache hits, orange bars are misses.
-Select a bar to see why a goal ran, or open **Cache** to see the files
-behind a hit. [Take the dashboard tour →](docs/dashboard.md)
+**Read the timeline:** this BootUI `clean package` build reused all five
+eligible goals in green. The other six ran normally. Expand **Reports hit**
+to see how long the original tests took and what Maven restored.
+[Take the dashboard tour →](docs/dashboard.md)
 
 ## When does it help?
 
@@ -46,12 +47,14 @@ clean builds, but a code change can invalidate its entire test suite.
 In our [Spring Boot benchmarks](docs/performance.md#spring-boot-builds),
 Spring Petclinic's `clean verify` took **7.7 seconds instead of 45.5** with a
 warm cache. On BootUI's Spring sample, a repeat `mvn package` took
-**4.5 seconds instead of 98.5**. Both builds restored test reports rather
-than rerunning tests. BootUI reported 403 cases, including three
-[declared skips](docs/reference.md#expected-skips).
+**4.5 seconds instead of 98.5**.
 
+[![Elapsed time with a warm cache versus uncached: Spring Petclinic was 5.9× faster with a shared engine and BootUI Spring was 22× faster with a private engine.](docs/images/spring-boot-builds.svg)](docs/performance.md#spring-boot-builds)
+
+Both warm builds restored test reports instead of rerunning tests. BootUI
+reported 403 cases, including three [declared skips](docs/reference.md#expected-skips).
 The first build can be slower. Changing one test in the Spring sample
-invalidated the whole test suite and brought `mvn package` back to 94.4 seconds.
+invalidated the whole suite and brought `mvn package` back to 94.4 seconds.
 
 In a separate [BootUI CLI study](docs/performance.md#bootui-cli), a repeat `clean test`
 took **7.30 seconds instead of 112.97**. Most tests belonged to the shared engine.

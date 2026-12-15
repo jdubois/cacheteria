@@ -2,8 +2,9 @@
 
 **Builds** answers “Why did Maven run this goal?” **Cache** answers
 “What did we save, and which worktrees can use it?” **Settings** shows
-the switches Maven used and lets you prepare or queue the next run. The screenshots follow
-a sample `storefront` project after a change to its `checkout` module.
+the switches Maven used and lets you prepare or queue the next run. The tour
+follows a `storefront` project after a change to its `checkout` module and
+uses BootUI to illustrate an unexpected test skip.
 
 ## Open the dashboard
 
@@ -119,6 +120,12 @@ The dashboard shows the unexpected skip count and up to five ordinary
 `Class#method` identifiers, never the skip messages. Dynamic names can
 contain private data and are omitted. Search **Builds** by identifier or
 reason and expand a goal for advice. The dashboard doesn't edit declarations.
+
+![BootUI in Settings → Test caching: Surefire is marked Unsaved. Auto names the skipped benchmark and recommends inspecting its XML report.](images/dashboard-skips.png)
+
+In this focused BootUI run, four tests passed and one optional benchmark
+was skipped. Maven succeeded, but Auto didn't save the suite. Only declare
+the skip if the condition that controls it is part of the cache key.
 
 Choose **Strict** to run tests fresh in [Testcontainers modules](reference.md#testcontainers),
 especially when images or external services can change. **Off** removes the
