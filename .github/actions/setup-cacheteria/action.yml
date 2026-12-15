@@ -109,10 +109,11 @@ runs:
         gh release download "$TAG" --repo "$REPO" --dir "$DL" "${patterns[@]}"
         for a in "${assets[@]}"; do
           expected=$(awk -v f="$a" '$2 == f || $2 == "*" f { print $1 }' "$DL/SHA256SUMS")
+          # Hash stdin: backslashes in Windows paths can add an escape prefix to the digest.
           if command -v sha256sum > /dev/null; then
-            actual=$(sha256sum "$DL/$a" | cut -d' ' -f1)
+            actual=$(sha256sum -b < "$DL/$a" | cut -d' ' -f1)
           else
-            actual=$(shasum -a 256 "$DL/$a" | cut -d' ' -f1)
+            actual=$(shasum -a 256 -b < "$DL/$a" | cut -d' ' -f1)
           fi
           if [[ -z "$expected" || "$expected" != "$actual" ]]; then
             echo "::error::Checksum mismatch for $a in $REPO@$TAG."
