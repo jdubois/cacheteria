@@ -5,6 +5,13 @@
 
 # Cacheteria
 
+> [!NOTE]
+> ⚠️ Cacheteria is EXPERIMENTAL. Use it at your own risk.
+>
+> ⭐️ If you like Cacheteria and want to support it, please give a star to this GitHub repo.
+>
+> 🐞 If you want to fix it or improve it, [contributions](CONTRIBUTING.md) to this repository are welcome.
+
 **Fast, isolated Maven builds for developers and AI coding agents.**
 
 Change one application without recompiling and retesting every unchanged
@@ -51,13 +58,6 @@ way**: that benchmark used the previous strict Testcontainers default.
 The [disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees)
 compare two isolated repositories. If you already share one, the cache
 adds space.
-
-> [!NOTE]
-> Cacheteria is experimental. Use it with trusted projects and cache writers.
-> A test hit restores reports and any supported JaCoCo execution data
-> **without rerunning tests**. To run tests against the current environment
-> while reusing compiled classes, run `mvn -Dcacheteria.tests=false clean verify`.
-> For a fully uncached release check, use `mvn -Dcacheteria.enabled=false clean verify`.
 
 For [Testcontainers](docs/reference.md#testcontainers), the default **Auto**
 mode checks Docker once per build. It can reuse a passing suite when the
@@ -139,8 +139,18 @@ usual repository while caching build outputs, add `-Dcacheteria.repo=false`.
 
 ## Install and run with Docker
 
-Skip the native download. [Enable the extension](#2-enable-it-in-your-project)
-in your project, then pull the matching [Docker Hub image](https://hub.docker.com/r/jdubois/cacheteria/tags).
+The Docker image packages the **Cacheteria engine**. How you use it depends
+on where you run Maven:
+
+- **Running Maven on your laptop?** [Start the engine on your laptop](#watch-live-builds).
+  The [standalone Docker dashboard](docs/docker.md#open-the-dashboard) serves
+  your browser, not Maven requests. It won't show builds running on the host.
+  Your tests can still use Docker.
+- **Building inside Docker?** Mount the engine in the official Maven container
+  as shown below, or [copy it into your Maven image](docs/docker.md#add-the-engine-to-a-maven-build-image).
+
+[Enable the extension](#2-enable-it-in-your-project) in your project,
+then pull the matching [Docker Hub image](https://hub.docker.com/r/jdubois/cacheteria/tags).
 Replace `X.Y.Z` with the version in your XML. There is no `latest` tag.
 
 ```sh
@@ -148,8 +158,7 @@ IMAGE=jdubois/cacheteria:X.Y.Z
 docker pull "$IMAGE"
 ```
 
-The image contains the engine, not Maven. Mount it inside the official
-Maven container so both run together. This requires a POSIX shell and
+The following command requires a POSIX shell and
 Docker with [image mounts](https://docs.docker.com/engine/storage/image-mounts/)
 and the containerd image store. From your Maven project's root, run:
 
@@ -166,12 +175,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
 
 Repeat `docker run` and look for `[cacheteria] HIT`. Each container writes
 `target/` in your checkout and reuses Maven downloads and cached outputs
-under `/data`. If your Docker setup doesn't support image mounts,
-[copy the released engine into a Maven image](docs/docker.md#add-the-engine-to-a-maven-build-image).
-
-Running `mvn` directly on your laptop instead? Start Cacheteria on the
-laptop too. The [standalone Docker dashboard](docs/docker.md#open-the-dashboard)
-publishes a browser port, not a Maven endpoint. Your tests can still use Docker.
+under `/data`.
 
 ## Watch live builds
 
@@ -256,6 +260,11 @@ with plain Maven to measure end-to-end savings.
 
 ## Limitations
 
+Use Cacheteria only with [trusted projects and cache writers](SECURITY.md).
+A test hit restores reports and supported JaCoCo data **without rerunning tests**.
+Use `mvn -Dcacheteria.tests=false clean verify` for fresh tests or
+`mvn -Dcacheteria.enabled=false clean verify` for a fully uncached release check.
+
 By default, Cacheteria supports Kotlin 2.x and Maven Compiler, Surefire and
 JAR 3.x. It also caches selected Enforcer, Spotless, Checkstyle and PMD checks
 and separate JARs attached by Shade or Spring Boot. Quarkus and Failsafe
@@ -264,7 +273,6 @@ caching require [explicit opt-in](docs/reference.md#optional-goals).
 [JaCoCo](docs/reference.md#jacoco-coverage) works with one reusable test fork
 writing a fresh, module-local `.exec` file. JaCoCo's own goals still run.
 Existing classes, custom toolchains and untracked test inputs can limit
-reuse. See [supported configurations](docs/reference.md) and the
-[trust model](SECURITY.md).
+reuse. See [supported configurations](docs/reference.md).
 
 [Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
