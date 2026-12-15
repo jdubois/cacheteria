@@ -27,8 +27,9 @@ a `CACHETERIA_REMOTE` endpoint.
 
 The second checkout puts a pinned Cacheteria revision in `.cacheteria/`.
 If you copied an older example, update its `ref` even if the extension
-version in `.mvn/extensions.xml` hasn't changed. Earlier snapshots could
-reuse [Testcontainers test results](reference.md#testcontainers) by default.
+version in `.mvn/extensions.xml` hasn't changed. To require fresh tests in
+[Testcontainers modules](reference.md#testcontainers) regardless of Docker
+availability, pass `-Dcacheteria.testcontainers=strict` to Maven.
 
 After checkout and `actions/setup-java`, the essential steps are:
 

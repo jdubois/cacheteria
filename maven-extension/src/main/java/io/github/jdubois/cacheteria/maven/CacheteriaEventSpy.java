@@ -36,6 +36,7 @@ public class CacheteriaEventSpy extends AbstractEventSpy {
     public void onEvent(Object event) {
         if (event instanceof MavenExecutionRequest request) {
             client.beginSession();
+            request.getData().remove(DockerProbe.class.getName());
             configureRepository(request);
         } else if (event instanceof RepositoryEvent transfer
                 && transfer.getType() == RepositoryEvent.EventType.ARTIFACT_DOWNLOADED

@@ -432,6 +432,7 @@ fn default_live_settings_are_validated_cancelable_and_claimed_once_per_checkout(
     assert_eq!(post(apply.clone()), 409);
     assert_eq!(post(cancel.clone()), 204);
     assert!(snapshot()["pending"].is_null());
+    let apply = json!({"apply":["testcontainers=auto"]});
     assert_eq!(post(apply.clone()), 204);
     assert_eq!(post(cancel), 409);
     let claim = |key: &str| {

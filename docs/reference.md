@@ -12,7 +12,7 @@ copying, `clean`, `install` and `deploy`, run normally.
 |---|---|---|
 | Maven Compiler 3.x | `compile`, `testCompile` | Restores compiler outputs and tracking files, registers generated source roots and replays Maven project state. |
 | Kotlin Maven 2.x | `compile`, `test-compile` | Restores Kotlin classes and module metadata. A following `javac` fingerprints the Kotlin outputs. |
-| Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. [Testcontainers modules](#testcontainers) run normally by default. |
+| Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. [Testcontainers modules](#testcontainers) also check Docker by default. |
 | Maven JAR 3.x | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
 | Maven Shade 3.x | `shade` | Restores and attaches a separate shaded JAR. Requires `shadedArtifactAttached=true`, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
 | Spring Boot 3.x/4.x | `repackage` | Restores and attaches a separate repackaged JAR. Requires a classifier, no custom layout factory, layers or launch script. |
@@ -99,16 +99,43 @@ restoring reports alone cannot tell the plugin it already ran a suite.
 
 ### Testcontainers
 
-By default (`cacheteria.testcontainers=strict`), a direct or transitive
-`org.testcontainers` dependency makes **all Surefire and Failsafe executions
-in that module** run normally. This includes mixed suites, even with
-`cacheteria.tests.<id>=true`. Cacheteria neither restores nor saves their
-reports or coverage data. Compilation and packaging remain eligible for reuse.
+With a direct or transitive `org.testcontainers` dependency, the policy
+applies to **each Surefire and eligible Failsafe execution in that module**,
+not individual test classes. It covers reports and supported coverage data,
+not compilation or packaging. Failsafe caching still requires [opt-in](#optional-goals).
 
-Maven cannot predict Docker availability, image selection or skip conditions
-in a test JVM. A previous pass or skip could hide a failure today. If only
-the integration suite needs Docker, allow reuse of **just** the self-contained
-unit suite with `-Dcacheteria.testcontainers.surefire.default-test=off`.
+| `cacheteria.testcontainers` | When can Cacheteria reuse results? |
+|---|---|
+| `auto` (default) | Docker responds, its fingerprint and other inputs match, and the saved run passed with no reported skips. |
+| `strict` | Never. Maven runs the goal normally, with no test cache lookup or save. Use this for live services or mutable images. |
+| `off` | Apply the usual test cache rules without checking Docker or requiring zero skips. Use only for self-contained suites. |
+
+**Auto** runs `docker info` once, on the first eligible Testcontainers goal
+of the Maven invocation. If the CLI is missing, fails, returns incomplete
+information or takes more than two seconds, Cacheteria bypasses lookup and
+save for these goals. Maven and JUnit still decide which tests run. A later
+build checks Docker again.
+
+The fingerprint covers the Docker engine ID, server version, OS type,
+architecture, kernel version and [selected environment settings](architecture.md#keys-and-portability).
+It **does not** check image contents, container startup or service health.
+The CLI and forked test JVM may use different endpoints. A hit won't detect
+a change during the build or prove that tests would still pass. Pin images
+by digest and use `strict` when those assumptions don't hold.
+
+Auto needs fresh `TEST-*.xml` reports showing that tests ran. **One skipped
+test, even an unrelated disabled test, prevents saving the whole execution.**
+Missing, stale or invalid reports also prevent saving. Check Maven's
+`could not store` message or the dashboard's **Test caching by module**.
+Run `mvn clean verify` to discard stale reports.
+
+If only integration tests need Docker, keep them fresh and allow reuse of
+just the self-contained unit suite:
+
+```sh
+mvn clean verify -Dcacheteria.testcontainers=strict -Dcacheteria.testcontainers.surefire.default-test=off
+```
+
 Use the exact execution ID shown by Maven, not a test class name.
 
 If an existing `h2` profile also makes the integration suite self-contained,
@@ -128,12 +155,11 @@ Maven profiles, including inherited profiles. It does **not** infer safety
 from a profile name or detect a live database. Declare other inputs
 [explicitly](#fresh-tests-and-declared-inputs) or keep tests fresh.
 
-Modes are `strict` and `off`. Maven `-D` properties take precedence over
-JVM system properties, then module or profile properties. Within one source
+Maven `-D` properties take precedence over JVM system properties, then
+dashboard overrides, then module or profile properties. Within one source
 the plugin and execution setting wins over `cacheteria.testcontainers`.
 For example, `-Dcacheteria.testcontainers=strict` overrides the POM above.
-Unknown modes bypass reuse. Global `off` removes the dependency check for
-all executions; neither form overrides `cacheteria.tests=false` or other
+Unknown modes bypass reuse. No mode overrides `cacheteria.tests=false` or other
 safety checks. For Docker Compose or custom clients without a Testcontainers
 dependency, use `-Dcacheteria.tests=false`.
 
@@ -213,8 +239,8 @@ the listed environment variables. Use absolute paths. CLI examples assume
 | `-Dcacheteria.tests=false` | `true` | [Run Surefire and Failsafe normally](#fresh-tests-and-declared-inputs), without reading or saving results, even with `-Dcacheteria.extended=true`. |
 | `-Dcacheteria.tests.<id>=false` | Inherited | Disable test caching by execution ID. |
 | `-Dcacheteria.testInputs` / `-Dcacheteria.testEnv` | Unset | Declare extra files, directories or environment variables for test results. |
-| `-Dcacheteria.testcontainers=off` | `strict` | Opt out of the automatic [Testcontainers](#testcontainers) test-cache bypass. |
-| `-Dcacheteria.testcontainers.surefire.<id>` / `-Dcacheteria.testcontainers.failsafe.<id>` | Inherited | Set `strict` or `off` for one plugin execution. |
+| `-Dcacheteria.testcontainers=strict` | `auto` | Choose [Testcontainers](#testcontainers) reuse: `auto`, `strict` or `off`. |
+| `-Dcacheteria.testcontainers.surefire.<id>` / `-Dcacheteria.testcontainers.failsafe.<id>` | Inherited | Set `auto`, `strict` or `off` for one plugin execution. |
 | `-Dcacheteria.prefetchImages` | Unset | Prefetch explicitly pinned Docker images. |
 | `-Dcacheteria.extended=true` | `false` | Enable selected Quarkus and Failsafe rules. |
 | `-Dcacheteria.failsafe` | `cacheteria.extended` | Enable or disable Failsafe caching independently of Quarkus. |
@@ -296,7 +322,7 @@ goals and estimated goal time saved or added across the retained rows.
 **Pause updates** freezes the display, not Maven.
 
 **Reports hit** means Maven did not rerun the test goal. Expand a bypassed
-goal to see why Maven ran it, for example because of a Testcontainers dependency.
+goal to see why Maven ran it, for example because Docker was unavailable.
 
 Passed and failed reflect Maven's session result. **Interrupted** means the
 connection closed without a verdict; check the Maven log. The instance

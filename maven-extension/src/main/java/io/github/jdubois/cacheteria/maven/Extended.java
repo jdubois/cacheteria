@@ -8,7 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.project.MavenProject;
@@ -288,14 +290,19 @@ final class Extended {
         }
     }
 
-    // integration-test defers failure to verify, so runner.run() returning is not evidence of success.
-    static void checkSummary(File file) throws Exception {
+    static DocumentBuilder reportReader() throws ParserConfigurationException {
         var factory = DocumentBuilderFactory.newDefaultInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-        Element root = factory.newDocumentBuilder().parse(file).getDocumentElement();
+        return factory.newDocumentBuilder();
+    }
+
+    // integration-test defers failure to verify, so runner.run() returning is not evidence of success.
+    static int checkSummary(File file) throws Exception {
+        Element root = reportReader().parse(file).getDocumentElement();
         var messages = root.getElementsByTagName("failureMessage");
+        int skipped = count(root, "skipped");
         require(
                 "failsafe-summary".equals(root.getTagName())
                         && (!root.hasAttribute("result") || Set.of("0", "null").contains(root.getAttribute("result")))
@@ -303,12 +310,13 @@ final class Extended {
                         && count(root, "errors") == 0
                         && count(root, "failures") == 0
                         && (root.getElementsByTagName("flakes").getLength() == 0 || count(root, "flakes") == 0)
-                        && count(root, "completed") > count(root, "skipped")
+                        && count(root, "completed") > skipped
                         && (messages.getLength() == 0
                                 || (messages.getLength() == 1
                                         && "true".equals(((Element) messages.item(0)).getAttribute("xsi:nil"))
                                         && messages.item(0).getTextContent().isBlank())),
                 "Failsafe summary does not establish success");
+        return skipped;
     }
 
     private static int count(Element root, String field) {

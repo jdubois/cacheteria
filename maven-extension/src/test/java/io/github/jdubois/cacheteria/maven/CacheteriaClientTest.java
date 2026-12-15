@@ -47,6 +47,13 @@ class CacheteriaClientTest {
         var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
         var project = new MavenProject();
         session.setCurrentProject(project);
+        assertTrue(CacheSetting.build(session, project, false)
+                .contains("\"testcontainers\":{\"value\":\"auto\",\"source\":\"Default\"}"));
+        project.getProperties().setProperty("cacheteria.testcontainers", "strict");
+        var auto = LiveSettings.parse("{\"overrides\":[\"testcontainers=auto\"]}");
+        request.getData().put(LiveSettings.class.getName(), new LiveSettings("checkout", auto));
+        assertTrue(CacheSetting.testSettings(session, project, "unit", "surefire")
+                .contains("\"testcontainers\":{\"value\":\"auto\",\"source\":\"Dashboard\"}"));
         var overrides = LiveSettings.parse("""
                 {"overrides":["tests=false","testcontainers=off","analyze=true","extended=true","repo=false"]}
                 """);
@@ -115,7 +122,9 @@ class CacheteriaClientTest {
         assertTrue(TestPolicy.freshReason(session, mojo).contains("cacheteria.tests"));
 
         request.getUserProperties().remove("cacheteria.tests");
-        TestPolicy.appendInputs(new StringBuilder(), session, mojo);
+        assertFalse(TestPolicy.appendInputs(new StringBuilder(), session, mojo));
+        assertFalse(request.getData().containsKey(DockerProbe.class.getName()));
+        project.getProperties().setProperty("cacheteria.testcontainers", "strict");
         project.setArtifacts(Set.of(new DefaultArtifact(
                 "org.testcontainers", "testcontainers", "2", "test", "jar", null, new DefaultArtifactHandler("jar"))));
         var bypass = assertThrows(
@@ -143,6 +152,7 @@ class CacheteriaClientTest {
         integration.setArtifactId("maven-failsafe-plugin");
         var safe = new MojoExecution(unit, "test", "same");
         String key = "cacheteria.testcontainers.surefire.same";
+        project.getProperties().setProperty("cacheteria.testcontainers", "strict");
         project.getProperties().setProperty(key, "off");
         TestPolicy.appendInputs(new StringBuilder(), session, safe);
         for (var other : List.of(
@@ -156,6 +166,59 @@ class CacheteriaClientTest {
         assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, safe));
         request.getUserProperties().setProperty(key, "off");
         TestPolicy.appendInputs(new StringBuilder(), session, safe);
+    }
+
+    @Test
+    void autoSeparatesDockerEnvironmentsFromEachOtherAndOffWithoutExposingThem(@TempDir Path base) throws Exception {
+        var request = new DefaultMavenExecutionRequest();
+        var session = new MavenSession(null, null, request, new DefaultMavenExecutionResult());
+        var project = new MavenProject();
+        project.setFile(base.resolve("pom.xml").toFile());
+        session.setCurrentProject(project);
+        project.setArtifacts(Set.of(new DefaultArtifact(
+                "org.testcontainers", "testcontainers", "2", "test", "jar", null, new DefaultArtifactHandler("jar"))));
+        var mojo = new MojoExecution(new Plugin(), "test", "unit");
+        String key = DockerProbe.class.getName();
+        request.getData().put(key, new DockerProbe("private-daemon-A", null));
+        var first = new StringBuilder();
+        assertTrue(TestPolicy.appendInputs(first, session, mojo));
+        assertFalse(first.toString().contains("private-daemon"));
+        request.getData().put(key, new DockerProbe("private-daemon-B", null));
+        var second = new StringBuilder();
+        assertTrue(TestPolicy.appendInputs(second, session, mojo));
+        assertFalse(first.toString().contentEquals(second));
+        request.getData().put(key, new DockerProbe(null, "Docker unavailable"));
+        assertThrows(IllegalStateException.class, () -> TestPolicy.appendInputs(new StringBuilder(), session, mojo));
+        project.getProperties().setProperty("cacheteria.testcontainers", "off");
+        var off = new StringBuilder();
+        assertFalse(TestPolicy.appendInputs(off, session, mojo));
+        assertFalse(first.toString().contentEquals(off));
+    }
+
+    @Test
+    void autoRequiresFreshCompleteReportsAndNoSkippedTests(@TempDir Path dir) throws Exception {
+        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.SUREFIRE));
+        String success = """
+                <testsuite tests="1" skipped="0" errors="0" failures="0"><testcase/></testsuite>
+                """;
+        Path report = Files.writeString(dir.resolve("TEST-unit.xml"), success);
+        TestReports.validate(dir, Map.of(), Rule.SUREFIRE);
+        var stale = TestReports.snapshot(dir);
+        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, stale, Rule.SUREFIRE));
+        Files.writeString(dir.resolve("failsafe-summary.xml"), """
+                <failsafe-summary timeout="false"><completed>2</completed><errors>0</errors>
+                <failures>0</failures><skipped>1</skipped></failsafe-summary>
+                """);
+        assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.FAILSAFE));
+        for (String invalid : List.of(
+                success.replace("skipped=\"0\"", "skipped=\"1\""),
+                success.replace("<testcase/>", "<testcase><skipped/></testcase>"),
+                success.replace("errors=\"0\"", "errors=\"1\""),
+                success.replace("<testcase/>", ""),
+                "<testsuite/>")) {
+            Files.writeString(report, invalid);
+            assertThrows(IllegalStateException.class, () -> TestReports.validate(dir, Map.of(), Rule.SUREFIRE));
+        }
     }
 
     @Test

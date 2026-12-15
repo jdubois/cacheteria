@@ -100,7 +100,7 @@ record LiveSettings(String checkout, Map<String, String> overrides) {
                     && switch (pair[0]) {
                         case "enabled", "tests", "checks", "analyze", "repo", "daemon", "extended", "failsafe" ->
                             pair[1].equals("true") || pair[1].equals("false");
-                        case "testcontainers" -> pair[1].equals("strict") || pair[1].equals("off");
+                        case "testcontainers" -> CacheSetting.CONTAINER_MODES.contains(pair[1]);
                         default -> false;
                     };
             if (!valid || result.put("cacheteria." + pair[0], pair[1]) != null) {

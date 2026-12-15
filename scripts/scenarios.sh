@@ -112,7 +112,10 @@ EOF
     </profile>
     <profile>
       <id>postgres</id>
-      <properties><database>postgres</database></properties>
+      <properties>
+        <database>postgres</database>
+        <cacheteria.testcontainers.failsafe.default>strict</cacheteria.testcontainers.failsafe.default>
+      </properties>
     </profile>
     <profile>
       <id>extra-test-dependency</id>
@@ -423,6 +426,7 @@ cat > "$W/core/src/test/java/demo/core/ExternalInputTest.java" <<'EOF'
 package demo.core;
 class ExternalInputTest {
     @org.junit.jupiter.api.Test void check() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(new java.io.File("skip-container").exists());
         org.junit.jupiter.api.Assertions.assertFalse(new java.io.File("offline").exists(), "service offline");
     }
 }
@@ -433,7 +437,7 @@ grep -Fq '1 disabled, 2 of ' "$W.build.log"
 build "$W" 3 "uncached tests did not populate the cache" -pl core
 grep -Fq 'MISS core surefire:test' "$W.build.log"
 # Exercise dependency detection and a changing external service without requiring Docker.
-containers=(-pl core -Ptestcontainers -Dcacheteria.extended=true)
+containers=(-pl core -Ptestcontainers -Dcacheteria.extended=true -Dcacheteria.testcontainers=strict)
 build "$W" 2 "Testcontainers changes the test classpath" "${containers[@]}"
 build "$W" 3 "Testcontainers keeps compilation and JAR hits" "${containers[@]}"
 for goal in surefire:test failsafe:integration-test; do
@@ -446,6 +450,38 @@ grep -Fq 'service offline' "$W.build.log"
 build "$W" fail "fresh tests ignore cached success" -pl core -Dcacheteria.tests=false
 grep -Fq 'service offline' "$W.build.log"
 grep -Fq 'HIT  core compiler:testCompile' "$W.build.log"
+rm "$W/core/offline"
+
+# Simulate the Docker CLI without depending on the host daemon or any images.
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/docker" <<'EOF'
+#!/bin/sh
+test "$1" = info && test "$2" = --format || exit 1
+echo probe >> "$CACHETERIA_DIR/probes"
+test "$DEMO_DOCKER" != down || exit 1
+echo "$DEMO_DOCKER|28.0.0|linux|x86_64|6.1"
+EOF
+chmod +x "$WORK/bin/docker"
+auto=(-pl core -Ptestcontainers -Dcacheteria.extended=true)
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=first build "$W" 3 "auto stores successful test executions" "${auto[@]}"
+test "$(wc -l < "$CACHETERIA_DIR/probes")" -eq 1
+for suite in surefire failsafe; do
+  cp "$W/core/target/$suite-reports/TEST-demo.core.ExternalInputTest.xml" "$WORK/$suite.xml"
+done
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=first build "$W" 5 "auto reuses results on the same Docker engine" "${auto[@]}"
+for suite in surefire failsafe; do
+  cmp "$WORK/$suite.xml" "$W/core/target/$suite-reports/TEST-demo.core.ExternalInputTest.xml"
+done
+touch "$W/core/skip-container"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "changed Docker engine invalidates both suites" "${auto[@]}"
+grep -Fq 'zero skipped tests' "$W.build.log"
+rm "$W/core/skip-container"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "skipped tests were not saved" "${auto[@]}"
+grep -Fq 'skipped="0"' "$W/core/target/surefire-reports/TEST-demo.core.ExternalInputTest.xml"
+touch "$W/core/offline"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=down build "$W" fail "Docker unavailable cannot hide a new failure" "${auto[@]}"
+grep -Fq 'Testcontainers auto mode - Docker unavailable' "$W.build.log"
+grep -Fq 'service offline' "$W.build.log"
 rm "$W/core/offline"
 
 # An uncached Failsafe can append one session to restored unit coverage.

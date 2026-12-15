@@ -24,10 +24,16 @@ docker exec cacheteria-demo /cacheteria status
 To run in the background, add `-d` after `docker run`, read the link with
 `docker logs cacheteria-demo` and stop with `docker stop cacheteria-demo`.
 
-**An empty Builds tab is normal.** The port serves the dashboard,
-not Maven requests. To watch Maven builds on your host, [run the engine on
-the host](../README.md#watch-live-builds). For containerized builds,
-[put the engine in your Maven image](#add-the-engine-to-a-maven-build-image).
+**Why is Builds empty?** Port `7878` connects your browser to the dashboard.
+Maven sends build events and cache requests over private Unix sockets, not
+that port. The command above shares neither the sockets nor the files the
+engine needs to read and restore. Docker Desktop on macOS also runs the
+container inside a Linux VM.
+
+If you run `mvn` on your laptop, [start Cacheteria on the laptop](../README.md#watch-live-builds)
+with `cacheteria start --daemon` and open **that instance's** dashboard link.
+You can still use Docker Desktop for [Testcontainers](reference.md#testcontainers).
+If Maven runs in a container, [put the engine in the Maven image](#add-the-engine-to-a-maven-build-image).
 
 For a published release, skip `docker build` and replace `cacheteria:local`
 with `jdubois/cacheteria:X.Y.Z` using the matching Maven extension version

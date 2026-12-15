@@ -3,11 +3,14 @@ package io.github.jdubois.cacheteria.maven;
 import static io.github.jdubois.cacheteria.maven.CacheteriaClient.q;
 
 import java.util.Properties;
+import java.util.Set;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.project.MavenProject;
 
 /** Resolve a switch and its origin without exposing arbitrary property values to the dashboard. */
 record CacheSetting(String value, String source) {
+    static final Set<String> CONTAINER_MODES = Set.of("auto", "strict", "off");
+
     private static CacheSetting read(Properties properties, String key, String scoped, String source) {
         if (scoped != null && properties.getProperty(scoped) != null) {
             return new CacheSetting(properties.getProperty(scoped), source + " (execution)");
@@ -42,7 +45,7 @@ record CacheSetting(String value, String source) {
     private String json(String name) {
         String normalized = Boolean.toString(Boolean.parseBoolean(value));
         if (name.equals("testcontainers")) {
-            normalized = "strict".equals(value) || "off".equals(value) ? value : "invalid";
+            normalized = CONTAINER_MODES.contains(value) ? value : "invalid";
         }
         return q(name) + ":{\"value\":" + q(normalized) + ",\"source\":" + q(source) + "}";
     }
@@ -88,6 +91,6 @@ record CacheSetting(String value, String source) {
     static CacheSetting containerMode(MavenSession session, MavenProject project, String execution, String plugin) {
         String global = "cacheteria.testcontainers";
         String scoped = execution == null ? null : global + "." + plugin + "." + execution;
-        return resolve(session, project, global, scoped, new CacheSetting("strict", "Default"));
+        return resolve(session, project, global, scoped, new CacheSetting("auto", "Default"));
     }
 }

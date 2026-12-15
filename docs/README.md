@@ -71,12 +71,11 @@ hit puts real files back where the plugin would have written them:
 | `shade:shade` or `spring-boot:repackage` | A separate JAR such as `target/app-1.0-boot.jar`, attached to the Maven project | Bundling dependencies without replacing the main JAR |
 
 Modules with [Testcontainers dependencies](reference.md#testcontainers)
-run tests without reusing or saving their results by default. Use
-`-Dcacheteria.tests=false` to do this for all modules. Compilation,
-including test compilation, can still hit the cache.
-For mixed suites, [scope an exception](reference.md#testcontainers) to an
-execution that needs no external services. Self-contained integration tests
-also need the [Failsafe opt-in](reference.md#optional-goals).
+default to `auto`: reuse requires a matching Docker fingerprint and a
+successful execution with no reported skips. To run fresh tests, use
+`-Dcacheteria.testcontainers=strict` for those modules or
+`-Dcacheteria.tests=false` for all modules. Neither disables compilation
+caching. Integration tests still require the [Failsafe opt-in](reference.md#optional-goals).
 
 Cacheteria also reuses [supported verification checks](reference.md#verification-checks)
 by default. A hit restores any reports or indexes without running the check.

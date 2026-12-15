@@ -45,7 +45,7 @@ saved **19 seconds** because both test suites had to run.
 
 Filling an empty cache was slower in all [seven benchmarks](docs/performance.md).
 Even with a warm cache, Spring Petclinic took about **43 seconds either
-way**: its Testcontainers tests still ran.
+way**: that benchmark used the previous strict Testcontainers default.
 
 The [disk savings](docs/storage.md#bootui-disk-usage-across-two-worktrees)
 compare two isolated repositories. If you already share one, the cache
@@ -58,12 +58,12 @@ adds space.
 > while reusing compiled classes, run `mvn -Dcacheteria.tests=false clean verify`.
 > For a fully uncached release check, use `mvn -Dcacheteria.enabled=false clean verify`.
 
-In modules that depend on [Testcontainers](docs/reference.md#testcontainers),
-Cacheteria runs test goals normally by default, so a test skipped without
-Docker can run when Docker becomes available. Compilation and packaging
-can still hit the cache. If only the integration tests need Docker, you can
-[allow reuse for a specific Surefire execution](docs/reference.md#testcontainers)
-without opting out for the whole module.
+For [Testcontainers](docs/reference.md#testcontainers), the default **Auto**
+mode checks Docker once per build. It can reuse a passing suite with no
+skipped tests when the Docker fingerprint and other inputs match. If Docker
+is unavailable, Maven runs the tests normally and Cacheteria saves no results.
+The check doesn't track image contents or live services. Use
+`-Dcacheteria.testcontainers=strict` to always run tests in those modules.
 
 ## Quick start
 
@@ -145,7 +145,8 @@ usual repository while caching build outputs, add `-Dcacheteria.repo=false`.
 ## Watch live builds
 
 Want to try the dashboard with just Docker? [Build and run the engine image](docs/docker.md#open-the-dashboard).
-To see builds running on your host, start the engine there instead.
+The published port serves the browser, not Maven. If you run `mvn` on
+your laptop, start Cacheteria there too. Your tests can still use Docker.
 
 On Unix, `cacheteria start` and `cacheteria start --daemon` include a
 **live dashboard**. Start the shared instance before your next build:

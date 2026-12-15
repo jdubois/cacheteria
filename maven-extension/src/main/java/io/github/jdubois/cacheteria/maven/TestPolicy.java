@@ -48,16 +48,24 @@ final class TestPolicy {
         return null;
     }
 
-    static void appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
+    /** Returns whether the test reports must pass the auto-mode checks. */
+    static boolean appendInputs(StringBuilder components, MavenSession session, MojoExecution mojo)
             throws NoSuchAlgorithmException {
         var project = session.getCurrentProject();
         String mode = containerMode(session, mojo);
-        if (!"strict".equals(mode) && !"off".equals(mode)) {
+        if (!CacheSetting.CONTAINER_MODES.contains(mode)) {
             throw new IllegalStateException("Unknown cacheteria.testcontainers mode");
         }
+        boolean auto = false;
         if (project.getArtifacts().stream().anyMatch(a -> "org.testcontainers".equals(a.getGroupId()))) {
             if ("strict".equals(mode)) {
                 throw new IllegalStateException("Testcontainers strict mode requires fresh tests");
+            }
+            auto = "auto".equals(mode);
+            if (auto) {
+                components
+                        .append(',')
+                        .append(text("testcontainers-docker-v1", DockerProbe.fingerprint(session.getRequest())));
             }
             // getActiveProfiles alone omits profiles inherited from a parent POM.
             List<String> profiles = new ArrayList<>();
@@ -80,6 +88,7 @@ final class TestPolicy {
                     setting(session, "cacheteria.testEnv" + scope, null),
                     System.getenv());
         }
+        return auto;
     }
 
     static void appendInputs(
@@ -123,11 +132,13 @@ final class TestPolicy {
                 pairs.add(name);
                 pairs.add(environment.get(name));
             }
-            byte[] digest =
-                    MessageDigest.getInstance("SHA-256").digest(strings(pairs).getBytes(StandardCharsets.UTF_8));
-            components
-                    .append(',')
-                    .append(text("test-env-v1" + scope, HexFormat.of().formatHex(digest)));
+            components.append(',').append(text("test-env-v1" + scope, digest(pairs)));
         }
+    }
+
+    static String digest(List<String> inputs) throws NoSuchAlgorithmException {
+        byte[] digest =
+                MessageDigest.getInstance("SHA-256").digest(strings(inputs).getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest);
     }
 }

@@ -72,7 +72,6 @@ module name in the timeline instead to see all its goals.
 run took 812 ms. This build spent 106 ms looking up and restoring its
 reports instead. To rerun tests while reusing compilation, use
 `mvn -Dcacheteria.tests=false clean verify`.
-[Testcontainers modules](reference.md#testcontainers) run tests fresh by default.
 
 ## Prepare the next build
 
@@ -101,6 +100,20 @@ mvn -Dcacheteria.tests=false -Dcacheteria.analyze=true clean verify
 **Inherit** omits that flag; Maven resolves it again on the next run.
 The draft stays on the page as you switch builds and tabs, even if no
 build has reported settings yet. **Reset** clears the draft only.
+
+### Choose a Testcontainers policy
+
+In **Settings → Testcontainers**, **Inherit** keeps any project policy.
+Choosing **Auto** explicitly requests the default, `-Dcacheteria.testcontainers=auto`.
+Cacheteria checks Docker once per build and can reuse passing results with
+no skipped tests when the Docker fingerprint and other inputs match. Expand
+a test goal to distinguish **Bypass** (for example, Docker was unavailable)
+from **Unsaved** (for example, a test was skipped).
+
+Choose **Strict** to run tests fresh in [Testcontainers modules](reference.md#testcontainers),
+especially when images or external services can change. **Off** removes the
+Docker and skip checks; it does **not** turn off test caching. Use **Fresh tests**
+to prevent result reuse across all modules.
 
 ### Apply settings without copying
 

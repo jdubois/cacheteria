@@ -10,7 +10,8 @@ On 14 December 2026, a warm shared cache cut the BootUI CLI build from
 **114.27 s to 7.12 s**. Petclinic took **43.40 s versus 42.83 s**, a
 difference small enough to be noise. Both reported **100% hit rates**.
 BootUI reused 10 of 25 goals, including tests. Petclinic reused only 4
-of 16 and ran tests fresh under the [Testcontainers policy](reference.md#testcontainers).
+of 16 and ran tests fresh under the then-default `strict`
+[Testcontainers policy](reference.md#testcontainers). The current default is `auto`.
 
 | Workload (raw results) | Cache off | First fill | Warm, private | Warm, shared | Shared hits / all goals |
 |---|---:|---:|---:|---:|---:|

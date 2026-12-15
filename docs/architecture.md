@@ -61,13 +61,20 @@ Failsafe alone.
 `-Dcacheteria.tests=false` routes Surefire `test` and Failsafe `integration-test`
 directly to Maven before cache lookup, even when extended rules are on.
 It does not disable Java or Kotlin test compilation caching.
-By default, after Maven resolves dependencies for a test goal, the extension
-checks the module's resolved artifacts for the `org.testcontainers` group.
-A match bypasses both lookup and save for that goal, including JaCoCo data.
-This covers transitive dependencies even when earlier goals were cache hits.
-`cacheteria.testcontainers=off` disables only this check. The
+After dependency resolution, the extension checks for `org.testcontainers`
+artifacts, including transitive dependencies. In `auto` (default), the first
+eligible match runs `docker info --format` with a two-second deadline. All
+reactor workers share the result on the Maven request, including failure.
+An unavailable or indeterminate engine bypasses lookup and save. `strict`
+always bypasses and `off` uses ordinary test caching, both without probing. The
 [scoped form](reference.md#testcontainers) matches both plugin and execution ID.
-See [supported goals](reference.md#supported-goals) for versions and constraints.
+
+Auto validates `TEST-*.xml` before save and again in staging before publishing
+a hit. It requires at least one executed test, consistent test counts, no
+skips, errors, failures or flakes, and a successful zero-skip summary for
+Failsafe. On non-clean runs, an unchanged XML modification time prevents
+stale evidence from qualifying a save. A rejected result leaves Maven's
+verdict intact. These checks apply to the entire execution, including JaCoCo.
 
 Java compilation evaluates the mojo's effective source roots,
 output directory (including `multiReleaseOutput` `META-INF/versions/<release>`
@@ -144,10 +151,16 @@ Test policy applies before lookup and save. A disabled execution runs through
 the normal Maven runner. Declared test files add `test-input-names-v1` and
 an `ordered` raw-content component `test-inputs-v1`. `test-env-v1` contains
 SHA-256 of serialized name/value pairs, never the literal values. Scoped
-components append the execution ID. For Testcontainers modules with the
-dependency check turned off, `testcontainers-profiles-v1` records requested
+components append the execution ID. For Testcontainers modules in `auto` or
+`off`, `testcontainers-profiles-v1` records requested
 active profiles and injected profile IDs grouped by model, including parent
-POMs. This invalidates earlier opt-out results without changing other keys.
+POMs. Only `auto` adds `testcontainers-docker-v1`, separating those results
+from `off` and older entries. Its SHA-256 input includes the daemon ID,
+server version, OS type, architecture and kernel version, then sorted names
+and values for `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`,
+`DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and `TESTCONTAINERS_*`. Only the
+digest goes to the engine. This is a snapshot, not a check of image contents,
+configuration file contents, forked JVM connectivity or service readiness.
 
 A mojo identity includes project group/artifact, plugin artifact, goal and
 execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components:
@@ -423,7 +436,7 @@ The extension sends UTF-8 JSON lines in this order:
    before this event marks the trace interrupted, not failed.
 
 `settings` maps [switch names](reference.md#live-dashboard) to a
-normalized string `value` (`true`, `false`, `strict`, `off` or `invalid`)
+normalized string `value` (`true`, `false`, `auto`, `strict`, `off` or `invalid`)
 and a `source` label. The extension sends only these switches, not raw
 property maps, environment values or paths. `/builds/<id>` includes settings
 for the selected build only. Missing settings from older extensions are

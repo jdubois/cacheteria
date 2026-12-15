@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -187,6 +188,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
         TestAgents coverage = null;
+        Path autoReports = null;
+        Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
         long snapshot;
         try {
@@ -213,7 +216,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v3"));
             if (rule.isTestExecution()) {
-                TestPolicy.appendInputs(components, session, m);
+                if (TestPolicy.appendInputs(components, session, m)) {
+                    autoReports = outs.get(0).toPath();
+                }
                 TestAgents agents = TestAgents.resolve(m, session, p);
                 if (agents.coverage() != null) {
                     coverage = agents;
@@ -329,6 +334,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
+                    if (autoReports != null) {
+                        Path reports = stage.directory.resolve(toModuleRelative(Path.of(base), autoReports));
+                        TestReports.validate(reports, Map.of(), rule);
+                    }
                     if (coverage != null) {
                         coverage.validate(stage.directory);
                     }
@@ -343,7 +352,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
             if (lookup.hit) {
-                if (rule.extended()) {
+                if (rule.extended() && autoReports == null) {
                     Extended.validate(rule, p, outs);
                 }
                 catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
@@ -359,6 +368,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             if (rule.isJar()) {
                 Files.deleteIfExists(outs.get(0).toPath());
+            }
+            if (autoReports != null) {
+                previousReports = TestReports.snapshot(autoReports);
             }
             snapshot = client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
         } catch (Exception e) {
@@ -396,7 +408,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (coverage != null) {
                 coverage.validate(Path.of(base));
             }
-            if (rule.extended()) {
+            if (autoReports != null) {
+                TestReports.validate(autoReports, previousReports, rule);
+            } else if (rule.extended()) {
                 Extended.validate(rule, p, outs);
             }
             List<String> state =
@@ -449,6 +463,12 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             LOG.info("[cacheteria] MISS {} ({}) -> stored {} files", label, why, saved.stored);
         } catch (Exception e) {
+            if (goal != null
+                    && e instanceof IllegalStateException
+                    && e.getMessage() != null
+                    && e.getMessage().startsWith("Testcontainers auto mode")) {
+                goal.result("unsaved", e.getMessage());
+            }
             LOG.warn("[cacheteria] could not store {}: {}", label, e.getMessage());
         }
         return null;

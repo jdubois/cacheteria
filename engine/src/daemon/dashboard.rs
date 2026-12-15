@@ -71,7 +71,7 @@ fn valid_overrides(flags: &[String]) -> bool {
                 && match key {
                     "enabled" | "tests" | "checks" | "analyze" | "repo" | "daemon" | "extended"
                     | "failsafe" => matches!(value, "true" | "false"),
-                    "testcontainers" => matches!(value, "strict" | "off"),
+                    "testcontainers" => matches!(value, "auto" | "strict" | "off"),
                     _ => false,
                 }
         })

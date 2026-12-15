@@ -645,21 +645,23 @@ const switches = {
   daemon: ["Shared engine", "Connect to a running instance when available."],
   extended: ["Extended rules", "Allow eligible Quarkus fast JARs and Failsafe integration tests."],
   failsafe: ["Failsafe", "Override the extended rule for integration tests. Verify always runs."],
-  testcontainers: ["Testcontainers", "Strict runs tests fresh in modules with a Testcontainers dependency."]
+  testcontainers: ["Testcontainers", "Auto (default) reuses passing results only when Docker is reachable, its fingerprint matches and no tests were skipped. Strict always runs these tests. Off removes these checks."]
 };
-const values = { true: "On", false: "Off", strict: "Strict", off: "Off", invalid: "Invalid" };
+const values = { true: "On", false: "Off", auto: "Auto", strict: "Strict", off: "Off", invalid: "Invalid" };
 
 function settingRow(key) {
   const [title, hint] = switches[key];
   const row = node("div", "setting-grid setting");
   const description = node("div", "description");
+  description.id = `description-${key}`;
   description.append(node("strong", "", title), node("small", "", hint));
   const observed = node("div", "observed");
   observed.id = `observed-${key}`;
   const choices = node("div", "choices");
   choices.setAttribute("role", "radiogroup");
   choices.setAttribute("aria-label", `Next build: ${title} (cacheteria.${key})`);
-  for (const value of key === "testcontainers" ? ["", "strict", "off"] : ["", "true", "false"]) {
+  choices.setAttribute("aria-describedby", description.id);
+  for (const value of key === "testcontainers" ? ["", "auto", "strict", "off"] : ["", "true", "false"]) {
     const label = node("label", "");
     const input = node("input", "");
     input.type = "radio";
@@ -700,6 +702,8 @@ function updateFlags() {
     warnings.push("Maven decides which tests run. Cacheteria won’t reuse or save their results.");
   } else if (overrides.get("testcontainers") === "off") {
     warnings.push("Only turn off the Testcontainers check for self-contained tests. Cached reports can hide a failure.");
+  } else if (overrides.get("testcontainers") === "auto") {
+    warnings.push("Auto checks Docker once per build, not image contents or service health. Choose Strict when those can change.");
   }
   $("flag-warning").hidden = !warnings.length;
   $("flag-warning").textContent = warnings.join(" ");
