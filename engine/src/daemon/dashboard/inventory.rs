@@ -10,6 +10,7 @@ use walkdir::WalkDir;
 
 #[derive(Default, Serialize)]
 struct Inventory {
+    writable: bool,
     output_bytes: u64,
     metadata_bytes: u64,
     pool_bytes: u64,
@@ -79,8 +80,11 @@ fn entry(store: &Store, path: &Path) -> Result<Entry> {
     })
 }
 
-pub(super) fn scan(store: &Store) -> Result<String> {
-    let mut inventory = Inventory::default();
+pub(super) fn scan(store: &Store, writable: bool) -> Result<String> {
+    let mut inventory = Inventory {
+        writable,
+        ..Inventory::default()
+    };
     for dir in ["cas", "ac", "idx", "jar", "stat", "m2", "worktrees"] {
         let root = store.root.join(dir);
         if matches!(dir, "m2" | "worktrees") && !root.try_exists()? {

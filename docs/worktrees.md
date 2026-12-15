@@ -123,3 +123,24 @@ After saving the work and stopping the builds, remove finished worktrees
 normally (for example `git worktree remove ../my-app-a`). The next
 [garbage collection](storage.md#reclaim-space) can prune abandoned overlays
 without discarding all reusable results.
+
+Removing a Git worktree does not immediately remove its private Maven repository
+from Cacheteria. `cacheteria gc` prunes that overlay once its grace period has
+elapsed (600 seconds by default) and no build holds a lease. Until GC and a
+dashboard refresh, the deleted checkout may still appear under **Private
+worktrees**. Live worktrees are not automatically pruned.
+
+To reclaim one private repository explicitly, use **Cache → Private worktrees**
+in the writable dashboard, select the checkout and confirm **Purge private
+repository**, or run:
+
+```sh
+cacheteria worktrees
+cacheteria purge-worktree ID  # Use the exact ID listed above
+```
+
+Purge works for either a live or deleted checkout, but refuses an active build.
+It deletes only that checkout's isolated Maven installs, snapshots and
+unverified downloads; it does not delete the Git checkout, shared verified
+releases or reusable goal outputs. A later build in a surviving checkout
+recreates its private repository and may need to download or reinstall artifacts.

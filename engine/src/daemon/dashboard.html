@@ -202,8 +202,13 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
     <main id="cache-detail">
       <h1 id="cache-title" tabindex="-1">Cached goals</h1>
       <p id="scan-message" role="status"></p>
+      <p id="purge-status" role="status"></p>
       <section id="inventory" aria-label="Cache entries" hidden>
         <p class="size-note" id="cache-note"></p>
+        <div id="purge-controls" hidden>
+          <button id="purge-worktree" aria-describedby="cache-title purge-help">Purge private repository</button>
+          <p id="purge-help">Removes this worktree's private Maven installs and downloads, not its checkout or shared cached results. Active builds are protected.</p>
+        </div>
         <div class="heading controls">
           <h2><span id="entry-label"></span> <span id="entry-count" role="status"></span></h2>
           <label><svg aria-hidden="true"><use href="#search"/></svg><input id="cache-query" type="search" placeholder="Find module or goal" aria-label="Find cached module or goal"></label>

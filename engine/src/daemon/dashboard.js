@@ -583,7 +583,9 @@ function showInventory() {
   const view = categories[category];
   markSelection();
   $("cache-title").textContent = scope ? worktreeName(inventory.worktrees[scope]) : view.title;
-  $("cache-note").textContent = scope ? view.scoped : view.note;
+  $("cache-note").textContent = scope ? view.scoped +
+    (inventory.writable ? "" : " This dashboard is read-only; use the CLI to purge a private repository.") : view.note;
+  $("purge-controls").hidden = category !== "overlays" || !scope || !inventory.writable;
   $("entry-label").textContent = view.label;
   $("name-label").textContent = view.name;
   $("detail-label").textContent = view.detail;
@@ -607,6 +609,40 @@ function renderCache(data) {
   if (data.skipped) {
     $("warning").textContent = `Incomplete snapshot: ${data.skipped} items could not be read. Refresh to try again.`;
     $("warning").hidden = false;
+  }
+}
+
+async function purgeSelectedWorktree() {
+  const id = scope;
+  const tree = inventory?.worktrees[id];
+  if (!id || !tree || !inventory.writable) return;
+  const name = worktreeName(tree);
+  if (!window.confirm(`Purge the private Maven repository for ${name} (${id})?\n\nThe Git checkout and shared cached results will remain. A later build will recreate the private repository.`)) return;
+  const action = $("purge-worktree");
+  action.disabled = true;
+  $("purge-status").textContent = "Purging private repository…";
+  try {
+    const response = await fetch(`/worktrees/${id}/purge`, {
+      method: "POST",
+      headers: { "X-Cacheteria": token }
+    });
+    if (!response.ok) {
+      const message = response.status === 409 ? "A build is using this repository. Try again after it finishes."
+        : response.status === 404 ? "This repository was already removed. Refresh the cache view."
+        : response.status === 403 ? "Purge is not allowed by this dashboard link."
+        : "Purge failed. Check the engine log and try again.";
+      throw new Error(message);
+    }
+    if (scope === id) scope = "";
+    await scanCache();
+    $("purge-status").textContent = `Purged ${name}'s private repository. Shared cache unchanged.`;
+    $("cache-title").focus();
+  } catch (error) {
+    $("purge-status").textContent = error instanceof TypeError
+      ? "Cannot reach Cacheteria. Check the connection and refresh before retrying."
+      : error.message;
+  } finally {
+    action.disabled = false;
   }
 }
 
@@ -1025,6 +1061,7 @@ $("show-tests").onclick = () => {
 updateFlags();
 for (const view of ["build", "cache", "settings"]) $(`${view}-tab`).onclick = () => showView(view);
 $("refresh-cache").onclick = scanCache;
+$("purge-worktree").onclick = purgeSelectedWorktree;
 $("cache-query").oninput = $("cache-order").onchange = renderEntries;
 $("clear-cache-query").onclick = () => { $("cache-query").value = ""; renderEntries(); $("cache-query").focus(); };
 

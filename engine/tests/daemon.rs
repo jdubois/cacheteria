@@ -180,6 +180,85 @@ fn post_settings(host: &str, token: &str, origin: &str, id: u64, change: Value) 
     response.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
+fn post_purge(host: &str, token: &str, origin: &str, id: &str) -> u16 {
+    let mut http = TcpStream::connect(host).unwrap();
+    write!(
+        http,
+        "POST /worktrees/{id}/purge HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{origin}\r\n\
+         X-Cacheteria: {token}\r\nContent-Length: 0\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    http.read_to_string(&mut response).unwrap();
+    response.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+fn dashboard_and_cli_purge_only_selected_idle_worktree() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let _fg = Foreground::start(dir, &[]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let (host, token) = status["dashboard"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    let checkout = worktree();
+    let opened = cacheteria::pool::open_repo(dir, checkout.path()).unwrap();
+    let id = opened.id.clone();
+    fs::write(opened.overlay.join("private.jar"), "local").unwrap();
+    let listed = cli(dir, &["worktrees"]);
+    assert!(listed.status.success());
+    assert!(String::from_utf8_lossy(&listed.stdout).contains(&id));
+    assert!(!cli(dir, &["purge-worktree", &id]).status.success());
+    assert_eq!(post_purge(host, token, host, &id), 409);
+    drop(opened);
+    assert_eq!(post_purge(host, "wrong", host, &id), 403);
+    assert_eq!(post_purge(host, token, "untrusted.invalid", &id), 403);
+    assert_eq!(post_purge(host, token, host, "../m2"), 400);
+    assert_eq!(post_purge(host, token, host, &id), 204);
+    assert_eq!(post_purge(host, token, host, &id), 404);
+    assert!(checkout.path().exists());
+    let (_, body) = get(host, "/cache", token);
+    let inventory: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(inventory["writable"], true);
+    assert_eq!(inventory["overlays"], 0);
+
+    let repo = cacheteria::pool::open_repo(dir, checkout.path()).unwrap();
+    drop(repo);
+    let purged = cli(dir, &["purge-worktree", &id]);
+    assert!(purged.status.success(), "{purged:?}");
+    assert!(cli(dir, &["worktrees"]).stdout.is_empty());
+}
+
+#[test]
+fn read_only_dashboard_rejects_worktree_purge() {
+    let cache = tempfile::tempdir().unwrap();
+    let dir = cache.path();
+    let _fg = Foreground::start(dir, &["--no-live-settings"]);
+    let status = request(dir, &json!({"op":"status"})).unwrap();
+    let (host, token) = status["dashboard"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once("/#")
+        .unwrap();
+    let checkout = worktree();
+    let repo = cacheteria::pool::open_repo(dir, checkout.path()).unwrap();
+    let id = repo.id.clone();
+    let overlay = repo.overlay.clone();
+    drop(repo);
+    assert_eq!(post_purge(host, token, host, &id), 403);
+    assert!(overlay.exists());
+    let (_, body) = get(host, "/cache", token);
+    let inventory: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(inventory["writable"], false);
+}
+
 #[test]
 fn dashboard_lists_saved_outputs_without_counting_shared_blobs_twice_or_touching_entries() {
     let cache = tempfile::tempdir().unwrap();

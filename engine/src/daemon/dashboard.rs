@@ -1,6 +1,7 @@
 //! Neither dashboard listener shares a lock or transport with cache operations.
 use super::run_dir;
 use crate::analysis::Outcome;
+use crate::pool::{purge_worktree, valid_worktree_id};
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -527,6 +528,64 @@ fn respond(
             )
         };
     }
+    if req.method == Some("POST")
+        && let Some(id) = req
+            .path
+            .and_then(|path| path.strip_prefix("/worktrees/"))
+            .and_then(|path| path.strip_suffix("/purge"))
+    {
+        if header("host") != Some(host.as_bytes())
+            || header("origin") != Some(format!("http://{host}").as_bytes())
+            || header("x-cacheteria") != Some(token.as_bytes())
+            || !history.lock().unwrap().live_settings
+        {
+            return send(stream, "403 Forbidden", "text/plain", "Forbidden");
+        }
+        if !valid_worktree_id(id)
+            || header("content-length") != Some(b"0")
+            || header("transfer-encoding").is_some()
+        {
+            return send(
+                stream,
+                "400 Bad Request",
+                "text/plain",
+                "Invalid purge request",
+            );
+        }
+        let store = store.clone();
+        let id = id.to_owned();
+        thread::Builder::new()
+            .name("dashboard-purge".into())
+            .spawn(move || {
+                if let Err(e) = match purge_worktree(&store.root, &id) {
+                    Ok(true) => send(stream, "204 No Content", "text/plain", ""),
+                    Ok(false) => send(
+                        stream,
+                        "409 Conflict",
+                        "text/plain",
+                        "Worktree has an active build",
+                    ),
+                    Err(e)
+                        if e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                    {
+                        send(stream, "404 Not Found", "text/plain", "Worktree not found")
+                    }
+                    Err(e) => {
+                        eprintln!("cacheteria: worktree purge failed: {e:#}");
+                        send(
+                            stream,
+                            "500 Internal Server Error",
+                            "text/plain",
+                            "Worktree purge failed",
+                        )
+                    }
+                } {
+                    eprintln!("cacheteria: dashboard purge response failed: {e:#}");
+                }
+            })?;
+        return Ok(());
+    }
     let data;
     let (status, mime, body) = match req.path {
         _ if req.method != Some("GET") || header("host") != Some(host.as_bytes()) => {
@@ -559,10 +618,11 @@ fn respond(
                 );
             }
             let store = store.clone();
+            let writable = history.lock().unwrap().live_settings;
             *scan = Some(
                 thread::Builder::new()
                     .name("dashboard-cache".into())
-                    .spawn(move || match inventory::scan(&store) {
+                    .spawn(move || match inventory::scan(&store, writable) {
                         Ok(body) => {
                             let _ = send(stream, "200 OK", "application/json", &body);
                         }

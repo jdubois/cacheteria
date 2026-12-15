@@ -11,7 +11,7 @@
 
 use crate::sha::{sha1_bytes, sha1_file, sha256_file};
 use crate::store::{dir_size, par_map};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -66,6 +66,76 @@ fn worktree_locks_dir(store_root: &Path) -> PathBuf {
 
 fn worktree_lock_path(store_root: &Path, id: &str) -> PathBuf {
     worktree_locks_dir(store_root).join(format!("{id}.lock"))
+}
+
+pub fn valid_worktree_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn read_worktree_meta(dir: &Path, id: &str) -> Result<WorktreeMeta> {
+    ensure!(valid_worktree_id(id), "invalid worktree ID");
+    ensure!(
+        dir.symlink_metadata()?.file_type().is_dir(),
+        "not a worktree directory"
+    );
+    let path = dir.join("meta.json");
+    ensure!(
+        path.symlink_metadata()?.file_type().is_file(),
+        "not a metadata file"
+    );
+    let meta: WorktreeMeta = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(
+        meta.id == id && worktree_id(&meta.worktree, meta.git_dir.as_deref()) == id,
+        "worktree metadata does not match ID"
+    );
+    Ok(meta)
+}
+
+pub fn list_worktrees(store_root: &Path) -> Result<Vec<WorktreeMeta>> {
+    let root = worktrees_dir(store_root);
+    if !root.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let id = name.to_string_lossy();
+        if id.starts_with('.') {
+            continue;
+        }
+        entries.push(read_worktree_meta(&entry.path(), &id)?);
+    }
+    entries.sort_by(|a, b| a.worktree.cmp(&b.worktree).then(a.id.cmp(&b.id)));
+    Ok(entries)
+}
+
+/// Remove one private overlay while holding the same exclusive lease used by GC.
+/// Returns false when a build is using it; a missing or invalid target is an error.
+pub fn purge_worktree(store_root: &Path, id: &str) -> Result<bool> {
+    ensure!(valid_worktree_id(id), "invalid worktree ID");
+    let store_abs = canonical_path(store_root);
+    let dir = worktrees_dir(&store_abs).join(id);
+    let locks = worktree_locks_dir(&store_abs);
+    fs::create_dir_all(&locks)?;
+    let lease = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(worktree_lock_path(&store_abs, id))?;
+    match lease.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(false),
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+    // Validate under the lease: an earlier GC/purge may have removed this overlay.
+    let _meta = read_worktree_meta(&dir, id)?;
+    fs::remove_dir_all(&dir)?;
+    Ok(true)
 }
 
 fn now_secs() -> u64 {

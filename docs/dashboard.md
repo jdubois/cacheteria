@@ -189,6 +189,16 @@ install different bytes under the same version without replacing these.
 
 ![The cart-discounts child selected under Private worktrees. Searching for .jar shows five local snapshot JARs and their sizes.](images/dashboard-worktrees.png)
 
+A deleted checkout remains in this list until `cacheteria gc` prunes its
+private repository and you select **Refresh**. To remove just one repository
+now, select its checkout under **Private worktrees** and confirm **Purge
+private repository**. This also works for a checkout that still exists,
+unless a build is using it. It does not remove the Git checkout, shared
+dependencies or stored goal outputs; the next build in a surviving checkout
+recreates its private repository. A dashboard started with
+`--no-live-settings` is read-only and has no purge action. You can instead
+use `cacheteria worktrees` and `cacheteria purge-worktree ID` in the CLI.
+
 ## Finish a session
 
 `cacheteria stop` expires the link and clears **Builds** history,

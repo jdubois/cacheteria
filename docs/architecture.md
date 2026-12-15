@@ -340,6 +340,15 @@ GC grace is best-effort protection, not a lease for arbitrary-duration builds.
 Do not run `clear` while builds use the store. The shared store is a performance
 optimization for trusted writers, not an isolation boundary.
 
+`purge-worktree <id>` and the writable dashboard's per-worktree purge remove
+one selected private overlay and its metadata regardless of checkout liveness.
+They validate the exact ID and metadata and hold an exclusive lease for the
+removal, refusing an active build. They do not remove the checkout, `m2/`,
+`ac/` or `cas/`. A surviving checkout can open a fresh overlay on its next build.
+The dashboard's `POST /worktrees/<id>/purge` requires the dashboard token,
+matching Host and Origin, and live-settings write mode; read-only dashboards
+reject it.
+
 ## Shared instance
 
 `cacheteria start` runs one engine per store that every Maven invocation can

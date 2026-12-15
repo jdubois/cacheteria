@@ -255,6 +255,14 @@ within the budget (default `5G`). Unreferenced blobs and new worktrees have
 a grace period (default 600 seconds). Indexes, the pool, live overlays and
 checkout outputs aren't bounded by that budget. Prefer quiet periods for GC.
 
+For a single private worktree repository, including one whose checkout still
+exists, use `cacheteria worktrees` to find its exact ID, then
+`cacheteria purge-worktree ID`. The dashboard's **Private worktrees** view
+offers the same action when live settings are enabled. Purge refuses a
+repository with an active build and leaves the shared pool, stored goal
+outputs and Git checkout untouched. A surviving checkout recreates its
+private repository on its next build.
+
 **`clear` deletes the entire selected store**, including worktree installs
 and the Maven pool. Stop all builds and any shared engine before using it.
 Don't use `clear` to clean a single project in a shared store.

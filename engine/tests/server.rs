@@ -1,4 +1,7 @@
-use cacheteria::pool::{gc_worktrees, is_snapshot_version, parse_remote_origins, seed_pool};
+use cacheteria::pool::{
+    gc_worktrees, is_snapshot_version, list_worktrees, open_repo, parse_remote_origins,
+    purge_worktree, seed_pool,
+};
 use cacheteria::server::Server;
 use cacheteria::sha::{sha1_file, sha256_file};
 use cacheteria::store::{Encoding, FileEntry, Manifest, Store};
@@ -13,6 +16,62 @@ fn call(s: &mut Server, v: Value) -> Value {
     let r = s.handle(&v.to_string());
     assert!(r.get("error").is_none(), "{r}");
     r
+}
+
+#[test]
+fn purge_only_one_private_repository_and_refuse_active_builds() {
+    let cache = tempfile::tempdir().unwrap();
+    let live = tempfile::tempdir().unwrap();
+    let dead = tempfile::tempdir().unwrap();
+    let opened = open_repo(cache.path(), live.path()).unwrap();
+    let dead_repo = open_repo(cache.path(), dead.path()).unwrap();
+    let live_id = opened.id.clone();
+    let dead_id = dead_repo.id.clone();
+    let live_overlay = opened.overlay.clone();
+    let dead_overlay = dead_repo.overlay.clone();
+    fs::write(live_overlay.join("installed.jar"), "private").unwrap();
+    fs::write(dead_overlay.join("installed.jar"), "other").unwrap();
+    fs::create_dir_all(cache.path().join("m2")).unwrap();
+    fs::write(cache.path().join("m2/shared.jar"), "shared").unwrap();
+    fs::create_dir_all(cache.path().join("ac")).unwrap();
+    fs::write(cache.path().join("ac/result"), "result").unwrap();
+    assert_eq!(list_worktrees(cache.path()).unwrap().len(), 2);
+    assert!(!purge_worktree(cache.path(), &live_id).unwrap());
+    assert_eq!(
+        fs::read(live_overlay.join("installed.jar")).unwrap(),
+        b"private"
+    );
+    drop(opened);
+    drop(dead_repo);
+    dead.close().unwrap();
+    assert!(purge_worktree(cache.path(), &dead_id).unwrap());
+    assert!(purge_worktree(cache.path(), &live_id).unwrap());
+    assert!(live.path().exists());
+    assert!(!live_overlay.exists());
+    assert!(!dead_overlay.exists());
+    assert!(list_worktrees(cache.path()).unwrap().is_empty());
+    assert_eq!(
+        fs::read(cache.path().join("m2/shared.jar")).unwrap(),
+        b"shared"
+    );
+    assert_eq!(fs::read(cache.path().join("ac/result")).unwrap(), b"result");
+    assert!(purge_worktree(cache.path(), &live_id).is_err());
+    assert!(purge_worktree(cache.path(), "../m2").is_err());
+
+    let reopened = open_repo(cache.path(), live.path()).unwrap();
+    assert_eq!(reopened.id, live_id);
+    assert!(reopened.overlay.exists());
+    let metadata = cache
+        .path()
+        .join("worktrees")
+        .join(&live_id)
+        .join("meta.json");
+    drop(reopened);
+    let mut tampered: Value = serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+    tampered["id"] = json!(dead_id);
+    fs::write(&metadata, tampered.to_string()).unwrap();
+    assert!(purge_worktree(cache.path(), &live_id).is_err());
+    assert!(live_overlay.exists());
 }
 
 #[test]

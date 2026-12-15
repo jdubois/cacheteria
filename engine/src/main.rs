@@ -1,6 +1,8 @@
 use anyhow::{Result, bail};
 use cacheteria::analysis;
-use cacheteria::pool::{exec_with_repo, gc_worktrees, pool_stats, seed_pool};
+use cacheteria::pool::{
+    exec_with_repo, gc_worktrees, list_worktrees, pool_stats, purge_worktree, seed_pool,
+};
 use cacheteria::server::Server;
 use cacheteria::store::{Store, default_root};
 use clap::{Parser, Subcommand};
@@ -65,6 +67,13 @@ enum Cmd {
     Serve,
     /// Show cache location, entry count and size
     Stats,
+    /// List private worktree repositories and their IDs
+    Worktrees,
+    /// Delete one private worktree repository, leaving its checkout and shared cache untouched
+    PurgeWorktree {
+        /// Exact ID from `cacheteria worktrees` or the dashboard
+        id: String,
+    },
     /// Read a local report recorded with mvn -Dcacheteria.analyze=true
     Analyze {
         /// JSON report from one Maven session
@@ -225,6 +234,20 @@ fn main() -> Result<()> {
                 wt_bytes as f64 / 1048576.0,
             );
             Ok(())
+        }
+        Cmd::Worktrees => {
+            for meta in list_worktrees(&root)? {
+                println!("{}\t{}", meta.id, meta.worktree.display());
+            }
+            Ok(())
+        }
+        Cmd::PurgeWorktree { id } => {
+            if purge_worktree(&root, &id)? {
+                println!("purged private repository {id}; shared cache unchanged");
+                Ok(())
+            } else {
+                bail!("worktree {id} has an active build; no files removed")
+            }
         }
         Cmd::SeedPool { from } => {
             let src = from.unwrap_or_else(|| {

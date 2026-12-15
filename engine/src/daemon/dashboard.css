@@ -90,6 +90,11 @@ h1, .clock strong { font-size: 1.75rem; letter-spacing: -.035em; line-height: 1.
 .clock { text-align: right; white-space: nowrap }
 .clock span, .clock strong { display: block }
 #notice { margin-bottom: 1rem }
+#purge-status:not(:empty) { margin: .75rem 0; color: var(--muted) }
+#purge-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding-bottom: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--line) }
+#purge-controls p { color: var(--muted); font-size: .85rem; flex: 1 1 18rem }
+#purge-worktree { padding: .5rem .75rem; border: 1px solid #a12b30; border-radius: 6px; color: #a12b30; font-weight: 600 }
+#purge-worktree:not(:disabled):hover { background: var(--paper) }
 .timeline { padding: 1.4rem 0 1.7rem; border-block: 1px solid var(--line); margin-bottom: 1.65rem }
 .skip { display: inline-block; padding: .5rem; color: var(--teal) }
 .skip:not(:focus) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }

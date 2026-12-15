@@ -16,7 +16,9 @@ goal list searchable and keyboard accessible on narrow screens.
 Cache pairs a storage breakdown with searchable saved goals across sessions.
 Expand an entry to inspect its output paths and sizes. Distinguish the
 on-demand store snapshot from live builds, and stored bytes from original
-file sizes before compression and sharing.
+file sizes before compression and sharing. A writable dashboard may purge
+one selected private worktree repository after confirmation; active builds
+and shared cache files remain protected. Read-only mode offers no purge action.
 
 Settings has its own navigation for Next build, Observed settings and
 Test caching. Use a searchable build picker to identify the checkout.
@@ -27,5 +29,5 @@ the selected checkout. Never change a running build or write project configurati
 
 Show real session events and local store data only. Distinguish interrupted
 observation from Maven failure and cache hits from newly executed tests.
-No remote assets, cache mutations, persisted browser history of build data
-or frontend build step.
+No remote assets, unconfirmed cache mutations, persisted browser history of
+build data or frontend build step.
