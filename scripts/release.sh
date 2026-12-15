@@ -14,26 +14,83 @@ fail() {
 tag="v$VERSION"
 repo="repos/$GITHUB_REPOSITORY"
 
-check_source() {
-  local head conclusion tags
+check_main() {
+  local head conclusion
   head=$(gh api "$repo/commits/main" --jq .sha)
   [[ "$head" == "$GITHUB_SHA" ]] || fail "main moved. Review the new commit and start a new release."
   conclusion=$(gh api "$repo/actions/workflows/ci.yml/runs?branch=main&head_sha=$head&per_page=100" \
     --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].conclusion')
   [[ "$conclusion" == success ]] || fail "CI must pass on main at $head before releasing."
+}
+
+check_source() {
+  local tags
+  check_main
   tags=$(git ls-remote --refs origin "refs/tags/$tag")
   [[ -z "$tags" ]] || fail "$tag already exists. Never replace a release tag."
 }
 
 check_approval() {
   # An absent or misconfigured environment must not silently authorize publication.
-  gh api "$repo/actions/runs/$GITHUB_RUN_ID/approvals" |
+  gh api "$repo/actions/runs/${1:-$GITHUB_RUN_ID}/approvals" |
     jq -e 'any(.[]; .state == "approved" and .user.login == "jdubois" and
       any(.environments[]; .name == "release"))' >/dev/null ||
     fail "The release deployment must be approved by @jdubois."
 }
 
+tag_commit() {
+  local remote
+  remote=$(git ls-remote --exit-code origin "refs/tags/$tag^{}")
+  echo "${remote%%[[:space:]]*}"
+}
+
+check_destinations() {
+  local url status
+  for url in "https://hub.docker.com/v2/repositories/jdubois/cacheteria/tags/$VERSION" \
+    "https://repo.maven.apache.org/maven2/com/julien-dubois/cacheteria/cacheteria-maven-extension/$VERSION/cacheteria-maven-extension-$VERSION.pom"; do
+    status=$(curl -sSL --max-time 30 -o /dev/null -w '%{http_code}' "$url")
+    [[ "$status" == 404 ]] || fail "Expected an unused version at $url, got HTTP $status."
+  done
+}
+
 case "$1" in
+  recover)
+    [[ "$RESUME_RUN" =~ ^[1-9][0-9]*$ ]] || fail "Enter the original numeric Release run ID."
+    check_main
+    check_approval "$RESUME_RUN"
+    revision=$(tag_commit)
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "Missing annotated $tag."
+    parent=$(gh api "$repo/commits/$revision" --jq '.parents[].sha')
+    run="$repo/actions/runs/$RESUME_RUN"
+    gh api "$run" | jq -e --arg parent "$parent" '
+      .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+      .head_branch == "main" and .head_sha == $parent and .conclusion == "failure" and .run_attempt == 1
+    ' >/dev/null || fail "Not the original failed Release run for $tag."
+    gh api "$run/jobs?per_page=100" | jq -e --arg tag "$tag" '
+      .jobs | map({key: .name, value: .conclusion}) | from_entries |
+      .["Approve and sign " + $tag] == "success" and .["Publish " + $tag] == "success" and
+      .["Release engine container / Publish multi-platform image"] == "skipped" and
+      .["Publish extension"] == "skipped"
+    ' >/dev/null || fail "Recovery requires successful GitHub publication and skipped Docker manifest and Central jobs."
+    check_destinations
+    dir="$RUNNER_TEMP/recovery"
+    gh run download "$RESUME_RUN" -R "$GITHUB_REPOSITORY" --name central-bundle --dir "$dir"
+    gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$dir" \
+      -p COMMIT -p cacheteria-maven-extension.jar -p cacheteria-maven-extension.pom
+    [[ "$(cat "$dir/COMMIT")" == "$revision" ]] || fail "GitHub release does not match $tag."
+    for ext in jar pom; do
+      unzip -p "$dir/central-bundle.zip" "*/cacheteria-maven-extension-$VERSION.$ext" |
+        cmp - "$dir/cacheteria-maven-extension.$ext" || fail "Original bundle differs from the published $ext."
+    done
+    echo "revision=$revision" >> "$GITHUB_OUTPUT"
+    echo "Recover Docker Hub and Central only for $tag at $revision using the signed bundle from run $RESUME_RUN." >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  resume)
+    check_approval
+    check_main
+    [[ -n "$REVISION" && "$(tag_commit)" == "$REVISION" ]] || fail "Release tag changed during review."
+    check_destinations
+    ;;
   preflight|prepare)
     [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail "Wrong checkout for release."
     git diff --exit-code HEAD
@@ -73,8 +130,7 @@ case "$1" in
   verify)
     check_approval
     python3 scripts/release_version.py --tag "$tag"
-    remote=$(git ls-remote --exit-code origin "refs/tags/$tag^{}")
-    [[ "${remote%%[[:space:]]*}" == "$(git rev-parse HEAD)" ]] || fail "Remote $tag does not match the checkout."
+    [[ "$(tag_commit)" == "$(git rev-parse HEAD)" ]] || fail "Remote $tag does not match the checkout."
     ;;
-  *) fail "Expected preflight, prepare, push or verify." ;;
+  *) fail "Expected preflight, prepare, push, verify, recover or resume." ;;
 esac

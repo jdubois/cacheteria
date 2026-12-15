@@ -80,6 +80,20 @@ after earlier artifacts are public: inspect the tag, release, Docker digests and
 recovery. Never move a published tag, overwrite a version or blindly repeat an
 upload. Use a new patch release for corrected artifacts.
 
+### Resume after a Docker build failure
+
+Leave `resume_run` empty for normal releases. If the original Release run
+published GitHub assets but **skipped both the Docker manifest and Central**,
+first confirm that neither registry has the version and no upload is pending.
+After the workflow fix passes CI on `main`, dispatch Release on `main` with the
+same version and the original failed run's numeric ID in `resume_run`.
+This requires the original, single-attempt run's `central-bundle` artifact
+before it expires (seven days). Preflight checks the original approval, tag
+lineage and published JAR/POM against the retained bundle. Review the recovery
+deployment in GitHub. It rechecks the downloads, builds Docker from the tagged
+commit and publishes the original signed bundle without changing the tag,
+GitHub release or project version. Do not use this path after a Central upload.
+
 ### One-time repository setup
 
 Make the repository public separately before releasing: public download

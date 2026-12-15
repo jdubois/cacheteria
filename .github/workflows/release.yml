@@ -12,6 +12,10 @@ on:
         description: Release version from main (X.Y.Z, without v)
         required: true
         type: string
+      resume_run:
+        description: Original Release run ID only if GitHub published but Docker and Central did not
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -30,25 +34,62 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.check.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check source CI, version and tag availability
+      - name: Check source CI, version and release state
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           VISIBILITY: ${{ github.event.repository.visibility }}
+          RESUME_RUN: ${{ inputs.resume_run }}
         run: |
           if [[ "$VISIBILITY" != public ]]; then
             echo "::error::Versioned releases require public downloads. Review repository visibility first."
             exit 1
           fi
-          bash scripts/release.sh preflight
+          if [[ -n "$RESUME_RUN" ]]; then
+            bash scripts/release.sh recover
+          else
+            bash scripts/release.sh preflight
+          fi
+      - name: Retain the original signed bundle for this run
+        if: inputs.resume_run != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: central-bundle
+          path: ${{ runner.temp }}/recovery/central-bundle.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  resume:
+    name: Approve Docker and Central recovery for v${{ inputs.version }}
+    needs: preflight
+    if: inputs.resume_run != ''
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ needs.preflight.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm fresh review and unchanged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ needs.preflight.outputs.revision }}
+        run: bash scripts/release.sh resume
 
   candidate:
     name: Validate release candidate
     needs: preflight
+    if: inputs.resume_run == ''
     uses: ./.github/workflows/ci.yml
     with:
       release-version: ${{ inputs.version }}
@@ -56,6 +97,7 @@ jobs:
   cut:
     name: Approve and sign v${{ inputs.version }}
     needs: candidate
+    if: inputs.resume_run == ''
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -97,21 +139,21 @@ jobs:
 
   plan:
     name: Select release revision
-    needs: cut
+    needs: [cut, resume]
     if: >-
-      !cancelled() && (needs.cut.result == 'success' ||
+      !cancelled() && (needs.cut.result == 'success' || needs.resume.result == 'success' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      sha: ${{ needs.cut.outputs.sha || github.event.workflow_run.head_sha }}
+      sha: &revision ${{ needs.resume.outputs.sha || needs.cut.outputs.sha || github.event.workflow_run.head_sha }}
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.cut.outputs.sha || github.event.workflow_run.head_sha }}
+          ref: *revision
           persist-credentials: false
       - name: Match the engine, Maven artifacts and release tag
         id: version
@@ -131,7 +173,7 @@ jobs:
   engine:
     name: Engine (${{ matrix.asset }})
     needs: plan
-    if: &selected ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: &selected ${{ !cancelled() && needs.plan.result == 'success' && !inputs.resume_run }}
     strategy:
       fail-fast: true
       matrix:
@@ -294,7 +336,8 @@ jobs:
     name: Verify download (${{ matrix.os }})
     needs: [plan, publish]
     if: >-
-      !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.published == 'true'
+      !cancelled() && needs.plan.result == 'success' &&
+      (inputs.resume_run != '' || (needs.publish.result == 'success' && needs.publish.outputs.published == 'true'))
     strategy:
       fail-fast: false
       matrix:
@@ -323,7 +366,7 @@ jobs:
 
   container:
     name: Release engine container
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.verify.result == 'success' }}
     needs: [plan, verify]
     uses: ./.github/workflows/docker.yml
     with:
@@ -337,7 +380,7 @@ jobs:
   central:
     name: Publish extension
     needs: [plan, container]
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.container.result == 'success' }}
     uses: ./.github/workflows/maven-central.yml
     with:
       revision: ${{ needs.plan.outputs.sha }}
@@ -346,6 +389,7 @@ jobs:
   consumer:
     name: Verify public installation
     needs: [plan, central]
+    if: ${{ !cancelled() && needs.central.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

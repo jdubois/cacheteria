@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,6 +50,63 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual("1.9.0", release_version.sync(self.root))
         release_version.prepare(self.root, "1.10.0")
         self.assertEqual("1.10.0", release_version.sync(self.root))
+
+    def test_recovery_requires_matching_signed_run_and_fresh_review(self):
+        revision = "a" * 40
+        directory = self.root / "recovery"
+        directory.mkdir()
+        (directory / "COMMIT").write_text(revision)
+        with zipfile.ZipFile(directory / "central-bundle.zip", "w") as bundle:
+            for suffix in ("jar", "pom"):
+                bundle.writestr(f"demo/cacheteria-maven-extension-1.2.3.{suffix}", suffix)
+                (directory / f"cacheteria-maven-extension.{suffix}").write_text(suffix)
+        mock = r"""
+            git() { [[ "$1" == ls-remote ]] && echo "$REVISION refs/tags/v1.2.3^{}"; }
+            curl() { echo "${HTTP_STATUS:-404}"; }
+            gh() {
+                case "$2" in
+                    */commits/main) echo "$GITHUB_SHA" ;;
+                    */commits/*) echo parent ;;
+                    */workflows/ci.yml/runs*) echo success ;;
+                    */runs/1/approvals|*/runs/2/approvals) echo "$REVIEWS" ;;
+                    */runs/1) printf '{"path":".github/workflows/release.yml","event":"workflow_dispatch",
+                      "head_branch":"main","head_sha":"%s","conclusion":"failure","run_attempt":1}' "${SOURCE:-parent}" ;;
+                    */runs/1/jobs*) printf '{"jobs":[
+                      {"name":"Approve and sign v1.2.3","conclusion":"success"},
+                      {"name":"Publish v1.2.3","conclusion":"success"},
+                      {"name":"Release engine container / Publish multi-platform image","conclusion":"skipped"},
+                      {"name":"Publish extension","conclusion":"%s"}]}' "${CENTRAL:-skipped}" ;;
+                    download) : ;;
+                    *) return 1 ;;
+                esac
+            }
+            source "$0"
+        """
+        env = {
+            "PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": "demo/cacheteria", "GITHUB_RUN_ID": "2", "GITHUB_SHA": "main",
+            "GITHUB_OUTPUT": str(self.root / "output"), "GITHUB_STEP_SUMMARY": str(self.root / "summary"),
+            "RUNNER_TEMP": str(self.root), "VERSION": "1.2.3", "REVISION": revision, "RESUME_RUN": "1",
+            "REVIEWS": '[{"user":{"login":"jdubois"},"state":"approved","environments":[{"name":"release"}]}]',
+        }
+
+        def run(step, **overrides):
+            return subprocess.run(
+                ["bash", "-c", mock, str(Path(__file__).with_name("release.sh").resolve()), step],
+                cwd=self.root, env={**env, **overrides}, capture_output=True, text=True, timeout=10,
+            )
+
+        for invalid in ({"REVIEWS": "[]"}, {"SOURCE": "unrelated"}, {"CENTRAL": "failure"}, {"HTTP_STATUS": "200"}):
+            with self.subTest(invalid=invalid):
+                self.assertNotEqual(0, run("recover", **invalid).returncode)
+        result = run("recover")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(f"revision={revision}", (self.root / "output").read_text().strip())
+        self.assertNotEqual(0, run("resume", REVIEWS="[]").returncode)
+        self.assertNotEqual(0, run("resume", HTTP_STATUS="200").returncode)
+        self.assertEqual(0, run("resume").returncode)
+        (directory / "cacheteria-maven-extension.jar").write_text("different")
+        self.assertNotEqual(0, run("recover").returncode)
 
     def test_release_requires_green_ci_and_owner_review_before_atomic_tag_push(self):
         release_version.sync(self.root, new_version="1.2.3-SNAPSHOT")
