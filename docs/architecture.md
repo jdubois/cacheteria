@@ -54,7 +54,7 @@ analysis enabled. The hit rate uses only hits and misses; the reuse fraction
 also includes unsupported, disabled, bypassed and failed executions in its total.
 
 Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
-separate JARs attached by Shade and Spring Boot, and selected verification
+attached Shade JARs, Spring Boot repackaging and selected verification
 checks. `-Dcacheteria.extended=true` enables Quarkus and Failsafe.
 An explicit `cacheteria.failsafe` setting overrides that default for
 Failsafe alone.
@@ -89,8 +89,15 @@ and packaging plugins observe the same `MavenProject` state as an uncached run.
 Compiler keys include the module-relative execution status directory to invalidate
 older entries. Hits restore Maven's relative `createdFiles.lst` and reconstruct
 `inputFiles.lst` from module-relative `compiler_input` state using the current
-checkout's absolute paths. Pre-existing execution status bypasses the cache;
-classes without tracking files or inputs outside the module prevent saving.
+checkout's absolute paths. For declared sibling roots under the Maven root,
+`compiler-siblings-v1` keys ordered checkout-relative root names alongside
+the existing ordered source content. `compiler_sibling` state stores an
+input relative to the Maven root. Java checks that it exists under a current
+declared sibling before staged publication. Replay uses the consumer's
+literal source root, including `../` when present, because Maven compares
+filenames without canonicalizing them. The record is never an output. Inputs
+outside the checkout, pre-existing execution status or missing compiler
+tracking files prevent reuse.
 JAR goals bypass caching if path normalization would change an evaluated
 `archive` setting: the archiver can write that value literally into the manifest.
 `manifestFile` is a location only; its contents are fingerprinted separately.
@@ -161,8 +168,13 @@ from `off` and older entries. Its SHA-256 input includes the daemon ID,
 server version, OS type, architecture and kernel version, then sorted names
 and values for `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`,
 `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and `TESTCONTAINERS_*`. Only the
-digest goes to the engine. This is a snapshot, not a check of image contents,
-configuration file contents, forked JVM connectivity or service readiness.
+digest goes to the engine. `docker-images-v1` separately hashes sorted
+repository, tag, digest and full ID rows from `docker image ls --all
+--no-trunc --digests` before each lookup. The bounded inventory (two
+seconds, 8 MiB) is read again before save. Any change or error prevents
+saving, including pulls during tests. Earlier entries without this component
+cannot hit. Neither snapshot checks registries, configuration file contents,
+forked JVM connectivity or service readiness.
 When the effective `cacheteria.expectedSkips` list is nonempty, `auto`
 also keys the SHA-256 digest of that declaration as
 `testcontainers-expected-skips-v1`. Adding, changing or removing an exception
@@ -285,7 +297,9 @@ before requesting any object, validates each layer's SHA-256 and size,
 checks the requested action identity, components, output paths and Maven
 state, and verifies decoded file sizes and BLAKE3 hashes. Staged lookups
 validate declared outputs against the module but restore only into the stage.
-Compiler input records refer to existing module files, not writable outputs.
+Compiler input records refer to existing source files, not writable outputs.
+Remote `compiler_sibling` records require the compiler and sibling components,
+a safe relative path and Java's pre-publication source-root check.
 The local CAS is populated atomically. A remote action is retained only after
 normal restore preflight and successful restore. Valid individual blobs can
 survive a miss.
@@ -499,8 +513,14 @@ are significant; unlike `classpath`, archives are not normalized. This covers
 Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
 records the produced class paths in project context; only a matching set can
 pass javac's pre-existing-class guard, with paths and bytes keyed separately.
-Shade and Spring Boot restore classified artifacts via the existing attachment
-replay. Quarkus snapshots fast-jar output and metadata, requiring an explicit
+Shade and Spring Boot restore classified artifacts via attachment replay.
+For standard Spring Boot replacement, `spring-boot-original-v1` hashes the
+plain JAR's exact bytes with SHA-256 before lookup, instead of treating the
+overwritten path as an unchanged input. Maven verifies the `.original`
+backup against that digest after execution and again in staging alongside
+the executable manifest. Hits recheck the live input, publish the backup
+first and the executable last, then replay `artifact_file` for installation.
+Quarkus snapshots fast-jar output and metadata, requiring an explicit
 directory of extra build inputs. Failsafe uses the Surefire guards plus packaged
 artifacts, and checks the summary for actual success before save. Maven 4's
 generated consumer POM keeps its position and raw content hash but uses

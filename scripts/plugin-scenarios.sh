@@ -137,11 +137,27 @@ for attempt in 1 2; do
   test "$(java -jar target/mixed-1-boot.jar)" = 8
 done
 
-sed -i.bak -e 's/<shadedArtifactAttached>true/<shadedArtifactAttached>false/' -e 's|<classifier>boot</classifier>||' pom.xml
+sed -i.bak 's|<classifier>boot</classifier>||' pom.xml
+boot=(clean package "-Dmaven.repo.local=$work/boot-m2" "-Dmaven.repo.local.tail=$HOME/.m2/repository")
+run "${boot[@]}" -Dcacheteria.enabled=false > plain.log 2>&1
+cp target/mixed-1.jar target/mixed-1.jar.original "$work/"
+run "${boot[@]}" > replace-cold.log 2>&1
+run "${boot[@]}" org.apache.maven.plugins:maven-install-plugin:3.2.0:install > replace-warm.log 2>&1
+grep -Fq 'HIT  mixed spring-boot:repackage' replace-warm.log
+cmp "$work/mixed-1.jar" target/mixed-1.jar
+cmp "$work/mixed-1.jar" "$work/boot-m2/demo/mixed/1/mixed-1.jar"
+cmp "$work/mixed-1.jar.original" target/mixed-1.jar.original
+test "$(java -jar target/mixed-1.jar)" = 8
+printf 'package demo\nclass K { fun n() = 9 }\n' > src/main/java/demo/K.kt
+run "${boot[@]}" > replace-edit.log 2>&1
+grep -Fq 'MISS mixed spring-boot:repackage' replace-edit.log
+test "$(java -jar target/mixed-1.jar)" = 9
+
+sed -i.bak -e 's/<shadedArtifactAttached>true/<shadedArtifactAttached>false/' -e 's|<mainClass>demo.Main</mainClass>|<mainClass>demo.Main</mainClass><attach>false</attach>|' pom.xml
 run clean package > replace.log 2>&1
 grep -F 'cache bypassed for mixed shade:shade' replace.log
 grep -F 'cache bypassed for mixed spring-boot:repackage' replace.log
-test "$(java -jar target/mixed-1.jar)" = 8
+test "$(java -jar target/mixed-1.jar)" = 9
 
 mkdir -p "$work/quarkus/.mvn" "$work/quarkus/src/main/java/demo" "$work/quarkus/deployment"
 cd "$work/quarkus"

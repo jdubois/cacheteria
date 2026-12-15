@@ -68,7 +68,8 @@ hit puts real files back where the plugin would have written them:
 | `surefire:test` | XML and text reports in `target/surefire-reports/` and, for [supported JaCoCo configurations](reference.md#jacoco-coverage), `target/jacoco.exec` or the configured data file | Executing that test suite |
 | [`failsafe:integration-test`](reference.md#optional-goals) (opt-in) | Reports and `failsafe-summary.xml` in `target/failsafe-reports/`, plus supported JaCoCo data | Running integration tests, not `failsafe:verify` |
 | `jar:jar` or `jar:test-jar` | The complete archive, such as `target/app-1.0.jar` or `target/app-1.0-tests.jar` | Packaging that JAR |
-| `shade:shade` or `spring-boot:repackage` | A separate JAR such as `target/app-1.0-boot.jar`, attached to the Maven project | Bundling dependencies without replacing the main JAR |
+| `shade:shade` | A separate JAR such as `target/app-1.0-shaded.jar`, attached to the Maven project | Shading dependencies |
+| `spring-boot:repackage` | An executable main JAR and its `.jar.original` backup, or a separate classified JAR | Bundling the application and its dependencies |
 
 Modules with [Testcontainers dependencies](reference.md#testcontainers)
 default to `auto`: reuse requires a matching Docker fingerprint and a
@@ -184,9 +185,12 @@ POM in the XML. Do not mix `edge` with a versioned release.
 
 ## Enable the extension
 
-Add the [extension XML](../README.md#2-enable-it-in-your-project) to
-`.mvn/extensions.xml` in your project's root. Replace `X.Y.Z` with the
-engine version. Commit this file only after the extension is available
+Run `"$CACHETERIA_BIN" init` in the Maven root containing `pom.xml`.
+It creates `.mvn/extensions.xml` using the engine version and does nothing
+if already configured. If other extensions are present, it prints the
+element to add manually. It never changes an existing file, installs a JAR
+or edits a POM. For older binaries use the [manual XML](../README.md#2-enable-it-in-your-project).
+Commit this file only after the extension is available
 to everyone. Maven resolves published releases from Maven Central, but
 each developer and CI job still needs the matching engine.
 
@@ -206,6 +210,27 @@ local builds normally use a [worktree-specific repository](worktrees.md).
 Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
 goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
 XML entry to stop loading the extension entirely.
+
+## Check your setup
+
+Run `"$CACHETERIA_BIN" doctor` from a Maven project or module. It checks
+`mvn --version`, the JDK Maven uses, the declared extension version and
+local JAR, the engine Maven would select, and the shared instance for
+the store. It probes `docker info` and summarizes bypasses and unsaved
+goals from the last `target/cacheteria-analysis.json` when present. That
+report may be older than the current checkout. Generate a fresh one with
+`mvn -Dcacheteria.analyze=true verify`.
+
+Doctor doesn't run a build, download extensions, start a daemon or print
+the dashboard token. A missing optional daemon or Docker engine isn't a
+setup failure. Errors such as a mismatched extension or missing local
+snapshot return a nonzero exit status. A release can resolve on first use.
+
+The checks use `mvn` on `PATH`, not a wrapper, and inspect simple `-D`
+settings in `.mvn/jvm.config` and `.mvn/maven.config`. They don't evaluate
+profiles, custom Maven settings, shell aliases or flags from a future
+command. Use `--dir` to inspect a particular store. Equal version numbers
+can't distinguish different builds of the same snapshot.
 
 ## Why am I not seeing hits?
 

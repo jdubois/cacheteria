@@ -204,6 +204,53 @@ class CacheteriaClientTest {
     }
 
     @Test
+    void imageInventoryIgnoresOrderingButTracksTagsAndDigests() throws Exception {
+        String first = "registry/sample|latest|<none>|sha256:" + "a".repeat(64);
+        String second = "db|1|sha256:" + "b".repeat(64) + "|sha256:" + "c".repeat(64);
+        String digest = DockerProbe.imageDigest(first + "\n" + second + "\n");
+        assertEquals(digest, DockerProbe.imageDigest(second + "\r\n" + first + "\r\n"));
+        assertFalse(digest.equals(DockerProbe.imageDigest(first.replace("latest", "old") + "\n" + second)));
+        assertFalse(digest.equals(DockerProbe.imageDigest(first + "\n" + second.replace("bb", "dd"))));
+        assertThrows(IllegalStateException.class, () -> DockerProbe.imageDigest("not an inventory"));
+    }
+
+    @Test
+    void siblingStatusOnlyAcceptsFilesInDeclaredCheckoutRoots(@TempDir Path temp) throws Exception {
+        var root = Files.createDirectory(temp.resolve("checkout")).toRealPath();
+        var module = Files.createDirectory(root.resolve("app"));
+        var shared = Files.createDirectories(root.resolve("shared/src"));
+        var source = Files.writeString(shared.resolve("Shared.java"), "class Shared {}");
+        var outside = Files.createDirectory(temp.resolve("outside"));
+        var other = Files.writeString(root.resolve("other.java"), "class Other {}");
+        var declared = module.resolve("../shared/src");
+        var inputs = CompilerInputs.resolve(root, module, List.of(declared.toFile()), new StringBuilder());
+        var literal = declared.resolve(source.getFileName());
+        assertEquals("compiler_sibling:shared/src/Shared.java", inputs.capture(literal));
+        assertEquals(literal.toString(), inputs.replay("shared/src/Shared.java"));
+        assertThrows(IllegalStateException.class, () -> inputs.capture(other));
+        assertThrows(IllegalStateException.class, () -> inputs.replay("shared/src/../../other.java"));
+        assertThrows(
+                IllegalStateException.class,
+                () -> CompilerInputs.resolve(root, module, List.of(outside.toFile()), new StringBuilder()));
+    }
+
+    @Test
+    void unexpectedSkipsIdentifyOrdinaryTestsWithoutLeakingReasonsOrParameters(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("TEST-a.xml"), """
+                <testsuite tests="3" skipped="2" failures="0" errors="0">
+                    <testcase classname="demo.Sample" name="passed"/>
+                    <testcase classname="demo.Sample" name="optional"><skipped message="PRIVATE reason"/></testcase>
+                    <testcase classname="demo.Sample" name="case[PRIVATE]"><skipped/></testcase>
+                </testsuite>
+                """);
+        var error = assertThrows(
+                IllegalStateException.class, () -> TestReports.parse("").validate(dir, Map.of(), Rule.SUREFIRE));
+        assertTrue(error.getMessage().contains("2 unexpected skips"));
+        assertTrue(error.getMessage().contains("demo.Sample#optional"));
+        assertFalse(error.getMessage().contains("PRIVATE"));
+    }
+
+    @Test
     void autoRequiresFreshCompleteReportsAndNoSkippedTests(@TempDir Path dir) throws Exception {
         var reports = TestReports.parse("");
         assertThrows(IllegalStateException.class, () -> reports.validate(dir, Map.of(), Rule.SUREFIRE));

@@ -28,9 +28,10 @@ export CACHETERIA_BIN="$PWD/engine/target/release/cacheteria"
 ```
 
 `install` puts the extension in your local Maven repository. Keep
-`CACHETERIA_BIN` set when you switch to your Maven project. Create
-`.mvn/extensions.xml` there, or add just the `<extension>` element to an
-existing file. This example matches [the current POM](../maven-extension/pom.xml):
+`CACHETERIA_BIN` set when you switch to your Maven project. From its root,
+run `"$CACHETERIA_BIN" init` and `"$CACHETERIA_BIN" doctor`. For an existing
+`.mvn/extensions.xml`, add just the `<extension>` element. This example
+matches [the current POM](../maven-extension/pom.xml):
 
 ```xml
 <extensions>

@@ -187,8 +187,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 + m.getExecutionId();
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
+        CompilerInputs compilerInputs = null;
+        SpringBootJar replacement = null;
         TestAgents coverage = null;
         TestReports autoReports = null;
+        String dockerImages = null;
         Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
         long snapshot;
@@ -217,6 +220,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             components.append(text("resolution", "maven-plan-v3"));
             if (rule.isTestExecution()) {
                 autoReports = TestPolicy.appendInputs(components, session, m);
+                if (autoReports != null) {
+                    dockerImages = DockerProbe.images();
+                    components.append(',').append(text("docker-images-v1", dockerImages));
+                }
                 TestAgents agents = TestAgents.resolve(m, session, p);
                 if (agents.coverage() != null) {
                     coverage = agents;
@@ -242,6 +249,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
             if (rule.isCompiler()) {
+                compilerInputs = CompilerInputs.resolve(
+                        Path.of(ConfigNormalizer.rootDir(session)), Path.of(base), sources, components);
                 components
                         .append(',')
                         .append(text(
@@ -265,6 +274,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
             if (rule.extended()) {
+                if (rule == Rule.REPACKAGE && outs.size() == 2) {
+                    replacement =
+                            SpringBootJar.prepare(Path.of(base), outs.get(0).toPath());
+                    components.append(',').append(text("spring-boot-original-v1", replacement.digest()));
+                }
                 components
                         .append(',')
                         .append(text("extended", Extended.metadata(rule, session, p, client, sources, cp)));
@@ -332,6 +346,16 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
+                    if (replacement != null) {
+                        replacement.validateHit(Path.of(base), stage, lookup);
+                    }
+                    if (compilerInputs != null) {
+                        for (String entry : lookup.state) {
+                            if (entry.startsWith("compiler_sibling:")) {
+                                compilerInputs.replay(entry.substring("compiler_sibling:".length()));
+                            }
+                        }
+                    }
                     if (autoReports != null) {
                         Path reports = stage.directory.resolve(
                                 toModuleRelative(Path.of(base), outs.get(0).toPath()));
@@ -341,7 +365,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         coverage.validate(stage.directory);
                     }
                     long publishStart = TRACE ? System.nanoTime() : 0;
-                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar());
+                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
                     if (TRACE) {
                         LOG.info(
                                 "[cacheteria-trace] {}: publication {} us",
@@ -351,11 +375,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
             if (lookup.hit) {
-                if (rule.extended() && autoReports == null) {
+                if (rule.extended() && autoReports == null && replacement == null) {
                     Extended.validate(rule, p, outs);
                 }
                 catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
-                replayProjectState(p, m, lookup.state, projectHelper);
+                replayProjectState(p, m, lookup.state, projectHelper, compilerInputs);
                 catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
                 client.hits.incrementAndGet();
                 client.restoredFiles.addAndGet(lookup.files);
@@ -409,12 +433,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             if (autoReports != null) {
                 autoReports.validate(outs.get(0).toPath(), previousReports, rule);
+                if (!DockerProbe.images().equals(dockerImages)) {
+                    throw new IllegalStateException("Testcontainers auto mode - Docker images changed during tests");
+                }
             } else if (rule.extended()) {
                 Extended.validate(rule, p, outs);
             }
             List<String> state =
                     captureProjectState(rule, p, artifactBefore, attachedBefore, compileRootsBefore, testRootsBefore);
-            if (rule.isCompiler()) {
+            if (compilerInputs != null) {
                 Path inputs = Rule.compilerStatus(m, p).resolve("inputFiles.lst");
                 if ((!Files.isRegularFile(inputs) || !outs.get(2).isFile())
                         && outs.get(0).isDirectory()) {
@@ -426,12 +453,17 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
                 if (!Files.notExists(inputs)) {
                     for (String source : Files.readAllLines(inputs)) {
-                        state.add("compiler_input:"
-                                + toModuleRelative(p.getBasedir().toPath(), Path.of(source)));
+                        state.add(compilerInputs.capture(Path.of(source)));
                     }
                 }
             }
-            if ((rule == Rule.SHADE || rule == Rule.REPACKAGE)
+            if (replacement != null) {
+                replacement.validate(Path.of(base));
+                if (!state.isEmpty() || !outs.get(0).equals(p.getArtifact().getFile())) {
+                    throw new IllegalStateException("Unexpected Spring Boot project state");
+                }
+                state.add(replacement.artifactState());
+            } else if ((rule == Rule.SHADE || rule == Rule.REPACKAGE)
                     && (state.size() != 1
                             || !state.get(0).startsWith("attached|jar|")
                             || !state.get(0)
@@ -541,14 +573,20 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                             || kind.matches("attached\\|[^|]+\\|[^|]*")
                             || kind.equals("compile_root")
                             || kind.equals("test_root")
-                            || (rule.isCompiler() && kind.equals("compiler_input")))) {
+                            || (rule.isCompiler()
+                                    && (kind.equals("compiler_input") || kind.equals("compiler_sibling"))))) {
                 throw new IOException("unsupported Maven state entry");
             }
         }
     }
 
     private static void replayProjectState(
-            MavenProject p, MojoExecution m, List<String> state, MavenProjectHelper projectHelper) throws IOException {
+            MavenProject p,
+            MojoExecution m,
+            List<String> state,
+            MavenProjectHelper projectHelper,
+            CompilerInputs compilerInputs)
+            throws IOException {
         File basedir = p.getBasedir();
         List<String> inputs = new ArrayList<>();
         for (String entry : state) {
@@ -557,6 +595,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             File target = new File(basedir, entry.substring(sep + 1));
             if ("compiler_input".equals(kind)) {
                 inputs.add(target.getAbsolutePath());
+            } else if ("compiler_sibling".equals(kind)) {
+                inputs.add(compilerInputs.replay(entry.substring(sep + 1)));
             } else if ("artifact".equals(kind)) {
                 target.mkdirs();
                 if (p.getArtifact() != null) {

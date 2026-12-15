@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import org.w3c.dom.Element;
@@ -47,6 +48,8 @@ record TestReports(Map<String, String> expectedSkips) {
     void validate(Path directory, Map<Path, FileTime> before, Rule rule) throws Exception {
         var reader = Extended.reportReader();
         var remaining = new HashMap<>(expectedSkips);
+        var unexpected = new ArrayList<String>();
+        int unexpectedCount = 0;
         int total = 0;
         int skipped = 0;
         for (var report : snapshot(directory).entrySet()) {
@@ -77,12 +80,23 @@ record TestReports(Map<String, String> expectedSkips) {
                 }
                 String id = test.getAttribute("classname") + "#" + test.getAttribute("name");
                 if (!reason(skip).equals(remaining.remove(id))) {
-                    throw new IllegalStateException(
-                            "Testcontainers auto mode found an unexpected skip; check cacheteria.expectedSkips");
+                    unexpectedCount++;
+                    // Dynamic display names and skip messages can contain private test data.
+                    if (unexpected.size() < 5
+                            && id.length() <= 200
+                            && id.matches("[\\p{javaJavaIdentifierPart}.]+#[\\p{javaJavaIdentifierPart}]+")) {
+                        unexpected.add(id);
+                    }
                 }
             }
             total += tests;
             skipped += skips.getLength();
+        }
+        if (unexpectedCount > 0) {
+            throw new IllegalStateException("Testcontainers auto mode - " + unexpectedCount
+                    + (unexpectedCount == 1 ? " unexpected skip" : " unexpected skips")
+                    + (unexpected.isEmpty() ? "" : " (" + String.join(", ", unexpected) + ")")
+                    + "; check cacheteria.expectedSkips");
         }
         if (total <= skipped) {
             throw new IllegalStateException("Testcontainers auto mode found no executed tests in XML reports");

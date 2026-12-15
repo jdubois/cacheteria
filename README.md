@@ -60,11 +60,11 @@ compare two isolated repositories. If you already share one, the cache
 adds space.
 
 For [Testcontainers](docs/reference.md#testcontainers), the default **Auto**
-mode checks Docker once per build. It can reuse a passing suite when the
-Docker fingerprint and other inputs match. Skips prevent reuse unless
+mode can reuse a passing suite when the Docker engine, local image inventory
+and other inputs match. Skips prevent reuse unless
 you [declare the exact test and reason](docs/reference.md#expected-skips). If Docker
 is unavailable, Maven runs the tests normally and Cacheteria saves no results.
-The check doesn't track image contents or live services. Use
+The check doesn't query registries or check live services. Use
 `-Dcacheteria.testcontainers=strict` to always run tests in those modules.
 
 ## Quick start
@@ -73,7 +73,7 @@ Use a **released binary** with your existing Maven installation (Java 17+),
 or [run everything in Docker](#install-and-run-with-docker). Neither option
 requires Rust or changes to your POM.
 
-Replace `X.Y.Z` below with the **same version** for the engine and the
+Use the **same version** for the engine and the
 [Maven Central extension](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
 If no matching release is available yet, see
 [Building Cacheteria from source](docs/build-from-source.md).
@@ -96,9 +96,22 @@ Keep `CACHETERIA_BIN` set in new shells or put the executable on `PATH` as
 
 ### 2. Enable it in your project
 
-In your Maven project's root, create `.mvn/extensions.xml` with the release
-version **without the leading `v`**. If the file exists, add only the
-`<extension>` element to its `<extensions>` list:
+From the Maven project root (the reactor root for a multi-module build):
+
+```sh
+"$CACHETERIA_BIN" init
+"$CACHETERIA_BIN" doctor
+```
+
+`init` creates `.mvn/extensions.xml` with the matching version. It never
+overwrites an existing file. [Doctor](docs/README.md#check-your-setup)
+checks the setup without building your project.
+
+<details>
+<summary>Manual setup for Docker, older releases or an existing extensions.xml</summary>
+
+Replace `X.Y.Z` with the release version without the leading `v`.
+If `.mvn/extensions.xml` exists, add only the `<extension>` element:
 
 ```xml
 <extensions>
@@ -109,6 +122,8 @@ version **without the leading `v`**. If the file exists, add only the
   </extension>
 </extensions>
 ```
+
+</details>
 
 Maven downloads the extension from Maven Central at startup. `./mvnw` uses
 the same configuration. Each developer and CI runner needs the matching engine.
@@ -267,7 +282,8 @@ Use `mvn -Dcacheteria.tests=false clean verify` for fresh tests or
 
 By default, Cacheteria supports Kotlin 2.x and Maven Compiler, Surefire and
 JAR 3.x. It also caches selected Enforcer, Spotless, Checkstyle and PMD checks
-and separate JARs attached by Shade or Spring Boot. Quarkus and Failsafe
+and supports attached Shade JARs and Spring Boot's executable JARs,
+including standard main JAR replacement. Quarkus and Failsafe
 caching require [explicit opt-in](docs/reference.md#optional-goals).
 
 [JaCoCo](docs/reference.md#jacoco-coverage) works with one reusable test fork

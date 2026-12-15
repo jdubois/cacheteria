@@ -571,7 +571,16 @@ enum Rule {
             for (String r : roots) {
                 files.add(ConfigNormalizer.alignToBase(new File(r), p.getBasedir()));
             }
-            files.addAll(lombokConfigs(session, p));
+            Path root =
+                    Path.of(ConfigNormalizer.rootDir(session)).toAbsolutePath().normalize();
+            Path module = p.getBasedir().toPath().toAbsolutePath().normalize();
+            for (File source : List.copyOf(files)) {
+                Path dir = source.toPath().toAbsolutePath().normalize();
+                if (dir.startsWith(root) && !dir.startsWith(module) && source.isDirectory()) {
+                    files.addAll(lombokConfigs(root, dir.getParent()));
+                }
+            }
+            files.addAll(lombokConfigs(root, module));
         } else {
             for (String param : List.of("systemPropertiesFile", "includesFile", "excludesFile")) {
                 File f = ConfigNormalizer.evalFile(mojo, session, p, param, null);
@@ -654,10 +663,8 @@ enum Rule {
         return true;
     }
 
-    private static List<File> lombokConfigs(MavenSession session, MavenProject p) {
+    private static List<File> lombokConfigs(Path root, Path cur) {
         List<File> configs = new ArrayList<>();
-        Path root = Path.of(ConfigNormalizer.rootDir(session)).toAbsolutePath().normalize();
-        Path cur = p.getBasedir().toPath().toAbsolutePath().normalize();
         while (cur != null) {
             File candidate = cur.resolve("lombok.config").toFile();
             if (candidate.isFile()) {

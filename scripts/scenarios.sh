@@ -39,6 +39,16 @@ EOF
   </plugins></pluginManagement></build>
   <profiles>
     <profile>
+      <id>sibling</id>
+      <build><plugins><plugin>
+        <groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.9.0</version>
+        <executions><execution><id>shared-tests</id><phase>generate-test-sources</phase>
+          <goals><goal>add-test-source</goal></goals>
+          <configuration><sources><source>\${project.basedir}/../shared/src</source></sources></configuration>
+        </execution></executions>
+      </plugin></plugins></build>
+    </profile>
+    <profile>
       <id>compiler-dependency</id>
       <build><plugins><plugin>
         <artifactId>maven-compiler-plugin</artifactId>
@@ -261,6 +271,28 @@ echo "PASS offline default and explicit repository isolation"
 echo "PASS incremental deletion after relocated hit"
 reset "$W"
 
+# Compiler tracking files must point to this checkout's declared sibling, never the producer.
+for checkout in "$M" "$W"; do
+  mkdir -p "$checkout/shared/src"
+  echo 'class Shared { static int value() { return 1; } }' > "$checkout/shared/src/Shared.java"
+  (cd "$checkout" && "${MVN:-mvn}" -B -ntp -pl core -Psibling clean test-compile > "$checkout.sibling.log" 2>&1)
+done
+grep -Fq 'HIT  core compiler:testCompile' "$W.sibling.log"
+cmp "$M/core/target/test-classes/Shared.class" "$W/core/target/test-classes/Shared.class"
+tracking=core/target/maven-status/maven-compiler-plugin/testCompile/default-testCompile/inputFiles.lst
+python3 - "$M" "$W" "$tracking" <<'PY'
+from pathlib import Path
+import sys
+producer, consumer = (Path(p).resolve() for p in sys.argv[1:3])
+before, after = ((p / sys.argv[3]).read_text() for p in (producer, consumer))
+assert 'shared/src/Shared.java' in before and before.replace(str(producer), str(consumer)) == after
+PY
+echo 'class Shared { static int value() { return 2; } }' > "$W/shared/src/Shared.java"
+(cd "$W" && "${MVN:-mvn}" -B -ntp -pl core -Psibling clean test-compile > "$W.sibling.log" 2>&1)
+grep -Fq 'MISS core compiler:testCompile' "$W.sibling.log"
+if cmp -s "$M/core/target/test-classes/Shared.class" "$W/core/target/test-classes/Shared.class"; then exit 1; fi
+echo "PASS sibling test roots relocate and invalidate"
+
 # A configured manifest value is output data, not a relocatable input path.
 for checkout in "$M" "$W"; do
   (
@@ -456,6 +488,14 @@ rm "$W/core/offline"
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/docker" <<'EOF'
 #!/bin/sh
+if test "$1" = image && test "$2" = ls; then
+  test "$DEMO_IMAGE" != unavailable || exit 1
+  if test "$DEMO_IMAGE" = changing; then
+    if test -e "$CACHETERIA_DIR/pulled"; then DEMO_IMAGE=3; else DEMO_IMAGE=1; touch "$CACHETERIA_DIR/pulled"; fi
+  fi
+  printf 'demo|latest|<none>|sha256:%064d\n' "${DEMO_IMAGE:-1}"
+  exit 0
+fi
 test "$1" = info && test "$2" = --format || exit 1
 echo probe >> "$CACHETERIA_DIR/probes"
 test "$DEMO_DOCKER" != down || exit 1
@@ -472,9 +512,18 @@ PATH="$WORK/bin:$PATH" DEMO_DOCKER=first build "$W" 5 "auto reuses results on th
 for suite in surefire failsafe; do
   cmp "$WORK/$suite.xml" "$W/core/target/$suite-reports/TEST-demo.core.ExternalInputTest.xml"
 done
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=first DEMO_IMAGE=2 build "$W" 3 "retagged Docker image invalidates suites" "${auto[@]}"
+grep -Fq 'changed: docker-images-v1' "$W.build.log"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=first DEMO_IMAGE=unavailable build "$W" 3 "unknown Docker inventory bypasses reuse" "${auto[@]}"
+grep -Fq 'image inventory unavailable' "$W.build.log"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=pull DEMO_IMAGE=changing build "$W" 3 "images pulled during tests prevent save" "${auto[@]}"
+grep -Fq 'could not store core surefire:test: Testcontainers auto mode - Docker images changed during tests' "$W.build.log"
+PATH="$WORK/bin:$PATH" DEMO_DOCKER=pull build "$W" 3 "old inventory cannot restore the changed run" "${auto[@]}"
+grep -Fq 'MISS core surefire:test' "$W.build.log"
 touch "$W/core/skip-container"
 PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "changed Docker engine invalidates both suites" "${auto[@]}"
 grep -Fq 'unexpected skip' "$W.build.log"
+grep -Fq 'demo.core.ExternalInputTest#check' "$W.build.log"
 expected='-Dcacheteria.expectedSkips.surefire.default-test=demo.core.ExternalInputTest#check=Assumption failed: optional feature'
 PATH="$WORK/bin:$PATH" DEMO_DOCKER=second build "$W" 3 "declared unit skip is eligible" "${auto[@]}" "$expected"
 grep -Fq 'MISS core surefire:test' "$W.build.log"

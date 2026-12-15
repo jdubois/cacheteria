@@ -36,17 +36,19 @@ final class RestoreStage implements AutoCloseable {
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                 Path dest = module.resolve(directory.relativize(file));
                 if (!attrs.isRegularFile()
-                        || (archive
-                                ? !dest.equals(roots.get(0))
-                                : roots.stream().noneMatch(dest::startsWith))) {
+                        || (archive ? !roots.contains(dest) : roots.stream().noneMatch(dest::startsWith))) {
                     throw new IOException("unexpected staged output " + file);
                 }
                 files.add(dest);
                 return FileVisitResult.CONTINUE;
             }
         });
-        if (files.size() != expected || (archive && expected != 1)) {
+        if (files.size() != expected || (archive && expected != roots.size())) {
             throw new IOException("incomplete staged restore");
+        }
+        if (archive && roots.size() == 2) {
+            // Publish the backup first so a failure still leaves Maven its plain input.
+            files.sort(Comparator.comparing(path -> path.equals(roots.get(0))));
         }
         List<Path> created = new ArrayList<>();
         Path prepared = null;

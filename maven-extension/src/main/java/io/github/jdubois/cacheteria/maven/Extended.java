@@ -17,7 +17,7 @@ import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.component.configurator.expression.ExpressionEvaluationException;
 import org.w3c.dom.Element;
 
-/** Kotlin compilation, packaging and integration-test rules. Replacing the input JAR is not supported. */
+/** Kotlin compilation, packaging and integration-test rules. */
 final class Extended {
     private static final String KOTLIN_OUTPUT = Extended.class.getName() + ".kotlin:";
 
@@ -52,6 +52,10 @@ final class Extended {
             case SHADE, REPACKAGE -> {
                 String classifier = ConfigNormalizer.evalString(
                         m, session, rule == Rule.SHADE ? "shadedClassifierName" : "classifier");
+                if (rule == Rule.REPACKAGE && (classifier == null || classifier.isEmpty())) {
+                    String name = build.getFinalName() + ".jar";
+                    yield List.of(new File(target, name), new File(target, name + ".original"));
+                }
                 require(
                         classifier != null && classifier.matches("[a-zA-Z0-9_.-]+"),
                         "requires a separate archive classifier");
@@ -99,8 +103,10 @@ final class Extended {
             }
             return;
         }
-        for (File output : outputs) {
-            require(Files.notExists(output.toPath()), "pre-existing output: " + output);
+        if (rule != Rule.REPACKAGE || outputs.size() == 1) {
+            for (File output : outputs) {
+                require(Files.notExists(output.toPath()), "pre-existing output: " + output);
+            }
         }
         require(
                 "jar".equals(p.getPackaging())
@@ -152,6 +158,14 @@ final class Extended {
                                         .equals(ConfigNormalizer.evalString(m, session, "finalName")),
                         "requires a standard attached Spring Boot JAR");
                 absent(m, session, "layoutFactory", "layers", "embeddedLaunchScript");
+                if (outputs.size() == 2) {
+                    String layout = ConfigNormalizer.evalString(m, session, "layout");
+                    require(
+                            primary.equals(p.getArtifact().getFile())
+                                    && primary.getParentFile().equals(target)
+                                    && (layout == null || "JAR".equals(layout)),
+                            "requires standard Spring Boot main JAR replacement");
+                }
             }
             case QUARKUS -> {
                 require(
@@ -197,7 +211,11 @@ final class Extended {
                 files.add(ConfigNormalizer.alignToBase(new File(root), p.getBasedir()));
             }
         } else {
-            files.add(p.getArtifact().getFile());
+            // The main JAR is replaced in place. SpringBootJar keys the original bytes
+            // and verifies them against the backup instead of re-hashing the output.
+            if (rule != Rule.REPACKAGE || outputs(rule, m, session, p).size() == 1) {
+                files.add(p.getArtifact().getFile());
+            }
             files.add(new File(p.getBuild().getOutputDirectory()));
             if (rule == Rule.FAILSAFE) {
                 files.add(new File(p.getBuild().getDirectory(), "quarkus-app"));

@@ -225,6 +225,7 @@ fn bad_snapshots_are_misses_without_output_changes_or_action_publication() {
         "path",
         "state",
         "missing input",
+        "undeclared sibling",
         "identity",
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -233,13 +234,14 @@ fn bad_snapshots_are_misses_without_output_changes_or_action_publication() {
         let store = Store::open(root.join("store")).unwrap();
         if matches!(
             fault,
-            "path" | "state" | "missing input" | "identity" | "bad content"
+            "path" | "state" | "missing input" | "undeclared sibling" | "identity" | "bad content"
         ) {
             let mut m = store.get_manifest(&key).unwrap();
             match fault {
                 "path" => m.files[0].path = "pom.xml".into(),
                 "state" => m.state = vec!["artifact:../outside".into()],
                 "missing input" => m.state = vec!["compiler_input:src/Missing.java".into()],
+                "undeclared sibling" => m.state = vec!["compiler_sibling:shared/src/A.java".into()],
                 "identity" => m.id = "unrelated".into(),
                 _ => {
                     let hash = &m

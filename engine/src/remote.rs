@@ -427,6 +427,18 @@ fn validate_outputs(m: &Manifest, base: &Path, outputs: &[PathBuf]) -> Result<()
     }
     for entry in &m.state {
         let (kind, rel) = entry.split_once(':').context("invalid remote state")?;
+        if kind == "compiler_sibling" {
+            // Only Maven knows the current execution's declared sibling roots. It checks
+            // membership before publishing staged files; this record is never an output.
+            validate_rel_path(rel)?;
+            ensure!(
+                m.components.contains_key("compiler-siblings-v1")
+                    && m.components.contains_key("compiler-status")
+                    && !rel.contains(['\\', ':', '\0', '\n', '\r']),
+                "invalid sibling input"
+            );
+            continue;
+        }
         check(rel, kind == "compiler_input")?;
         if kind == "compiler_input" {
             continue;

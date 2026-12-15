@@ -15,9 +15,20 @@ copying, `clean`, `install` and `deploy`, run normally.
 | Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. [Testcontainers modules](#testcontainers) also check Docker by default. |
 | Maven JAR 3.x | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
 | Maven Shade 3.x | `shade` | Restores and attaches a separate shaded JAR. Requires `shadedArtifactAttached=true`, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
-| Spring Boot 3.x/4.x | `repackage` | Restores and attaches a separate repackaged JAR. Requires a classifier, no custom layout factory, layers or launch script. |
+| Spring Boot 3.x/4.x | `repackage` | Restores the executable main JAR and its `.jar.original` backup or attaches a separate classified JAR. |
 
-Neither Shade nor Spring Boot can reuse a build that replaces the main JAR.
+Spring Boot main JAR replacement requires a plain JAR at the standard
+output path, `attach=true` and the default or `JAR` layout. Custom layout
+factories, explicit layers, launch scripts, system-scope packaging and
+nonstandard output locations run normally. The exact input JAR matters:
+set `project.build.outputTimestamp` for reproducible archives. Shade still
+requires a separate classifier.
+
+Java compiler goals can use additional source roots in sibling directories
+under the Maven project root, including those registered by `build-helper`.
+Declare them before compilation. Cacheteria fingerprints the roots and
+rebuilds Maven's input list for the current checkout. Source directories
+outside that checkout and outputs outside the module are not supported.
 
 ### Verification checks
 
@@ -118,9 +129,15 @@ build checks Docker again.
 
 The fingerprint covers the Docker engine ID, server version, OS type,
 architecture, kernel version and [selected environment settings](architecture.md#keys-and-portability).
-It **does not** check image contents, container startup or service health.
-The CLI and forked test JVM may use different endpoints. A hit won't detect
-a change during the build or prove that tests would still pass. Pin images
+Auto also reads **all local image IDs, repositories, tags and digests**
+before each lookup. Even an unrelated pull, removal or retag can cause a
+miss. A second inventory before save must match. If tests pulled an image,
+the next run can populate the cache once the inventory is stable. If either
+inventory is unavailable, malformed or larger than 8 MiB, results aren't saved.
+
+Cacheteria **does not** pull images to check a remote tag, test container
+startup or check service health. The CLI and test JVM may use different
+endpoints. A hit doesn't prove tests would still pass. Pin images
 by digest and use `strict` when those assumptions don't hold.
 
 Auto needs fresh `TEST-*.xml` reports showing that at least one test ran.
@@ -359,6 +376,7 @@ goals and estimated goal time saved or added across the retained rows.
 
 **Reports hit** means Maven did not rerun the test goal. Expand a bypassed
 goal to see why Maven ran it, for example because Docker was unavailable.
+Search by reason, execution or test identifier as well as by module and goal.
 
 Passed and failed reflect Maven's session result. **Interrupted** means the
 connection closed without a verdict; check the Maven log. The instance
