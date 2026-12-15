@@ -301,6 +301,8 @@ async function refresh() {
     const data = await response.json();
     if (request !== controller) return;
     if (selected && data.selected !== selected) {
+      // Don't redirect an editable selection to another checkout when history expires.
+      if (!$("settings-view").hidden || draft.length) copyOnly = true;
       selected = 0;
       $("follow").setAttribute("aria-pressed", true);
     }
@@ -642,6 +644,107 @@ async function scanCache() {
   }
 }
 
+const picker = $("build-picker");
+const popover = $("build-popover");
+const search = $("build-search");
+const results = $("build-results");
+let page = "draft", copyOnly = false;
+
+function chooseBuild(build) {
+  popover.hidePopover();
+  copyOnly = !build;
+  $("apply-status").textContent = "";
+  if (build) selectBuild(build.id);
+  renderSettings();
+  picker.focus({ preventScroll: true });
+}
+
+function filterBuilds() {
+  const query = search.value.trim().toLowerCase();
+  const builds = snapshot.builds;
+  const matches = builds.filter(b => query.startsWith("#")
+    ? `#${b.id}`.startsWith(query)
+    : `${b.id} ${b.worktree} ${b.project}`.toLowerCase().includes(query));
+  const exact = matches.findIndex(b => String(b.id) === query || `#${b.id}` === query);
+  if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+  const count = matches.length;
+  $("build-count").textContent = query ? `${count} of ${builds.length}` : count === 1 ? "1 build" : `${count} builds`;
+  results.replaceChildren(...matches.map(b => {
+    const row = button("build-option", () => chooseBuild(b));
+    const name = node("span", "option-name");
+    name.append(node("strong", "", b.worktree), node("small", "", `${b.project} · ${clock.format(b.started_ms)} · ${labels[b.state]}`));
+    row.append(node("span", "option-id", `#${b.id}`), name);
+    if (b.id === buildContext()?.id) {
+      row.setAttribute("aria-current", "true");
+      row.append(node("span", "current-mark", "Selected"));
+    }
+    return row;
+  }));
+  if (!count) results.append(node("p", "", "No matching builds. Try a different number or checkout."));
+  results.scrollTop = 0;
+}
+
+function placePicker() {
+  const rect = picker.getBoundingClientRect();
+  const above = rect.top > innerHeight - rect.bottom && innerHeight - rect.bottom < 320;
+  const width = Math.min(rect.width, 480);
+  popover.style.left = `${rect.right - width}px`;
+  popover.style.width = `${width}px`;
+  popover.style.top = above ? "auto" : `${rect.bottom + 5}px`;
+  popover.style.bottom = above ? `${innerHeight - rect.top + 5}px` : "auto";
+  popover.style.maxHeight = `${Math.max(160, (above ? rect.top : innerHeight - rect.bottom) - 16)}px`;
+}
+popover.addEventListener("beforetoggle", event => {
+  if (event.newState !== "open") return;
+  search.value = "";
+  filterBuilds();
+  placePicker();
+});
+window.addEventListener("resize", () => {
+  if (popover.matches(":popover-open")) placePicker();
+});
+for (const area of [window, $("settings-view")]) {
+  area.addEventListener("scroll", () => {
+    if (popover.matches(":popover-open")) popover.hidePopover();
+  });
+}
+search.oninput = filterBuilds;
+popover.onkeydown = event => {
+  const active = document.activeElement;
+  if (active === search && event.key === "Enter") {
+    results.querySelector("button")?.click();
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const choices = [search, ...results.querySelectorAll("button"), $("copy-only")];
+    const next = choices.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1);
+    choices[next]?.focus();
+  }
+};
+$("copy-only").onclick = () => chooseBuild(null);
+
+function buildContext() {
+  return copyOnly ? null : snapshot?.current;
+}
+
+for (const item of document.querySelectorAll("#section-list button")) {
+  item.onclick = () => {
+    $("section-list").querySelector("[aria-current]").removeAttribute("aria-current");
+    item.setAttribute("aria-current", "page");
+    $(page).hidden = true;
+    page = item.getAttribute("aria-controls");
+    $("page-title").textContent = item.querySelector("span").firstChild.textContent;
+    renderSettings();
+    $("settings-view").scrollTop = 0;
+  };
+}
+
+function describeChanges(flags) {
+  return flags.map(flag => {
+    const [key, value] = flag.split("=");
+    return `${switches[key][0]}: ${values[value]}`;
+  }).join(" · ");
+}
+
 const switches = {
   enabled: ["Build cache", "Reuse eligible goals and allow worktree repositories."],
   tests: ["Test results", "Reuse Surefire and eligible Failsafe reports instead of running tests."],
@@ -661,8 +764,6 @@ function settingRow(key) {
   const description = node("div", "description");
   description.id = `description-${key}`;
   description.append(node("strong", "", title), node("small", "", hint));
-  const observed = node("div", "observed");
-  observed.id = `observed-${key}`;
   const choices = node("div", "choices");
   choices.setAttribute("role", "radiogroup");
   choices.setAttribute("aria-label", `Next build: ${title} (cacheteria.${key})`);
@@ -679,33 +780,37 @@ function settingRow(key) {
     label.append(input, node("span", "", values[value] || "Inherit"));
     choices.append(label);
   }
-  row.append(description, observed, choices);
+  row.append(description, choices);
   return row;
 }
 
 let saving = false, draft = [];
 function editFlags() {
-  if (snapshot?.can_apply && !selected) selectBuild(snapshot.selected);
+  if (!copyOnly && snapshot?.can_apply && !selected) selectBuild(snapshot.selected);
+  if (!saving) $("apply-status").textContent = "";
   updateFlags();
 }
 
 function updateFlags() {
   const overrides = new Map(Array.from($("switches").querySelectorAll("input:checked:not([value=''])"), el => [el.name, el.value]));
   draft = Array.from(overrides, ([key, value]) => `${key}=${value}`);
-  const flags = draft.map(flag => `-Dcacheteria.${flag}`);
-  $("flags").replaceChildren(...flags.flatMap((flag, i) => [i ? " " : "", node("span", "", flag)]));
-  if (!flags.length) $("flags").textContent = "No overrides selected";
-  $("copy-flags").disabled = $("reset-flags").disabled = !flags.length;
+  $("changes").textContent = describeChanges(draft) || "Choose a preset or change an override below.";
+  $("flags").textContent = draft.map(flag => `-Dcacheteria.${flag}`).join(" ");
+  $("flags").parentElement.hidden = $("reset-flags").disabled = !draft.length;
+  if (!draft.length) $("show-flags").setAttribute("aria-expanded", "false");
+  for (const [id, flag] of [["fresh-tests", "tests=false"], ["uncached", "enabled=false"], ["record-analysis", "analyze=true"]]) {
+    $(id).setAttribute("aria-pressed", draft.length === 1 && draft[0] === flag);
+  }
   $("copy-status").textContent = "";
   renderQueue();
   const warnings = [];
   if (overrides.get("enabled") === "false" || overrides.get("daemon") === "false") {
-    warnings.push("The next build won’t appear on the dashboard.");
+    warnings.push("If you use these overrides, the build won’t appear on the dashboard.");
   }
   if (overrides.get("enabled") === "false") {
-    warnings.push("Build caching and repository isolation are disabled.");
+    warnings.push("They also disable build caching and repository isolation.");
   } else if (overrides.get("tests") === "false") {
-    warnings.push("Maven decides which tests run. Cacheteria won’t reuse or save their results.");
+    warnings.push("With test caching off, Maven decides which tests run. Cacheteria won’t reuse or save their results.");
   } else if (overrides.get("testcontainers") === "off") {
     warnings.push("Only turn off the Testcontainers check for self-contained tests. Cached reports can hide a failure.");
   } else if (overrides.get("testcontainers") === "auto") {
@@ -723,21 +828,29 @@ function preset(key, value) {
 }
 
 function renderQueue() {
-  const pending = snapshot?.pending;
+  const build = buildContext();
+  const pending = build && snapshot.pending;
   const live = $("connection").classList.contains("live");
-  const build = snapshot?.current;
-  $("apply-hint").textContent = !snapshot ? ""
-    : !snapshot.live_settings ? "This dashboard is read-only. Restart Cacheteria without --no-live-settings to apply settings directly."
-    : !build ? "Run Maven once to select a checkout for live settings."
+  const switching = selected !== 0 && selected !== snapshot?.selected;
+  $("draft-hint").textContent = !snapshot ? "Waiting for build data. You can still prepare flags."
+    : !snapshot.live_settings ? "Read-only dashboard. Copy flags or restart Cacheteria without --no-live-settings to queue settings."
+    : !snapshot.builds.length ? "Run Maven once to select a checkout. You can still prepare flags."
+    : !build ? "Copy flags for your terminal, or choose a build to target its checkout."
+    : switching ? "Loading the selected build…"
     : !snapshot.can_apply ? "This build didn’t report a checkout. You can still copy flags."
     : !live ? "Live settings require a connected dashboard with updates running."
-    : `Apply once in ${build.worktree}, the checkout from build #${build.id}. Maven and JVM properties take priority.`;
-  $("apply-flags").hidden = !snapshot?.can_apply;
-  $("apply-flags").disabled = !live || saving || !!pending || !draft.length;
+    : pending ? `Editing this selection won’t change the queue for ${build.worktree}. Cancel the queued settings to replace them.`
+    : draft.length ? `Queue once in ${build.worktree}, or copy flags for your terminal. Neither starts Maven.` : "";
+  $("apply-flags").hidden = !build || !snapshot.can_apply || !!pending;
+  $("apply-flags").disabled = !live || saving || switching || !draft.length;
+  if (pending) {
+    const title = `Queued for ${build.worktree}`;
+    const summary = describeChanges(pending.overrides);
+    if ($("queue-title").textContent !== title) $("queue-title").textContent = title;
+    if ($("queued-flags").textContent !== summary) $("queued-flags").textContent = summary;
+  }
   $("queued").hidden = !pending;
-  $("cancel-flags").disabled = !live || saving;
-  const message = pending ? `Queued for ${build.worktree}: ${pending.overrides.join(", ")}` : "";
-  if ($("queued-flags").textContent !== message) $("queued-flags").textContent = message;
+  $("cancel-flags").disabled = !live || saving || switching;
 }
 
 async function changeQueue(cancel) {
@@ -747,6 +860,7 @@ async function changeQueue(cancel) {
   saving = true;
   renderQueue();
   const status = $("apply-status");
+  let confirmed = false;
   status.classList.remove("error");
   status.textContent = cancel ? "Canceling…" : "Queuing settings…";
   try {
@@ -760,6 +874,7 @@ async function changeQueue(cancel) {
       status.textContent = response.status === 409 ? "The build or queue changed. Check the current settings."
         : "Settings rejected. Check the dashboard link and try again.";
     } else {
+      confirmed = true;
       status.textContent = cancel ? "Queued settings canceled." : "";
     }
   } catch {
@@ -771,6 +886,11 @@ async function changeQueue(cancel) {
     if (!paused && !$("build-view").hidden) await refresh();
     saving = false;
     renderQueue();
+    if (confirmed && buildContext()?.id === id && page === "draft" && !$("settings-view").hidden && !$("build-view").hidden &&
+        document.activeElement === document.body) {
+      const target = snapshot.pending ? $("queued") : draft.length && !$("apply-flags").disabled ? $("apply-flags") : $("draft-label");
+      target.focus();
+    }
   }
 }
 
@@ -781,6 +901,7 @@ async function copyFlags() {
     if (flags === $("flags").textContent) $("copy-status").textContent = "Copied. Paste the flags after mvn.";
   } catch {
     if (flags !== $("flags").textContent) return;
+    $("show-flags").setAttribute("aria-expanded", "true");
     $("flags").focus();
     window.getSelection().selectAllChildren($("flags"));
     $("copy-status").textContent = "Clipboard unavailable. Copy the selected flags manually.";
@@ -811,30 +932,44 @@ function testRow(goal) {
 }
 
 function renderTests() {
-  const tests = snapshot?.current ? snapshot.goals.filter(g => g.settings) : [];
-  $("test-scope").hidden = !tests.length;
+  const tests = snapshot.goals.filter(g => g.settings);
   const toggle = $("show-tests");
   const all = toggle.getAttribute("aria-expanded") === "true";
   const limit = 5;
   toggle.hidden = tests.length <= limit;
   toggle.textContent = all ? "Show fewer" : `Show all ${tests.length} test goals`;
   $("test-goals").replaceChildren(...(all ? tests : tests.slice(0, limit)).map(testRow));
+  if (!tests.length) $("test-goals").append(node("p", "", "No test goals have reported settings for this build."));
 }
 
 function renderSettings() {
   renderQueue();
-  const build = snapshot?.current;
-  const settings = snapshot?.settings;
-  $("settings-build").textContent = !build ? "No build selected. You can still prepare Maven flags."
-    : `Selected build #${build.id} · ${build.project} · ${build.worktree}` +
-      (settings ? " — Test goals can override project settings." : " — This extension didn’t report settings.");
-  for (const key of Object.keys(switches)) {
-    const setting = settings?.[key];
-    const observed = $(`observed-${key}`);
-    observed.replaceChildren(node("strong", "", setting ? values[setting.value] : "Not reported"),
-      node("small", "", setting?.source || ""));
+  const build = buildContext();
+  picker.disabled = !snapshot?.builds.length;
+  $("checkout-name").textContent = build ? build.worktree : "No build selected";
+  $("build-reference").textContent = build ? `Build #${build.id} · ${build.project}` : "Copy flags only";
+  $("change-build").firstElementChild.textContent = build ? "Change build" : "Choose build";
+  const context = $("context");
+  context.hidden = page === "draft";
+  $(page).hidden = !build && page !== "draft";
+  if (page === "draft") return;
+  if (!build) {
+    context.textContent = picker.disabled ? "Run Maven to see reported settings." : "Choose a build to see what Maven reported.";
+  } else if (page === "observations") {
+    context.textContent = snapshot.settings ? `Build #${build.id} reported these project settings. Test goals can override them.`
+      : "This extension didn’t report project settings.";
+    $("readings").replaceChildren(...Object.entries(switches).map(([key, [title]]) => {
+      const row = node("div", "reading setting");
+      const name = node("div", "");
+      name.append(node("strong", "", title), node("code", "", `cacheteria.${key}`));
+      const setting = snapshot.settings?.[key];
+      row.append(name, node("strong", "", setting ? values[setting.value] : "Not reported"), node("span", "", setting?.source || ""));
+      return row;
+    }));
+  } else {
+    context.textContent = "Reused reports mean the tests didn’t run. Expand a row for the reason, advice and settings.";
+    renderTests();
   }
-  renderTests();
 }
 
 function showView(view) {
@@ -845,7 +980,9 @@ function showView(view) {
   const cache = view === "cache";
   $("build-view").hidden = $("connection").hidden = $("pause").hidden = cache;
   $("trace").hidden = view !== "build";
-  $("settings-view").hidden = view !== "settings";
+  $("build-rail").hidden = view !== "build";
+  $("sections").hidden = $("settings-view").hidden = view !== "settings";
+  if (view === "build") copyOnly = false;
   $("cache-view").hidden = $("scan-time").hidden = $("refresh-cache").hidden = !cache;
   $("warning").hidden = true;
   document.title = `Cacheteria · ${$(`${view}-tab`).textContent}`;
@@ -859,7 +996,21 @@ function showView(view) {
 }
 
 $("switches").append(...Object.keys(switches).map(settingRow));
-$("reset-flags").onclick = () => preset();
+$("reset-flags").onclick = () => {
+  preset();
+  $("draft-label").focus({ preventScroll: true });
+};
+$("show-flags").onclick = () => {
+  const toggle = $("show-flags");
+  toggle.setAttribute("aria-expanded", toggle.getAttribute("aria-expanded") !== "true");
+};
+const preview = document.querySelector(".preview");
+function pinSummary() {
+  preview.classList.toggle("pinned", preview.offsetHeight <= innerHeight * .4);
+}
+new ResizeObserver(pinSummary).observe(preview);
+window.addEventListener("resize", pinSummary);
+
 $("fresh-tests").onclick = () => preset("tests", "false");
 $("uncached").onclick = () => preset("enabled", "false");
 $("record-analysis").onclick = () => preset("analyze", "true");

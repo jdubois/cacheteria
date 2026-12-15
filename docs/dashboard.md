@@ -75,35 +75,39 @@ reports instead. To rerun tests while reusing compilation, use
 
 ## Prepare the next build
 
-Open **Settings** with a build selected. **Test caching by module** shows
-the test goals that reported settings in that build. Expand a row to see
-the reason for the cache decision and where each setting came from.
-Here `core` reused its reports instead of running tests. Inspecting a row
-doesn't change the next build.
+Open **Settings**. The checkout at the top comes from the selected build.
+Use **Change build** to search by build number, checkout or project.
+The Settings sidebar (a row on small screens) separates the next run
+from what happened in the selected build:
 
-The **Selected build** column below shows the top-level project's switches.
-Individual modules and test executions can override them. Older extensions
-that don't send settings show **Not reported**.
+- **Next build** lets you prepare one-time overrides.
+- **Observed settings** shows the top-level project's switches and their
+  sources. Older extensions that don't send settings show **Not reported**.
+- **Test caching** lists test goals that reported settings. Expand a row
+  for the reason, advice and any module or execution overrides.
+  Reused reports mean the tests didn't run.
 
 Under **Next build**, choose **Fresh tests**, then turn **Build analysis**
 on to record the new run. Don't select **Record analysis** as a second
-preset: each preset replaces the draft.
+preset: each preset replaces the selection.
 
-![Settings for build 5: Testcontainers defaults to Auto. The next-build draft turns Test results off and Build analysis on.](images/dashboard-settings.png)
+![Next build for cart-discounts: Selected overrides shows Test results off and Build analysis on, with separate queue and copy actions.](images/dashboard-settings.png)
 
-Select **Copy Maven flags** and paste them after `mvn`:
+Select **Copy flags** and paste them after `mvn`. On small screens,
+expand **Maven flags** to inspect them first.
 
 ```sh
 mvn -Dcacheteria.tests=false -Dcacheteria.analyze=true clean verify
 ```
 
 **Inherit** omits that flag; Maven resolves it again on the next run.
-The draft stays on the page as you switch builds and tabs, even if no
-build has reported settings yet. **Reset** clears the draft only.
+Your selection stays on the page as you switch builds and tabs. You can
+copy flags even without a build. **Clear selection** does not cancel
+settings already queued for a checkout.
 
 ### Choose a Testcontainers policy
 
-In **Settings → Testcontainers**, **Inherit** keeps any project policy.
+In **Settings → Next build → Testcontainers**, **Inherit** keeps any project policy.
 Choosing **Auto** explicitly requests the default, `-Dcacheteria.testcontainers=auto`.
 Cacheteria checks the Docker engine once per build and fingerprints all
 local images for each eligible execution. Even an unrelated image change
@@ -128,7 +132,9 @@ once so the dashboard knows which checkout to target. For a read-only
 dashboard, start with `cacheteria start --daemon --no-live-settings`.
 To switch modes, stop the instance, restart it and open the new private link.
 
-Select a build, choose **Fresh tests**, and click **Apply to next build**.
+Select a build, choose **Fresh tests**, and click **Queue for next build**.
+The confirmation shows the checkout and queued overrides separately
+from **Selected overrides**. Neither queueing nor copying starts Maven.
 Run `mvn clean verify` in that checkout. The next invocation takes the
 queued settings once, even if the browser is closed. Look for **Dashboard**
 as the source in the new build. Explicit Maven and JVM properties win.

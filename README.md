@@ -215,12 +215,13 @@ and their sizes.
 
 ![Cache view in the storefront example: a saved Surefire goal expands to show its XML and text reports. The sidebar separates build outputs, shared dependencies and private worktrees.](docs/images/dashboard-outputs.png)
 
-Open [**Settings**](docs/dashboard.md#prepare-the-next-build) to see
-which cache switches the selected build used.
-Choose **Fresh tests** and **Apply to next build** to reuse compiled classes
-but not test results. Run Maven as usual in that checkout. The overrides
-apply once, without editing your project or changing any running build.
-To target a specific invocation instead, choose **Copy Maven flags** and
+Open [**Settings**](docs/dashboard.md#prepare-the-next-build) and select
+**Observed settings** to see which cache switches the selected build used.
+Under **Next build**, choose **Fresh tests** and **Queue for next build**
+to reuse compiled classes but not test results. Run Maven as usual in that
+checkout. The overrides apply once, without editing your project or
+changing any running build.
+To target a specific invocation instead, choose **Copy flags** and
 paste them after `mvn`.
 
 The [illustrated tour](docs/dashboard.md) also shows how to find slow

@@ -145,7 +145,7 @@ Auto needs fresh `TEST-*.xml` reports showing that at least one test ran.
 **One unexpected skip prevents saving the whole execution.** You can
 [declare an intentional skip](#expected-skips) without disabling the Docker check.
 Missing, stale or invalid reports also prevent saving. Check Maven's
-`could not store` message or the dashboard's **Test caching by module**.
+`could not store` message or the dashboard's **Settings → Test caching**.
 Run `mvn clean verify` to discard stale reports.
 
 If only integration tests need Docker, keep them fresh and allow reuse of
@@ -408,13 +408,13 @@ the selected build. Select a row in **Storage** to browse its contents:
 The Maven lists don't scan your usual `~/.m2/repository`. They can be
 empty when [repository isolation](#repository-selection) is off.
 
-**Settings** shows the selected build's top-level `enabled`, `tests`,
+**Settings → Observed settings** shows the selected build's top-level `enabled`, `tests`,
 `checks`, `analyze`, `repo`, `daemon`, `extended`, `failsafe` and
 `testcontainers` switches. `repo` reflects whether isolation was used.
-Expand a goal under **Test caching by module** to see its cache decision
+Expand a goal under **Test caching** to see its cache decision
 and any module or execution overrides.
-The [flag builder](dashboard.md#prepare-the-next-build) copies explicit
-Maven overrides only. Editing the draft never changes a build.
+The [Next build](dashboard.md#prepare-the-next-build) section copies explicit
+Maven overrides only. Editing the selection never changes a build or its queue.
 
 By default, anyone with the private link can
 [queue or cancel](dashboard.md#apply-settings-without-copying) one set of

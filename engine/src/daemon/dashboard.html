@@ -5,7 +5,7 @@ OWN-WORLD: Navy typography, teal cache hits, ruled lanes, tabular figures and a 
 STORY: Inspect a goal's cache decision or trace storage from saved goals to individual files.
 FIRST VIEWPORT: A narrow build list beside a wide module score and searchable goal ledger.
 Cache pairs a storage breakdown with searchable goals, shared releases and private repositories.
-Settings keeps observed switches separate from a draft for the next invocation.
+Settings separates one-time overrides from observed switches and test decisions.
 FORM: Split workbench (7, 526401dc), a fixed build directory with registered timings and details.
 -->
 <html lang="en">
@@ -40,7 +40,7 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
   </header>
   <div id="warning" role="alert" hidden></div>
   <div class="workspace" id="build-view">
-    <aside aria-label="Builds in this session">
+    <aside id="build-rail" aria-label="Builds in this session">
       <div class="heading">
         <h2>Builds</h2>
         <button id="show-all" aria-expanded="false" aria-controls="builds" hidden>Show all</button>
@@ -92,48 +92,99 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         </section>
       </section>
     </main>
+    <aside id="sections" aria-label="Settings sections" hidden>
+      <div class="heading"><h2>Settings</h2></div>
+      <div id="section-list">
+        <button aria-current="page" aria-controls="draft">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+          <span>Next build<small>One-time overrides</small></span>
+        </button>
+        <button aria-controls="observations">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-4M8 11h8M8 16h6"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+          <span>Observed settings<small>Values and sources</small></span>
+        </button>
+        <button aria-controls="testing">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4 19a1.4 1.4 0 0 0 1.3 2h13.4a1.4 1.4 0 0 0 1.3-2L14 9V3M8 13h8"/></svg>
+          <span>Test caching<small>Decisions by module</small></span>
+        </button>
+      </div>
+      <a class="repo-link" href="https://github.com/jdubois/cacheteria" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository (opens in a new tab)">GitHub repository <svg aria-hidden="true"><use href="#external-link"/></svg></a>
+    </aside>
     <main id="settings-view" hidden>
-      <h1>Maven settings</h1>
-      <p class="subtitle" id="settings-build"></p>
-      <section id="test-scope" aria-labelledby="test-title" hidden>
+      <h1 id="page-title">Next build</h1>
+      <button id="build-picker" popovertarget="build-popover" aria-controls="build-popover" disabled>
+        <svg aria-hidden="true"><use href="#branch"/></svg>
+        <span id="build-identity">
+          <strong id="checkout-name"></strong>
+          <span id="build-reference"></span>
+        </span>
+        <span id="change-build"><span>Change build</span><svg aria-hidden="true"><use href="#chevron"/></svg></span>
+      </button>
+      <div id="build-popover" popover role="group" aria-label="Choose a build">
+        <div class="picker-search">
+          <label><svg aria-hidden="true"><use href="#search"/></svg>
+            <input type="search" id="build-search" aria-label="Find a build by number, checkout or project" placeholder="Build number, checkout or project" autocomplete="off" autofocus>
+          </label>
+          <span id="build-count" role="status"></span>
+        </div>
+        <div id="build-results"></div>
+        <button id="copy-only">No build · Copy flags only</button>
+      </div>
+      <p id="context"></p>
+      <section id="observations" hidden>
+        <div class="reading setting-head"><span>Setting</span><span>Value</span><span>Source</span></div>
+        <div id="readings"></div>
+      </section>
+      <section id="testing" hidden>
         <div class="heading">
-          <h2 id="test-title">Test caching by module</h2>
+          <h2>Test goals by module</h2>
           <button class="more" id="show-tests" aria-controls="test-goals" aria-expanded="false" hidden></button>
         </div>
-        <p>Reused reports mean the tests didn’t run. Expand a row for the reason, advice and settings.</p>
         <div id="test-goals"></div>
       </section>
-      <section class="draft" aria-labelledby="draft-title">
-        <div class="heading">
-          <h2 id="draft-title">Next build</h2>
-          <button class="more" id="reset-flags" disabled>Reset</button>
-        </div>
-        <p>Start with a preset or choose individual flags. Inherit leaves a flag out.</p>
-        <p id="apply-hint"></p>
+      <section id="draft" class="draft">
+        <section id="queued" hidden tabindex="-1" aria-labelledby="queue-title" aria-describedby="queued-flags queue-hint">
+          <div>
+            <h2 id="queue-title"></h2>
+            <p id="queued-flags" role="status"></p>
+            <p id="queue-hint">Applies once to the next matching Maven run. Explicit Maven and JVM properties take priority.</p>
+          </div>
+          <button class="more" id="cancel-flags">Cancel queued settings</button>
+        </section>
+        <section class="preview" aria-labelledby="draft-label">
+          <div class="draft-summary">
+            <div>
+              <div class="draft-title">
+                <h2 id="draft-label" tabindex="-1">Selected overrides</h2>
+                <button class="more" id="reset-flags" disabled>Clear selection</button>
+              </div>
+              <p id="changes" role="status"></p>
+            </div>
+            <button id="apply-flags" aria-describedby="checkout-name changes draft-hint flag-warning" hidden disabled>Queue for next build</button>
+          </div>
+          <p id="draft-hint"></p>
+          <p id="flag-warning" role="status" hidden></p>
+          <p id="apply-status" role="status"></p>
+          <div class="command" hidden>
+            <button id="show-flags" aria-expanded="false" aria-controls="flags">Maven flags<svg aria-hidden="true"><use href="#chevron"/></svg></button>
+            <code id="flags" tabindex="0" aria-label="Maven flags"></code>
+            <button id="copy-flags"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>Copy flags</button>
+          </div>
+          <p id="copy-status" role="status"></p>
+        </section>
+        <h2>Presets</h2>
+        <p>Choosing a preset replaces your selection. You can adjust it below.</p>
         <div class="presets">
           <button id="fresh-tests">Fresh tests</button>
           <button id="uncached">Fully uncached</button>
           <button id="record-analysis">Record analysis</button>
         </div>
+        <div class="override-heading">
+          <h2>Overrides</h2>
+          <p>Inherit leaves the flag out so Maven resolves it at build time.</p>
+        </div>
+        <div id="switches"></div>
       </section>
-      <div class="preview">
-        <div class="command">
-          <code id="flags" tabindex="0"></code>
-          <button id="copy-flags" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>Copy Maven flags</button>
-          <button id="apply-flags" hidden disabled>Apply to next build</button>
-        </div>
-        <div id="queued" hidden>
-          <span id="queued-flags" role="status"></span>
-          <button class="more" id="cancel-flags">Cancel queued settings</button>
-        </div>
-        <p id="apply-status" role="status"></p>
-        <p id="copy-status" role="status"></p>
-        <p id="flag-warning" role="status" hidden></p>
-      </div>
-      <div class="setting-grid setting-head" aria-hidden="true">
-        <span>Setting</span><span>Selected build</span><span>Next build</span>
-      </div>
-      <div id="switches"></div>
     </main>
   </div>
   <div class="workspace" id="cache-view" hidden>

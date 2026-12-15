@@ -18,11 +18,12 @@ Expand an entry to inspect its output paths and sizes. Distinguish the
 on-demand store snapshot from live builds, and stored bytes from original
 file sizes before compression and sharing.
 
-Settings shares the build rail. Keep observed switches and test decisions
-separate from the next-build draft. Only explicit overrides are copied as
-Maven flags. Unless --no-live-settings is set, let the user explicitly
-queue or cancel one draft for the selected checkout. Never change a
-running build or write project configuration.
+Settings has its own navigation for Next build, Observed settings and
+Test caching. Use a searchable build picker to identify the checkout.
+Keep editable Selected overrides separate from queued settings. Only
+explicit overrides are copied as Maven flags. Unless --no-live-settings
+is set, let the user explicitly queue or cancel one set of overrides for
+the selected checkout. Never change a running build or write project configuration.
 
 Show real session events and local store data only. Distinguish interrupted
 observation from Maven failure and cache hits from newly executed tests.
