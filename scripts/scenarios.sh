@@ -678,7 +678,7 @@ if grep -Fq "1 dead worktrees" <<<"$gc_out"; then echo "PASS gc prunes deleted g
 check() { # check <description> <condition-exit-status>
   if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; FAILED=1; fi
 }
-"$CACHETERIA_BIN" start --daemon --live-settings | grep -v '^Dashboard:'
+"$CACHETERIA_BIN" start --daemon | grep -v '^Dashboard:'
 trap '"$CACHETERIA_BIN" stop >/dev/null 2>&1 || true' EXIT
 build "$WORK/wt2" $TOTAL "warm rebuild through the shared instance"
 status=0; grep -q 'using the running instance' "$WORK/wt2.build.log" || status=1

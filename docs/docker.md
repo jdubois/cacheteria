@@ -24,7 +24,7 @@ docker exec cacheteria-demo /cacheteria status
 To run in the background, add `-d` after `docker run`, read the link with
 `docker logs cacheteria-demo` and stop with `docker stop cacheteria-demo`.
 
-**An empty Builds tab is normal.** The port serves the read-only dashboard,
+**An empty Builds tab is normal.** The port serves the dashboard,
 not Maven requests. To watch Maven builds on your host, [run the engine on
 the host](../README.md#watch-live-builds). For containerized builds,
 [put the engine in your Maven image](#add-the-engine-to-a-maven-build-image).
@@ -49,8 +49,10 @@ and linux/arm64**. There is no `latest` or `edge` tag.
 
 The image listens on all interfaces **inside the container** so Docker can
 forward the port. Publish only to host loopback, use a trusted Docker network,
-and keep the console link and logs private. Don't use host networking or
-`-P`. To run without HTTP, omit `-p` and append `start --no-dashboard`.
+and keep the console link and logs private. Anyone with the link can queue
+settings for the next build by default. Append `start --no-live-settings`
+after the image name for a read-only dashboard. Don't use host networking
+or `-P`. To run without HTTP, omit `-p` and append `start --no-dashboard`.
 
 ## Run a command
 

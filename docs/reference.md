@@ -277,9 +277,10 @@ details and storage browser.
 
 Both `start` and `start --daemon` print a private **Dashboard** link.
 Open the entire link. The random text after `#` is a temporary access
-token that lets the page read build and cache data. Keep the link private;
-`status` shows it again. By default the dashboard is read-only and uses an available
-port on `127.0.0.1`. The [Docker image](docker.md#open-the-dashboard) sets
+token that lets the page read build and cache data and, by default, queue
+settings for the next build. Keep the link private; `status` shows it again.
+The dashboard normally uses an available port on `127.0.0.1`.
+The [Docker image](docker.md#open-the-dashboard) sets
 `CACHETERIA_DOCKER_DASHBOARD_PORT=7878` to listen on all container interfaces
 for port forwarding. Leave this unset on the host. **Builds** refreshes once
 a second while visible.
@@ -334,11 +335,13 @@ and any module or execution overrides.
 The [flag builder](dashboard.md#prepare-the-next-build) copies explicit
 Maven overrides only. Editing the draft never changes a build.
 
-`start --live-settings` (also with `--daemon`) additionally allows anyone
-with the private link to [queue or cancel](dashboard.md#apply-settings-without-copying)
-one set of these nine switches per observed checkout. Restart to change
-this mode. No project files are edited. The first matching Maven request
-claims the settings at startup, even if the build later fails. Explicit
+By default, anyone with the private link can
+[queue or cancel](dashboard.md#apply-settings-without-copying) one set of
+these nine switches per observed checkout. Use `start --no-live-settings`
+(also with `--daemon`) for a read-only dashboard. The previous `--live-settings`
+flag still works. Restart to change modes. No project files are edited.
+The first matching Maven request claims the settings at startup, even if
+the build later fails. Explicit
 `-Dcacheteria.enabled=false` or `-Dcacheteria.daemon=false` skips the queue
 entirely. Other Maven user or JVM properties override individual queued
 values, which in turn precede POM, environment and automatic defaults.

@@ -358,7 +358,7 @@ without starting builds.
 ### Dashboard events
 
 Unless `--no-dashboard` is set, the shared instance serves embedded assets
-and a dashboard on an OS-assigned IPv4 loopback port, read-only by default.
+and a dashboard on an OS-assigned IPv4 loopback port.
 The [Docker image](docker.md#open-the-dashboard) sets `CACHETERIA_DOCKER_DASHBOARD_PORT`
 to bind `0.0.0.0` inside the container on a fixed port. The advertised address
 and required HTTP Host remain `127.0.0.1:<port>` in both modes. The dashboard
@@ -369,8 +369,9 @@ build. A browser that already has a completed trace sends its ID in
 `X-Cacheteria-Completed` to omit unchanged goals. Responses are not
 cacheable. `serve` starts neither listener.
 
-`start --live-settings` switches the dashboard socket from `run/live.sock`
-to `run/edit.sock`. Only this mode accepts `POST /settings/<build-id>`,
+The dashboard uses `run/edit.sock` by default. `start --no-live-settings`
+selects the read-only `run/live.sock` instead, skipping the settings exchange.
+Only the default mode accepts `POST /settings/<build-id>`,
 requiring the same Host and token, the exact browser Origin and a JSON body
 of at most 512 bytes. `{"apply":["tests=false","analyze=true"]}` queues
 explicit switches for the selected checkout; `{"cancel":1}` withdraws the

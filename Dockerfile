@@ -17,7 +17,7 @@ RUN CARGO_PROFILE_RELEASE_LTO=thin \
 FROM scratch
 LABEL org.opencontainers.image.source="https://github.com/jdubois/cacheteria" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.description="Local Maven cache engine and read-only dashboard; run with -p 127.0.0.1:7878:7878"
+      org.opencontainers.image.description="Local Maven cache engine and live dashboard; run with -p 127.0.0.1:7878:7878"
 COPY --from=build /src/target/release/cacheteria /cacheteria
 COPY --from=build --chown=65532:65532 --chmod=0700 /cache /cache
 COPY LICENSE /licenses/cacheteria/LICENSE

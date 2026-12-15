@@ -139,7 +139,7 @@ pub fn spawn_detached(
         .arg("start")
         .arg("--daemon-child")
         .args(no_dashboard.then_some("--no-dashboard"))
-        .args(live_settings.then_some("--live-settings"))
+        .args((!no_dashboard && !live_settings).then_some("--no-live-settings"))
         .args(verbose.then_some("--verbose"))
         .arg("--status-interval")
         .arg(status_interval.to_string())

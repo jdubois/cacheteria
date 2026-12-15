@@ -168,13 +168,13 @@ fn get(host: &str, path: &str, key: &str) -> (String, String) {
 fn post_settings(host: &str, token: &str, origin: &str, id: u64, change: Value) -> u16 {
     let mut http = TcpStream::connect(host).unwrap();
     let body = change.to_string();
-    write!(
-        http,
+    // Send headers and body together: a read-only dashboard rejects the headers immediately.
+    let request = format!(
         "POST /settings/{id} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{origin}\r\n\
          X-Cacheteria: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
-    )
-    .unwrap();
+    );
+    http.write_all(request.as_bytes()).unwrap();
     let mut response = String::new();
     http.read_to_string(&mut response).unwrap();
     response.split_whitespace().nth(1).unwrap().parse().unwrap()
@@ -314,7 +314,7 @@ fn dashboard_groups_shared_versions_and_keeps_private_files_with_their_checkout(
 fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path();
-    let fg = Foreground::start(dir, &[]);
+    let fg = Foreground::start(dir, &["--no-live-settings"]);
     let status = request(dir, &json!({"op":"status"})).unwrap();
     let url = status["dashboard"].as_str().unwrap();
     assert!(
@@ -388,10 +388,10 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
 }
 
 #[test]
-fn live_settings_are_validated_cancelable_and_claimed_once_per_checkout() {
+fn default_live_settings_are_validated_cancelable_and_claimed_once_per_checkout() {
     let cache = tempfile::tempdir().unwrap();
     let dir = cache.path();
-    let _fg = Foreground::start(dir, &["--live-settings"]);
+    let _fg = Foreground::start(dir, &[]);
     let status = request(dir, &json!({"op":"status"})).unwrap();
     let (host, token) = status["dashboard"]
         .as_str()
@@ -411,6 +411,7 @@ fn live_settings_are_validated_cancelable_and_claimed_once_per_checkout() {
     )
     .unwrap();
     wait_until("editable build", || snapshot()["can_apply"] == true);
+    assert_eq!(snapshot()["live_settings"], true);
     let post = |change| post_settings(host, token, host, 1, change);
     let apply = json!({"apply":["tests=false","testcontainers=strict"]});
     assert_eq!(post_settings(host, "", host, 1, apply.clone()), 403);
@@ -450,16 +451,31 @@ fn live_settings_are_validated_cancelable_and_claimed_once_per_checkout() {
 }
 
 #[test]
-fn disabled_dashboard_keeps_the_daemon_available_without_observation() {
-    let cache = tempfile::tempdir().unwrap();
-    let dir = cache.path();
-    let started = cli(dir, &["start", "--daemon", "--no-dashboard"]);
-    assert!(started.status.success());
-    let status = request(dir, &json!({"op":"status"})).unwrap();
-    let observing = dir.join("run/live.sock").exists();
-    assert!(cli(dir, &["stop"]).status.success());
-    assert!(status["dashboard"].is_null());
-    assert!(!observing);
+fn detached_daemon_preserves_dashboard_mode() {
+    for (flag, socket) in [
+        (None, Some("edit.sock")),
+        (Some("--live-settings"), Some("edit.sock")),
+        (Some("--no-live-settings"), Some("live.sock")),
+        (Some("--no-dashboard"), None),
+    ] {
+        let cache = tempfile::tempdir().unwrap();
+        let dir = cache.path();
+        let mut args = vec!["start", "--daemon"];
+        args.extend(flag);
+        assert!(cli(dir, &args).status.success(), "{args:?}");
+        let status = request(dir, &json!({"op":"status"})).unwrap();
+        let sockets: Vec<_> = ["live.sock", "edit.sock"]
+            .into_iter()
+            .filter(|name| dir.join("run").join(name).exists())
+            .collect();
+        assert!(cli(dir, &["stop"]).status.success());
+        assert_eq!(
+            status["dashboard"].is_string(),
+            socket.is_some(),
+            "{args:?}"
+        );
+        assert_eq!(sockets, socket.as_slice(), "{args:?}");
+    }
 }
 
 #[test]

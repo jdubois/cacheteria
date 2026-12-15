@@ -29,8 +29,11 @@ enum Cmd {
         /// Disable the build dashboard
         #[arg(long)]
         no_dashboard: bool,
-        /// Allow the private dashboard to set one-shot overrides for a checkout's next build
+        /// Make the dashboard read-only instead of allowing overrides for the next build
         #[arg(long, conflicts_with = "no_dashboard")]
+        no_live_settings: bool,
+        // Keep accepting the previous opt-in flag in existing launch scripts.
+        #[arg(long, hide = true, conflicts_with_all = ["no_dashboard", "no_live_settings"])]
         live_settings: bool,
         /// Detach and run in the background, logging to <dir>/run/daemon.log
         #[arg(long)]
@@ -177,7 +180,8 @@ fn main() -> Result<()> {
         Cmd::Start {
             daemon,
             no_dashboard,
-            live_settings,
+            no_live_settings,
+            live_settings: _,
             verbose,
             status_interval,
             daemon_child,
@@ -188,7 +192,7 @@ fn main() -> Result<()> {
             status_interval.unwrap_or(if verbose { 10 } else { 0 }),
             daemon_child,
             no_dashboard,
-            live_settings,
+            !no_dashboard && !no_live_settings,
         ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),

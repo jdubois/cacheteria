@@ -21,8 +21,9 @@ mvn clean verify
 mvn clean verify
 ```
 
-Live updates don't require `-Dcacheteria.analyze=true`. The link is
-private: it contains a temporary access token. Run
+Live updates don't require `-Dcacheteria.analyze=true`. Keep the link
+private: its temporary token lets anyone with access to the dashboard
+view builds and, by default, queue settings for the next build. Run
 `"$CACHETERIA_BIN" status` to see it again. If Maven uses
 `-Dcacheteria.dir=/path/to/store`, pass `--dir /path/to/store` to
 `start`, `status` and `stop` too.
@@ -103,10 +104,10 @@ build has reported settings yet. **Reset** clears the draft only.
 
 ### Apply settings without copying
 
-Start the shared instance with `cacheteria start --daemon --live-settings`.
-If it's already running, stop it first, then open the new private link.
-Use a matching extension and run Maven once so the dashboard knows which
-checkout to target.
+Live settings are on by default. Use a matching extension and run Maven
+once so the dashboard knows which checkout to target. For a read-only
+dashboard, start with `cacheteria start --daemon --no-live-settings`.
+To switch modes, stop the instance, restart it and open the new private link.
 
 Select a build, choose **Fresh tests**, and click **Apply to next build**.
 Run `mvn clean verify` in that checkout. The next invocation takes the

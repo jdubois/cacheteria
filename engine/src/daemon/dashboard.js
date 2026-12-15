@@ -716,8 +716,8 @@ function renderQueue() {
   const pending = snapshot?.pending;
   const live = $("connection").classList.contains("live");
   const build = snapshot?.current;
-  $("apply-hint").textContent = !snapshot?.live_settings
-    ? "To apply settings directly, restart with cacheteria start --live-settings."
+  $("apply-hint").textContent = !snapshot ? ""
+    : !snapshot.live_settings ? "This dashboard is read-only. Restart Cacheteria without --no-live-settings to apply settings directly."
     : !build ? "Run Maven once to select a checkout for live settings."
     : !snapshot.can_apply ? "This build didn’t report a checkout. You can still copy flags."
     : !live ? "Live settings require a connected dashboard with updates running."
