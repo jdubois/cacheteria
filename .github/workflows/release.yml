@@ -13,7 +13,11 @@ on:
         required: true
         type: string
       resume_run:
-        description: Original Release run ID only if GitHub published but Docker and Central did not
+        description: Original Release run ID for recovery only, before any Central upload
+        required: false
+        type: string
+      published_image_digest:
+        description: For Central-only recovery, enter the published Docker manifest digest (sha256:...)
         required: false
         type: string
 
@@ -47,6 +51,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           VISIBILITY: ${{ github.event.repository.visibility }}
           RESUME_RUN: ${{ inputs.resume_run }}
+          PUBLISHED_IMAGE_DIGEST: ${{ inputs.published_image_digest }}
         run: |
           if [[ "$VISIBILITY" != public ]]; then
             echo "::error::Versioned releases require public downloads. Review repository visibility first."
@@ -67,7 +72,7 @@ jobs:
           retention-days: 7
 
   resume:
-    name: Approve Docker and Central recovery for v${{ inputs.version }}
+    name: Approve ${{ inputs.published_image_digest && 'Central-only' || 'Docker and Central' }} recovery for v${{ inputs.version }}
     needs: preflight
     if: inputs.resume_run != ''
     environment: release
@@ -84,6 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           REVISION: ${{ needs.preflight.outputs.revision }}
+          PUBLISHED_IMAGE_DIGEST: ${{ inputs.published_image_digest }}
         run: bash scripts/release.sh resume
 
   candidate:
@@ -366,7 +372,9 @@ jobs:
 
   container:
     name: Release engine container
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.verify.result == 'success' }}
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      needs.verify.result == 'success' && !inputs.published_image_digest
     needs: [plan, verify]
     uses: ./.github/workflows/docker.yml
     with:
@@ -379,12 +387,18 @@ jobs:
 
   central:
     name: Publish extension
-    needs: [plan, container]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.container.result == 'success' }}
+    needs: [plan, verify, container]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && needs.verify.result == 'success' &&
+      (needs.container.result == 'success' ||
+        (inputs.resume_run && inputs.published_image_digest && needs.container.result == 'skipped'))
     uses: ./.github/workflows/maven-central.yml
     with:
       revision: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.version }}
+    secrets:
+      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+      MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
   consumer:
     name: Verify public installation

@@ -44,13 +44,30 @@ tag_commit() {
   echo "${remote%%[[:space:]]*}"
 }
 
+require_unused() {
+  local status
+  status=$(curl -sSL --max-time 30 -o /dev/null -w '%{http_code}' "$1")
+  [[ "$status" == 404 ]] || fail "Expected an unused version at $1, got HTTP $status."
+}
+
 check_destinations() {
-  local url status
-  for url in "https://hub.docker.com/v2/repositories/jdubois/cacheteria/tags/$VERSION" \
-    "https://repo.maven.apache.org/maven2/com/julien-dubois/cacheteria/cacheteria-maven-extension/$VERSION/cacheteria-maven-extension-$VERSION.pom"; do
-    status=$(curl -sSL --max-time 30 -o /dev/null -w '%{http_code}' "$url")
-    [[ "$status" == 404 ]] || fail "Expected an unused version at $url, got HTTP $status."
-  done
+  local revision=$1 image="https://hub.docker.com/v2/repositories/jdubois/cacheteria/tags/$VERSION"
+  require_unused "https://repo.maven.apache.org/maven2/com/julien-dubois/cacheteria/cacheteria-maven-extension/$VERSION/cacheteria-maven-extension-$VERSION.pom"
+  if [[ -z "${PUBLISHED_IMAGE_DIGEST:-}" ]]; then
+    require_unused "$image"
+    return
+  fi
+
+  [[ "$PUBLISHED_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Expected a Docker manifest digest."
+  curl -fsSL --max-time 30 "$image" |
+    jq -e --arg digest "$PUBLISHED_IMAGE_DIGEST" '.digest == $digest' >/dev/null ||
+    fail "Docker Hub $VERSION does not match the supplied manifest digest."
+  docker buildx imagetools inspect "jdubois/cacheteria@$PUBLISHED_IMAGE_DIGEST" --format '{{json .Image}}' |
+    jq -e --arg sha "$revision" --arg version "$VERSION" '
+      all(.["linux/amd64"], .["linux/arm64"];
+        .config.Labels["org.opencontainers.image.revision"] == $sha and
+        .config.Labels["org.opencontainers.image.version"] == $version)
+    ' >/dev/null || fail "Both Docker platforms must match $tag at $revision."
 }
 
 case "$1" in
@@ -66,13 +83,16 @@ case "$1" in
       .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
       .head_branch == "main" and .head_sha == $parent and .conclusion == "failure" and .run_attempt == 1
     ' >/dev/null || fail "Not the original failed Release run for $tag."
-    gh api "$run/jobs?per_page=100" | jq -e --arg tag "$tag" '
-      .jobs | map({key: .name, value: .conclusion}) | from_entries |
-      .["Approve and sign " + $tag] == "success" and .["Publish " + $tag] == "success" and
-      .["Release engine container / Publish multi-platform image"] == "skipped" and
-      .["Publish extension"] == "skipped"
-    ' >/dev/null || fail "Recovery requires successful GitHub publication and skipped Docker manifest and Central jobs."
-    check_destinations
+    gh api "$run/jobs?per_page=100" | jq -e --arg tag "$tag" --arg digest "${PUBLISHED_IMAGE_DIGEST:-}" '
+      .jobs | map({key: .name, value: .}) | from_entries |
+      .["Approve and sign " + $tag].conclusion == "success" and .["Publish " + $tag].conclusion == "success" and
+      (.["Release engine container / Publish multi-platform image"].conclusion == "skipped" or
+        ($digest != "" and .["Release engine container / Publish multi-platform image"].conclusion == "success")) and
+      (.["Publish extension"].conclusion == "skipped" or
+        any(.["Publish extension / publish"].steps[]?;
+          .name == "Publish the verified bundle once" and .conclusion == "skipped"))
+    ' >/dev/null || fail "Recovery requires a published GitHub release and a skipped Central upload."
+    check_destinations "$revision"
     dir="$RUNNER_TEMP/recovery"
     gh run download "$RESUME_RUN" -R "$GITHUB_REPOSITORY" --name central-bundle --dir "$dir"
     gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$dir" \
@@ -83,15 +103,21 @@ case "$1" in
         cmp - "$dir/cacheteria-maven-extension.$ext" || fail "Original bundle differs from the published $ext."
     done
     echo "revision=$revision" >> "$GITHUB_OUTPUT"
-    echo "Recover Docker Hub and Central only for $tag at $revision using the signed bundle from run $RESUME_RUN." >> "$GITHUB_STEP_SUMMARY"
+    if [[ -n "${PUBLISHED_IMAGE_DIGEST:-}" ]]; then
+      echo "Recover Maven Central only. Keep Docker manifest $PUBLISHED_IMAGE_DIGEST." >> "$GITHUB_STEP_SUMMARY"
+    else
+      echo "Recover Docker Hub and Maven Central." >> "$GITHUB_STEP_SUMMARY"
+    fi
+    echo "Use the original signed bundle from run $RESUME_RUN for $tag at $revision." >> "$GITHUB_STEP_SUMMARY"
     ;;
   resume)
     check_approval
     check_main
     [[ -n "$REVISION" && "$(tag_commit)" == "$REVISION" ]] || fail "Release tag changed during review."
-    check_destinations
+    check_destinations "$REVISION"
     ;;
   preflight|prepare)
+    [[ -z "${PUBLISHED_IMAGE_DIGEST:-}" ]] || fail "A Docker digest requires a recovery run ID."
     [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail "Wrong checkout for release."
     git diff --exit-code HEAD
     check_source

@@ -62,7 +62,19 @@ class ReleaseVersionTest(unittest.TestCase):
                 (directory / f"cacheteria-maven-extension.{suffix}").write_text(suffix)
         mock = r"""
             git() { [[ "$1" == ls-remote ]] && echo "$REVISION refs/tags/v1.2.3^{}"; }
-            curl() { echo "${HTTP_STATUS:-404}"; }
+            curl() {
+                if [[ "$*" == *hub.docker.com* && -n "${PUBLISHED_IMAGE_DIGEST:-}" ]]; then
+                    printf '{"digest":"%s"}' "${HUB_DIGEST:-$PUBLISHED_IMAGE_DIGEST}"
+                else
+                    echo "${HTTP_STATUS:-404}"
+                fi
+            }
+            docker() {
+                [[ "$*" == "buildx imagetools inspect jdubois/cacheteria@$PUBLISHED_IMAGE_DIGEST "* ]] || return 1
+                printf '{"linux/amd64":{"config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"1.2.3"}}},
+                         "linux/arm64":{"config":{"Labels":{"org.opencontainers.image.revision":"%s","org.opencontainers.image.version":"1.2.3"}}}}' \
+                    "$REVISION" "${ARM_REVISION:-$REVISION}"
+            }
             gh() {
                 case "$2" in
                     */commits/main) echo "$GITHUB_SHA" ;;
@@ -104,6 +116,15 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(f"revision={revision}", (self.root / "output").read_text().strip())
         self.assertNotEqual(0, run("resume", REVIEWS="[]").returncode)
         self.assertNotEqual(0, run("resume", HTTP_STATUS="200").returncode)
+        self.assertEqual(0, run("resume").returncode)
+        env["PUBLISHED_IMAGE_DIGEST"] = "sha256:" + "b" * 64
+        for invalid in ({"HUB_DIGEST": "other"}, {"ARM_REVISION": "other"}, {"HTTP_STATUS": "200"}, {"REVIEWS": "[]"}):
+            with self.subTest(central_only=invalid):
+                self.assertNotEqual(0, run("recover", **invalid).returncode)
+                self.assertNotEqual(0, run("resume", **invalid).returncode)
+        result = run("recover")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Maven Central only", (self.root / "summary").read_text())
         self.assertEqual(0, run("resume").returncode)
         (directory / "cacheteria-maven-extension.jar").write_text("different")
         self.assertNotEqual(0, run("recover").returncode)

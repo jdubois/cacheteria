@@ -80,19 +80,28 @@ after earlier artifacts are public: inspect the tag, release, Docker digests and
 recovery. Never move a published tag, overwrite a version or blindly repeat an
 upload. Use a new patch release for corrected artifacts.
 
-### Resume after a Docker build failure
+### Resume before a Central upload
 
-Leave `resume_run` empty for normal releases. If the original Release run
-published GitHub assets but **skipped both the Docker manifest and Central**,
-first confirm that neither registry has the version and no upload is pending.
+Leave `resume_run` and `published_image_digest` empty for normal releases.
+If GitHub assets were published but the Central upload never started, check
+every attempt and [Central Portal](https://central.sonatype.com/publishing/deployments)
+first. Do not use recovery if an upload succeeded, is pending or is uncertain.
 After the workflow fix passes CI on `main`, dispatch Release on `main` with the
-same version and the original failed run's numeric ID in `resume_run`.
-This requires the original, single-attempt run's `central-bundle` artifact
+same version and the **original** failed run's numeric ID in `resume_run`,
+not the ID of a later recovery.
+
+- If the Docker manifest was skipped and the tag is unused, leave
+  `published_image_digest` empty to resume Docker Hub and Central.
+- If Docker Hub already has the release, set `published_image_digest` to
+  the `sha256:...` manifest digest from `docker buildx imagetools inspect
+  jdubois/cacheteria:X.Y.Z`. Recovery checks the digest and both platforms'
+  version and revision labels, then skips Docker publication entirely.
+
+Recovery requires the original single-attempt run's `central-bundle` artifact
 before it expires (seven days). Preflight checks the original approval, tag
-lineage and published JAR/POM against the retained bundle. Review the recovery
-deployment in GitHub. It rechecks the downloads, builds Docker from the tagged
-commit and publishes the original signed bundle without changing the tag,
-GitHub release or project version. Do not use this path after a Central upload.
+lineage and published JAR/POM against the retained bundle. Review the fresh
+deployment in GitHub. It rechecks the downloads and publishes the original
+signed bundle without changing the tag, GitHub release or project version.
 
 ### One-time repository setup
 
@@ -136,6 +145,8 @@ three JARs, their signatures and checksums. The dry run accepts snapshots;
 it does not validate credentials or contact the Central Portal.
 
 Only the versioned Release caller supplies a revision and the signed bundle.
+It must explicitly pass both Portal secret names to the reusable workflow.
+The `central` environment supplies the values; no repository-level copies are needed.
 It verifies the remote tag, requests `AUTOMATIC` publication and waits for
 `PUBLISHED`. No Portal click is needed. The upload step refuses to repeat
 on a rerun; check the deployment ID in the run summary if interrupted.
