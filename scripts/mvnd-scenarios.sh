@@ -24,7 +24,7 @@ build() {
   local log=$1 store=$2
   shift 2
   daemon -B -ntp -Dcacheteria.repo=false "-Dcacheteria.dir=$work/$store" \
-    "-Dmaven.ext.class.path=$root/maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar" \
+    "-Dmaven.ext.class.path=$root/maven-extension/target/cacheteria-maven-extension-0.1.0.jar" \
     clean compile "$@" > "$log.log" 2>&1
 }
 build cold one

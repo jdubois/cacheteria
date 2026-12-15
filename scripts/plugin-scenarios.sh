@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/cacheteria-plugins.XXXXXX")
 echo "Plugin workspace: $work"
 export CACHETERIA_DIR="$work/store" CACHETERIA_BIN="$root/engine/target/release/cacheteria"
-ext="$root/maven-extension/target/cacheteria-maven-extension-0.1.0-SNAPSHOT.jar"
+ext="$root/maven-extension/target/cacheteria-maven-extension-0.1.0.jar"
 run() {
   "${MVN:-mvn}" -B -ntp "-Dmaven.ext.class.path=$ext" -Dcacheteria.repo=false "$@"
 }

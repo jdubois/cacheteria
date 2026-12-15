@@ -22,7 +22,7 @@ generate() {
   local p=$1 prev=""
   mkdir -p "$p/.mvn"
   cat > "$p/.mvn/extensions.xml" <<'EOF'
-<extensions><extension><groupId>com.julien-dubois.cacheteria</groupId><artifactId>cacheteria-maven-extension</artifactId><version>0.1.0-SNAPSHOT</version></extension></extensions>
+<extensions><extension><groupId>com.julien-dubois.cacheteria</groupId><artifactId>cacheteria-maven-extension</artifactId><version>0.1.0</version></extension></extensions>
 EOF
   cat > "$p/pom.xml" <<EOF
 <project xmlns="http://maven.apache.org/POM/4.0.0">

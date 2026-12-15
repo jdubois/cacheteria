@@ -44,7 +44,7 @@ matches [the current POM](../maven-extension/pom.xml):
   <extension>
     <groupId>com.julien-dubois.cacheteria</groupId>
     <artifactId>cacheteria-maven-extension</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
   </extension>
 </extensions>
 ```
