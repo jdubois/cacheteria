@@ -78,32 +78,65 @@ The check doesn't query registries or check live services. Use
 
 ## Quick start
 
-Use a **released binary** with your existing Maven installation (Java 17+),
-or [run everything in Docker](#install-and-run-with-docker). Neither option
-requires Rust or changes to your POM.
+Install a **released engine** and use it with your existing Maven installation
+(Java 17+). No Rust, Docker or POM changes are needed.
 
-Use the **same version** for the engine and the
-[Maven Central extension](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
-If no matching release is available yet, see
-[Building Cacheteria from source](docs/build-from-source.md).
+### 1. Install the engine
 
-### 1. Download the engine
+**macOS and Linux** (Linux needs glibc 2.39+):
 
-Download the binary for your OS and CPU from
+```sh
+curl -fsSL https://github.com/jdubois/cacheteria/releases/latest/download/install.sh | sh
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://github.com/jdubois/cacheteria/releases/latest/download/install.ps1 | iex
+```
+
+The installer downloads the engine for your OS and CPU from
+[GitHub Releases](https://github.com/jdubois/cacheteria/releases), checks its
+SHA-256 against the release's `SHA256SUMS` and installs it as `cacheteria`:
+in `~/.local/bin` on macOS and Linux, or in
+`%LOCALAPPDATA%\Programs\cacheteria` on Windows, which it adds to your user `PATH`.
+On macOS and Linux, if `~/.local/bin` isn't on your `PATH`, the installer
+prints the line to add to your shell profile. Then check:
+
+```sh
+cacheteria --version
+```
+
+To install a specific release, replace `latest/download` with
+`download/vX.Y.Z` in the URL, or set `CACHETERIA_VERSION=X.Y.Z`. Set
+`CACHETERIA_INSTALL_DIR` to choose another directory. The binaries are
+unsigned; see [prebuilt tools](docs/README.md#prebuilt-tools) for build
+attestations.
+
+<details>
+<summary>Manual download (or a release without the installer)</summary>
+
+Download `cacheteria-linux-x64`, `cacheteria-linux-arm64`,
+`cacheteria-macos-x64`, `cacheteria-macos-arm64` or
+`cacheteria-windows-x64.exe` from
 [GitHub Releases](https://github.com/jdubois/cacheteria/releases) and
-[verify its checksum](docs/README.md#prebuilt-tools). On macOS or Linux,
-install it as `cacheteria` on your `PATH`. Adjust the filename for your platform:
+[verify its checksum](docs/README.md#prebuilt-tools). On macOS or Linux:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$HOME/Downloads/cacheteria-macos-arm64" "$HOME/.local/bin/cacheteria"
 export PATH="$HOME/.local/bin:$PATH"
-cacheteria --version
 ```
 
-If `~/.local/bin` isn't already on your `PATH`, add the `export` line to
-your shell profile for future sessions. On Windows, rename the download
-to `cacheteria.exe` and put it in a directory on your `PATH`.
+On Windows, rename the download to `cacheteria.exe` and put it in a directory
+on your `PATH`.
+
+</details>
+
+The engine and the
+[Maven Central extension](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension)
+must use the **same version**; step 2 takes care of that. For platforms
+without a prebuilt engine, see [Building from source](docs/build-from-source.md).
 
 ### 2. Enable it in your project
 

@@ -127,7 +127,19 @@ Use this option only when the same version is available on both
 [Maven Central](https://central.sonatype.com/artifact/com.julien-dubois.cacheteria/cacheteria-maven-extension).
 No Rust toolchain is needed. If no matching release is available, see
 [Building from source](build-from-source.md).
-Set `VERSION` to the published version without the `v` prefix. With the
+
+The simplest option is the installer from the
+[quick start](../README.md#1-install-the-engine). Each release publishes
+`install.sh` (macOS and Linux) and `install.ps1` (Windows), pinned to that
+release: `releases/latest/download/install.sh` installs the latest stable
+release and `releases/download/vX.Y.Z/install.sh` installs `X.Y.Z`. The
+installer checks the engine against the release's `SHA256SUMS` before
+installing it and stops on any mismatch. `CACHETERIA_VERSION` (`X.Y.Z` or
+`edge`) and `CACHETERIA_INSTALL_DIR` override the release and the target
+directory. The installers attached to v0.1.0 after its publication are not
+listed in its `SHA256SUMS` or attestations; later releases include them.
+
+To download manually instead, set `VERSION` to the published version without the `v` prefix. With the
 GitHub CLI and a POSIX shell, download into an empty directory **outside**
 the consumer project:
 

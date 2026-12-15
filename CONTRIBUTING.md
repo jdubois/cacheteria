@@ -157,9 +157,12 @@ on a rerun; check the deployment ID in the run summary if interrupted.
 After CI passes for a push to `main`, it replaces the rolling `edge` prerelease
 (skipping commits that are no longer the tip of `main`). A tag push alone
 does not trigger publication. Each release holds every platform's engine,
-the extension JAR/POM, `COMMIT`
+the extension JAR/POM, `install.sh` and `install.ps1` (pinned to that
+release's tag and repository), `COMMIT`
 and `SHA256SUMS`, plus build-provenance attestations when the repository is
-public. Do not enable immutable releases while `edge` is used: an immutable
+public. The verify job runs the published installers on every OS. Do not
+rename or remove these assets: README one-liners use
+`releases/latest/download/install.sh`. Do not enable immutable releases while `edge` is used: an immutable
 release's tag can never be reused, so `edge` could not be replaced.
 
 ### Docker Hub

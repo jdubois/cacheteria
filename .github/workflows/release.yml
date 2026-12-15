@@ -283,17 +283,37 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: source
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cacheteria-*
           path: dist
           merge-multiple: true
+      - name: Pin the installers to this release
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for script in install.sh install.ps1; do
+            sed -e "s|@CACHETERIA_RELEASE_TAG@|$TAG|g" -e "s|@CACHETERIA_REPOSITORY@|$GH_REPO|g" \
+              "source/scripts/$script" > "dist/$script"
+            if grep -n '@CACHETERIA_' "dist/$script"; then
+              echo "::error::Unsubstituted placeholder in $script"
+              exit 1
+            fi
+          done
       - name: Write checksums
         env:
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -euo pipefail
           cd dist
+          test -s install.sh && test -s install.ps1
           for asset in cacheteria-{linux,macos}-{x64,arm64} cacheteria-windows-x64.exe cacheteria-maven-extension.{jar,pom}; do
             test -s "$asset"
           done
@@ -369,6 +389,27 @@ jobs:
       - name: Run downloaded engine
         shell: bash
         run: '"$CACHETERIA_BIN" stats'
+      - name: Install with the published one-liner (macOS and Linux)
+        if: runner.os != 'Windows'
+        env:
+          URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/install.sh
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/one-liner"
+          curl -fsSL "$URL" | CACHETERIA_INSTALL_DIR="$dir" sh
+          "$dir/cacheteria" --version | grep -Fx "cacheteria $VERSION"
+      - name: Install with the published one-liner (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.plan.outputs.tag }}/install.ps1
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          $env:CACHETERIA_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'one-liner'
+          irm $env:URL | iex
+          $version = & (Join-Path $env:CACHETERIA_INSTALL_DIR 'cacheteria.exe') --version
+          if ($version -ne "cacheteria $env:VERSION") { throw "unexpected version: $version" }
 
   container:
     name: Release engine container
