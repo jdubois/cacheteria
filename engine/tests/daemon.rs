@@ -374,6 +374,13 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
     writeln!(
         a,
         "{}",
+        json!({"id":2,"start_ns":200,"module":"lib","goal":"surefire:test","execution":"unit"})
+    )
+    .unwrap();
+    writeln!(a, "{}", json!({"id":2,"duration_ns":300,"outcome":"unsaved","reason":"Testcontainers auto mode - 1 unexpected skip (demo.Suite#optional)"})).unwrap();
+    writeln!(
+        a,
+        "{}",
         json!({"id":1,"duration_ns":800,"outcome":"failed","reason":"Maven execution failed"})
     )
     .unwrap();
@@ -383,6 +390,19 @@ fn dashboard_tracks_overlapping_sessions_without_counting_cache_clients() {
         data["builds"][0]["state"] == "interrupted" && data["builds"][1]["state"] == "failed"
     });
     assert_eq!(snapshot()["goals"][0]["duration_ns"], 800);
+    let diagnostics = &snapshot()["goals"][1];
+    assert!(
+        diagnostics["reason"]
+            .as_str()
+            .unwrap()
+            .contains("demo.Suite#optional")
+    );
+    assert!(
+        diagnostics["advice"]
+            .as_str()
+            .unwrap()
+            .contains("cacheteria.expectedSkips")
+    );
     assert_eq!(snapshot()["goals"][0]["outcome"], "failed");
     assert_eq!(request(dir, &json!({"op":"status"})).unwrap()["hits"], 0);
 }

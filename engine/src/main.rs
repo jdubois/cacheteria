@@ -8,6 +8,8 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod project;
+
 #[derive(Parser)]
 #[command(
     name = "cacheteria",
@@ -24,6 +26,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Enable the matching extension in this Maven project without replacing existing files
+    Init,
+    /// Check Maven, Java, extension setup, the shared instance and Docker without building
+    Doctor,
     /// Run the shared instance that Maven builds connect to (foreground, live console output)
     Start {
         /// Disable the build dashboard
@@ -175,8 +181,10 @@ fn status(_: PathBuf) -> Result<()> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let root = cli.dir.unwrap_or_else(default_root);
+    let root = cli.dir.clone().unwrap_or_else(default_root);
     match cli.cmd {
+        Cmd::Init => project::init(),
+        Cmd::Doctor => project::doctor(cli.dir),
         Cmd::Start {
             daemon,
             no_dashboard,

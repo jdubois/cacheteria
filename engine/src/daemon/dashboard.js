@@ -185,6 +185,12 @@ function goalReason(goal) {
     outcome(goal) === "running" ? "Waiting for the goal to finish." : "The event stream ended before this goal finished.");
 }
 
+function decision(goal) {
+  const detail = node("div", "explain", goalReason(goal));
+  if (goal.advice) detail.append(node("small", "", goal.advice));
+  return detail;
+}
+
 function goalRow(goal) {
   const entry = node("div", "entry");
   const open = expanded === goal.id;
@@ -198,7 +204,7 @@ function goalRow(goal) {
     status(outcome(goal), goalLabel(goal)), node("span", "duration", duration(elapsed(goal))), chevron());
   entry.append(row);
   if (open) {
-    const detail = node("div", "explain", goalReason(goal));
+    const detail = decision(goal);
     if (goal.outcome === "hit" && ["surefire:test", "failsafe:integration-test"].includes(goal.goal)) {
       detail.prepend("Test goal skipped. Cached reports are not a fresh test run. ");
     }
@@ -215,7 +221,7 @@ function renderGoals() {
   const query = $("query").value.trim().toLowerCase();
   const filter = $("filter").value;
   const goals = snapshot.goals.filter(g => (!filter || filter === outcome(g)) &&
-    `${g.module} ${g.goal} ${g.execution}`.toLowerCase().includes(query));
+    `${g.module} ${g.goal} ${g.execution} ${g.reason || ""}`.toLowerCase().includes(query));
   if ($("order").value === "duration") goals.sort((a, b) => elapsed(b) - elapsed(a));
   $("count").textContent = `${goals.length} of ${snapshot.current.total}`;
   $("goals").replaceChildren(...goals.map(goalRow));
@@ -645,7 +651,7 @@ const switches = {
   daemon: ["Shared engine", "Connect to a running instance when available."],
   extended: ["Extended rules", "Allow eligible Quarkus fast JARs and Failsafe integration tests."],
   failsafe: ["Failsafe", "Override the extended rule for integration tests. Verify always runs."],
-  testcontainers: ["Testcontainers", "Auto (default) requires a matching Docker fingerprint and passing tests. Skips block reuse unless the test and reason match cacheteria.expectedSkips. Strict runs tests fresh. Off removes these checks."]
+  testcontainers: ["Testcontainers", "Auto (default) checks the Docker engine and all local images. Skips block reuse unless the test and reason match cacheteria.expectedSkips. Strict runs tests fresh. Off removes these checks."]
 };
 const values = { true: "On", false: "Off", auto: "Auto", strict: "Strict", off: "Off", invalid: "Invalid" };
 
@@ -703,7 +709,7 @@ function updateFlags() {
   } else if (overrides.get("testcontainers") === "off") {
     warnings.push("Only turn off the Testcontainers check for self-contained tests. Cached reports can hide a failure.");
   } else if (overrides.get("testcontainers") === "auto") {
-    warnings.push("Auto checks Docker once per build, not image contents or service health. Choose Strict when those can change.");
+    warnings.push("Auto checks local image IDs and tags, not the registry or running services. Choose Strict for live checks.");
   }
   $("flag-warning").hidden = !warnings.length;
   $("flag-warning").textContent = warnings.join(" ");
@@ -789,7 +795,7 @@ function testRow(goal) {
   const label = goal.outcome === "hit" ? "Reports reused" : goal.outcome === "miss" ? "Cache miss" : goalLabel(goal);
   row.append(node("strong", "", goal.module), node("span", "", `${goal.goal} (${goal.execution})`),
     status(outcome(goal), label), chevron());
-  const detail = node("div", "explain", goalReason(goal));
+  const detail = decision(goal);
   const policy = node("div", "test-policy");
   const keys = goal.goal === "surefire:test" ? ["tests", "testcontainers"] : ["tests", "failsafe", "testcontainers"];
   for (const key of keys) {

@@ -44,12 +44,48 @@ impl Outcome {
             Self::Miss if reason == "first build" => {
                 "Stored for reuse. Repeat with unchanged inputs."
             }
+            Self::Miss if reason.contains("docker-images-v1") => {
+                "The local Docker image list changed. Even an unrelated pull or retag invalidates Auto results."
+            }
+            Self::Miss if reason.contains("testcontainers-expected-skips-v1") => {
+                "The expected skips changed. Check the active profile and execution-specific declarations."
+            }
+            Self::Miss if reason.contains("testcontainers-docker-v1") => {
+                "Check the Docker engine, context and Testcontainers environment used for this build."
+            }
+            Self::Miss if reason.contains("spring-boot-original-v1") => {
+                "The plain JAR changed. Check its contents and set project.build.outputTimestamp for reproducible builds."
+            }
+            Self::Miss if reason.contains("target/test-classes") => {
+                "Test bytecode or resources changed. Maven reran the whole test execution."
+            }
             Self::Miss => "Review the changed inputs before expecting a hit.",
             Self::Bypass if reason.starts_with("Overlapping test outputs") => {
                 "Check inherited test bindings. Remove duplicates or separate reports and coverage."
             }
             Self::Bypass if reason.starts_with("Testcontainers strict") => {
                 "Keep container tests fresh. Isolate self-contained tests in a separate execution."
+            }
+            Self::Bypass if reason.starts_with("Testcontainers auto") => {
+                "Check docker info and docker image ls in Maven's environment. Auto needs both commands."
+            }
+            Self::Bypass
+                if reason.starts_with("compiler execution already")
+                    || reason.starts_with("compiler output already") =>
+            {
+                "Maven is compiling incrementally. Run clean verify to check whether a clean compilation can be restored."
+            }
+            Self::Bypass if reason.starts_with("Compiler source root") => {
+                "Keep shared source directories inside the same Maven checkout and declare them as source roots."
+            }
+            Self::Unsaved if reason.contains("unexpected skip") => {
+                "Inspect the skipped cases in TEST-*.xml. Declare only deterministic skips in cacheteria.expectedSkips."
+            }
+            Self::Unsaved if reason.contains("Docker images changed") => {
+                "An image changed during the run. Repeat with a stable local image inventory."
+            }
+            Self::Unsaved if reason.contains("test reports") || reason.contains("XML reports") => {
+                "Run clean verify and check that Maven writes fresh XML reports and executes at least one test."
             }
             Self::Disabled if reason.starts_with("Test result caching disabled") => {
                 "Keep fresh as requested by the test policy."
@@ -240,13 +276,38 @@ td:nth-child(3),td:last-child{{grid-column:1/-1}}
     }
 }
 
-pub fn analyze(path: &Path, html: Option<&Path>) -> Result<()> {
+fn load(path: &Path) -> Result<Report> {
     let data = fs::read(path).with_context(|| format!(
         "cannot read {}; record a build with mvn -Dcacheteria.analyze=true and the extension enabled", path.display()
     ))?;
     let mut report: Report =
         serde_json::from_slice(&data).context("invalid Cacheteria analysis JSON")?;
     report.prepare()?;
+    Ok(report)
+}
+
+/// Summarize the slowest cache bypasses without dumping the full report or settings.
+pub fn diagnose(path: &Path) -> Result<()> {
+    let report = load(path)?;
+    for goal in report
+        .goals
+        .iter()
+        .filter(|g| matches!(g.outcome, Outcome::Unsaved | Outcome::Bypass))
+        .take(5)
+    {
+        println!(
+            "Last analysis: {} {} ({}): {}",
+            goal.module,
+            goal.goal,
+            goal.outcome.label(),
+            goal.reason
+        );
+    }
+    Ok(())
+}
+
+pub fn analyze(path: &Path, html: Option<&Path>) -> Result<()> {
+    let report = load(path)?;
     println!("{}\n{}\n{NOTE}\n", report.summary(), report.breakdown());
     println!("Cache opportunities\n{}\n{REVIEW_NOTE}", report.estimate());
     for row in report.opportunities() {

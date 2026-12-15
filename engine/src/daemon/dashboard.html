@@ -82,7 +82,7 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
         <section aria-labelledby="goals-label">
           <div class="heading controls">
             <h2 id="goals-label">Goals <span id="count"></span></h2>
-            <label><svg aria-hidden="true"><use href="#search"/></svg><input id="query" type="search" placeholder="Find module or goal" aria-label="Find module or goal"></label>
+            <label><svg aria-hidden="true"><use href="#search"/></svg><input id="query" type="search" placeholder="Find goal or reason" aria-label="Find module, goal, execution or cache reason"></label>
             <select id="filter" aria-label="Filter by outcome"><option value="">All outcomes</option></select>
             <select id="order" aria-label="Sort goals"><option value="start">Start time</option><option value="duration">Slowest first</option></select>
           </div>
@@ -100,7 +100,7 @@ FORM: Split workbench (7, 526401dc), a fixed build directory with registered tim
           <h2 id="test-title">Test caching by module</h2>
           <button class="more" id="show-tests" aria-controls="test-goals" aria-expanded="false" hidden></button>
         </div>
-        <p>Reused reports mean the tests didn’t run. Expand a row for the reason and settings.</p>
+        <p>Reused reports mean the tests didn’t run. Expand a row for the reason, advice and settings.</p>
         <div id="test-goals"></div>
       </section>
       <section class="draft" aria-labelledby="draft-title">
