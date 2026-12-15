@@ -57,6 +57,20 @@ jobs:
         run: |
           python3 scripts/release_version.py
           python3 -m unittest scripts.test_release_version scripts.test_central_bundle
+      - name: Lint and smoke-test the installer (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then shellcheck scripts/install.sh; fi
+          dir="$RUNNER_TEMP/installer"
+          CACHETERIA_INSTALL_DIR="$dir" sh scripts/install.sh
+          "$dir/cacheteria" --version
+      - name: Smoke-test the installer (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:CACHETERIA_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'installer'
+          Get-Content -Raw scripts/install.ps1 | iex
+          & (Join-Path $env:CACHETERIA_INSTALL_DIR 'cacheteria.exe') --version
       - name: Set up Rust
         run: |
           rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --component rustfmt --component clippy
