@@ -89,7 +89,7 @@ Under **Next build**, choose **Fresh tests**, then turn **Build analysis**
 on to record the new run. Don't select **Record analysis** as a second
 preset: each preset replaces the draft.
 
-![Settings for build 5: core, catalog and orders reused test reports. The next-build draft turns Test results off and Build analysis on.](images/dashboard-settings.png)
+![Settings for build 5: Testcontainers defaults to Auto. The next-build draft turns Test results off and Build analysis on.](images/dashboard-settings.png)
 
 Select **Copy Maven flags** and paste them after `mvn`:
 
