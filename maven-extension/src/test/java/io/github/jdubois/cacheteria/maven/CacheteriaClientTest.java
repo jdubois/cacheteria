@@ -42,6 +42,48 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class CacheteriaClientTest {
+    public static class TestOwner {
+        public static void main(String[] args) throws Exception {
+            try (var lease = TestLease.acquire(Path.of(args[0]), "a".repeat(64), 1000)) {
+                System.out.println("ready");
+                System.in.read();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void testLeaseIsBoundedAndReleasedWhenTheOwnerExits(@TempDir Path dir) throws Exception {
+        String key = "a".repeat(64);
+        String classes = Path.of(TestOwner.class
+                        .getProtectionDomain()
+                        .getCodeSource()
+                        .getLocation()
+                        .toURI())
+                .toString();
+        var owner = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        classes + File.pathSeparator + System.getProperty("java.class.path"),
+                        TestOwner.class.getName(),
+                        dir.toString())
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start();
+        try {
+            assertEquals("ready", owner.inputReader().readLine());
+            assertThrows(IOException.class, () -> TestLease.acquire(dir, key, 50));
+            try (var unrelated = TestLease.acquire(dir, "b".repeat(64), 50)) {
+                assertTrue(owner.isAlive());
+            }
+        } finally {
+            owner.getOutputStream().close();
+            assertTrue(owner.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        try (var next = TestLease.acquire(dir, key, 50)) {
+            assertEquals(0, owner.exitValue());
+        }
+    }
+
     @Test
     void dashboardOverridesAreRequestLocalAndRespectExplicitProperties() throws IOException {
         var request = new DefaultMavenExecutionRequest();
@@ -564,6 +606,10 @@ class CacheteriaClientTest {
         String hit = "{\"hit\":true,\"key\":\"" + "a".repeat(64) + "\",\"files\":0,\"state\":[]}";
         assertTrue(new CacheteriaClient.Response("lookup", hit).hit);
         assertEquals(
+                List.of("sources", "hash"),
+                new CacheteriaClient.Response("lookup", hit.replace("[]", "[],\"fingerprints\":[\"sources\",\"hash\"]"))
+                        .fingerprints);
+        assertEquals(
                 5_000_000_000L,
                 new CacheteriaClient.Response("lookup", hit.replace("[]", "[],\"execution_ns\":5000000000"))
                         .executionNanos);
@@ -571,6 +617,7 @@ class CacheteriaClientTest {
                 "{\"hit\":true}",
                 hit.replace(",\"state\":[]", ""),
                 hit.replace("[]", "[1]"),
+                hit.replace("[]", "[],\"fingerprints\":[\"sources\"]"),
                 hit.replace("0,", "-1,"),
                 hit.replace("true", "false,\"hit\":true"),
                 hit.substring(0, hit.length() - 1),

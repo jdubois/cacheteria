@@ -156,6 +156,27 @@ manifest. The CLI, HTML and dashboard derive advice from the outcome, goal
 and reason, and estimate the net cost of timed hits separately from stored
 work. See [timing semantics](performance.md#analyze-a-local-build).
 
+Optional `module_path`, `plugin` and `plugin_version` fields disambiguate
+execution identities. With `CACHETERIA_CAPTURE_INPUTS=1` and recording enabled,
+the local report also includes `inputs` (alternating labels and digests),
+`key`, and wall-clock `lookup_ms` and `finished_ms` for correlating overlapping
+lookups across processes. `resources` observes three files under the main
+classes directory: `META-INF/MANIFEST.MF`, `META-INF/build-info.properties`
+and `git.properties`. Values are SHA-256, `absent` or `unknown` (including
+files over 64 KiB). `modified` names files that changed during that goal.
+This is an observation, not exclusive ownership or proof of a dependency.
+None of these diagnostic fields changes keys, populates action manifests
+or goes to the live dashboard. Reports without fingerprints still load.
+
+The experimental `cacheteria.testWaitMillis` policy probes eligible Surefire
+lookups without reserving a save. On a miss the extension attempts an OS
+file lock under `run/tests/<key>.lock`, *outside* the engine transaction.
+The holder recomputes the request and checks the expected key before restore.
+The lease spans execution and publication, including failure paths. Leaving
+the lock file in place avoids racing other openers; process exit releases
+the lock. This coordinates participating JVMs, not Maven reactor scheduling.
+Only completed, validated results may be shared.
+
 ## Keys and portability
 
 Test policy applies before lookup and save. A disabled execution runs through
@@ -492,12 +513,19 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `hello` (shared instance only, once per socket) | non-empty string `build` (session UUID), `project` (display label) | `ok: true` |
 | `repo_open` | `worktree` | `worktree_id`, `overlay`, `pool`; holds an overlay lease on this connection |
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
-| `lookup` | `id`, absolute module `base`, `components`, optional `outputs` and `timing` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss |
+| `lookup` | `id`, absolute module `base`, `components`, optional `outputs`, `timing`, `diagnostics`, `read_only`, `expected_key` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss; optional `fingerprints` |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
+
+`diagnostics: true` requests component digests plus classpath and source
+entry details (alternating strings; `[truncated]` marks omitted details).
+Declared test environment digests are not listed. `read_only: true` avoids
+retaining a pending save on a miss; it does not disable hash memoization or
+remote reads. An `expected_key` mismatch fails before any restore or save
+reservation. All three options are independent of the key namespace.
 
 `execution_ns` is the producer's Maven execution duration in nanoseconds,
 measured even without analysis. It is optional manifest metadata, not

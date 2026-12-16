@@ -1,0 +1,1236 @@
+{
+  "project": "feign",
+  "sha": "923489bcc1c9f2565b3816c2c92bdc72514e8fba",
+  "scenario": "cold",
+  "diagnostics": false,
+  "host": {
+    "timestamp_utc": "2026-12-15T22:22:50Z",
+    "git_commit": "080b38caca3a",
+    "os": "Darwin",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "python": "3.15.3",
+    "maven": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)"
+  },
+  "trials": [
+    {
+      "plain": {
+        "unchanged": {
+          "wall_s": 50.488,
+          "agents": [
+            {
+              "wall_s": 50.488,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 50.248,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 134.471,
+          "concurrent_s": 50.248
+        },
+        "edited": {
+          "wall_s": 50.229,
+          "agents": [
+            {
+              "wall_s": 50.2,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 50.227,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 134.798,
+          "concurrent_s": 50.198
+        }
+      },
+      "current": {
+        "unchanged": {
+          "wall_s": 53.164,
+          "agents": [
+            {
+              "wall_s": 53.164,
+              "hits": 0,
+              "misses": 32,
+              "bypassed": 11,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 53.164,
+              "hits": 0,
+              "misses": 32,
+              "bypassed": 11,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 141.238,
+          "concurrent_s": 53.163
+        },
+        "edited": {
+          "wall_s": 6.368,
+          "agents": [
+            {
+              "wall_s": 6.302,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.365,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 16.826,
+          "concurrent_s": 6.3
+        }
+      },
+      "coordinated": {
+        "unchanged": {
+          "wall_s": 51.239,
+          "agents": [
+            {
+              "wall_s": 51.239,
+              "hits": 16,
+              "misses": 16,
+              "bypassed": 11,
+              "hit_pct": 50,
+              "restored_files": 345,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 0,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.222,
+              "hits": 0,
+              "misses": 32,
+              "bypassed": 11,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 108.899,
+          "concurrent_s": 51.222
+        },
+        "edited": {
+          "wall_s": 6.328,
+          "agents": [
+            {
+              "wall_s": 6.24,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.326,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 16.766,
+          "concurrent_s": 6.238
+        }
+      }
+    },
+    {
+      "current": {
+        "unchanged": {
+          "wall_s": 52.225,
+          "agents": [
+            {
+              "wall_s": 52.225,
+              "hits": 3,
+              "misses": 29,
+              "bypassed": 11,
+              "hit_pct": 9,
+              "restored_files": 3,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 52.225,
+              "hits": 1,
+              "misses": 31,
+              "bypassed": 11,
+              "hit_pct": 3,
+              "restored_files": 1,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 139.563,
+          "concurrent_s": 52.225
+        },
+        "edited": {
+          "wall_s": 6.519,
+          "agents": [
+            {
+              "wall_s": 6.292,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.519,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 16.917,
+          "concurrent_s": 6.292
+        }
+      },
+      "coordinated": {
+        "unchanged": {
+          "wall_s": 51.424,
+          "agents": [
+            {
+              "wall_s": 51.424,
+              "hits": 9,
+              "misses": 23,
+              "bypassed": 11,
+              "hit_pct": 28,
+              "restored_files": 42,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1426,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.342,
+              "hits": 7,
+              "misses": 25,
+              "bypassed": 11,
+              "hit_pct": 21,
+              "restored_files": 294,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 91,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 109.937,
+          "concurrent_s": 51.342
+        },
+        "edited": {
+          "wall_s": 6.285,
+          "agents": [
+            {
+              "wall_s": 6.253,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.282,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 17.059,
+          "concurrent_s": 6.251
+        }
+      },
+      "plain": {
+        "unchanged": {
+          "wall_s": 51.207,
+          "agents": [
+            {
+              "wall_s": 51.207,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.181,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 136.78,
+          "concurrent_s": 51.181
+        },
+        "edited": {
+          "wall_s": 51.423,
+          "agents": [
+            {
+              "wall_s": 51.423,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.304,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 136.214,
+          "concurrent_s": 51.304
+        }
+      }
+    },
+    {
+      "coordinated": {
+        "unchanged": {
+          "wall_s": 50.911,
+          "agents": [
+            {
+              "wall_s": 50.911,
+              "hits": 2,
+              "misses": 30,
+              "bypassed": 11,
+              "hit_pct": 6,
+              "restored_files": 4,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1510,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 50.809,
+              "hits": 14,
+              "misses": 18,
+              "bypassed": 11,
+              "hit_pct": 43,
+              "restored_files": 332,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 109.694,
+          "concurrent_s": 50.809
+        },
+        "edited": {
+          "wall_s": 6.717,
+          "agents": [
+            {
+              "wall_s": 6.659,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.715,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 17.106,
+          "concurrent_s": 6.657
+        }
+      },
+      "plain": {
+        "unchanged": {
+          "wall_s": 50.802,
+          "agents": [
+            {
+              "wall_s": 50.802,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 50.801,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 136.241,
+          "concurrent_s": 50.801
+        },
+        "edited": {
+          "wall_s": 50.287,
+          "agents": [
+            {
+              "wall_s": 50.287,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 50.019,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 133.88,
+          "concurrent_s": 50.019
+        }
+      },
+      "current": {
+        "unchanged": {
+          "wall_s": 53.101,
+          "agents": [
+            {
+              "wall_s": 53.101,
+              "hits": 3,
+              "misses": 29,
+              "bypassed": 11,
+              "hit_pct": 9,
+              "restored_files": 3,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 53.097,
+              "hits": 1,
+              "misses": 31,
+              "bypassed": 11,
+              "hit_pct": 3,
+              "restored_files": 1,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 140.487,
+          "concurrent_s": 53.097
+        },
+        "edited": {
+          "wall_s": 6.427,
+          "agents": [
+            {
+              "wall_s": 6.343,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.425,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 17.252,
+          "concurrent_s": 6.34
+        }
+      }
+    },
+    {
+      "plain": {
+        "unchanged": {
+          "wall_s": 51.417,
+          "agents": [
+            {
+              "wall_s": 51.417,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.144,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 136.132,
+          "concurrent_s": 51.144
+        },
+        "edited": {
+          "wall_s": 52.411,
+          "agents": [
+            {
+              "wall_s": 52.404,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 52.408,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 138.946,
+          "concurrent_s": 52.402
+        }
+      },
+      "current": {
+        "unchanged": {
+          "wall_s": 53.425,
+          "agents": [
+            {
+              "wall_s": 53.425,
+              "hits": 0,
+              "misses": 32,
+              "bypassed": 11,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 53.422,
+              "hits": 1,
+              "misses": 31,
+              "bypassed": 11,
+              "hit_pct": 3,
+              "restored_files": 1,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 142.523,
+          "concurrent_s": 53.422
+        },
+        "edited": {
+          "wall_s": 6.611,
+          "agents": [
+            {
+              "wall_s": 6.326,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.611,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 17.162,
+          "concurrent_s": 6.326
+        }
+      },
+      "coordinated": {
+        "unchanged": {
+          "wall_s": 52.28,
+          "agents": [
+            {
+              "wall_s": 52.165,
+              "hits": 9,
+              "misses": 23,
+              "bypassed": 11,
+              "hit_pct": 28,
+              "restored_files": 319,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 16,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 52.278,
+              "hits": 4,
+              "misses": 28,
+              "bypassed": 11,
+              "hit_pct": 12,
+              "restored_files": 8,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1501,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 112.441,
+          "concurrent_s": 52.163
+        },
+        "edited": {
+          "wall_s": 8.866,
+          "agents": [
+            {
+              "wall_s": 8.814,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 8.862,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 18.347,
+          "concurrent_s": 8.811
+        }
+      }
+    },
+    {
+      "current": {
+        "unchanged": {
+          "wall_s": 62.579,
+          "agents": [
+            {
+              "wall_s": 62.579,
+              "hits": 2,
+              "misses": 30,
+              "bypassed": 11,
+              "hit_pct": 6,
+              "restored_files": 2,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 62.534,
+              "hits": 0,
+              "misses": 32,
+              "bypassed": 11,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 145.992,
+          "concurrent_s": 62.534
+        },
+        "edited": {
+          "wall_s": 7.517,
+          "agents": [
+            {
+              "wall_s": 7.517,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 7.384,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 18.114,
+          "concurrent_s": 7.384
+        }
+      },
+      "coordinated": {
+        "unchanged": {
+          "wall_s": 52.536,
+          "agents": [
+            {
+              "wall_s": 52.468,
+              "hits": 11,
+              "misses": 21,
+              "bypassed": 11,
+              "hit_pct": 34,
+              "restored_files": 327,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 16,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 52.535,
+              "hits": 4,
+              "misses": 28,
+              "bypassed": 11,
+              "hit_pct": 12,
+              "restored_files": 8,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1501,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 111.348,
+          "concurrent_s": 52.468
+        },
+        "edited": {
+          "wall_s": 6.825,
+          "agents": [
+            {
+              "wall_s": 6.761,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1093,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 9,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 6.821,
+              "hits": 29,
+              "misses": 3,
+              "bypassed": 11,
+              "hit_pct": 90,
+              "restored_files": 1091,
+              "unsupported": 54,
+              "disabled": 0,
+              "goals": 97,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 7,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 17.396,
+          "concurrent_s": 6.758
+        }
+      },
+      "plain": {
+        "unchanged": {
+          "wall_s": 51.375,
+          "agents": [
+            {
+              "wall_s": 51.375,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 51.342,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 137.918,
+          "concurrent_s": 51.342
+        },
+        "edited": {
+          "wall_s": 49.788,
+          "agents": [
+            {
+              "wall_s": 49.788,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            },
+            {
+              "wall_s": 49.713,
+              "hits": 0,
+              "misses": 0,
+              "bypassed": 0,
+              "hit_pct": 0,
+              "restored_files": 0,
+              "unsupported": null,
+              "disabled": null,
+              "goals": null,
+              "store_disabled": 0,
+              "write_failures": 0,
+              "executed_tests": 1517,
+              "different_outputs": [],
+              "different_from_clean": []
+            }
+          ],
+          "cpu_s": 135.607,
+          "concurrent_s": 49.713
+        }
+      }
+    }
+  ],
+  "empty": false,
+  "clean": true,
+  "shared": false,
+  "median_loop_s": {
+    "plain": 101.163,
+    "current": 59.532,
+    "coordinated": 57.709
+  },
+  "equivalent": true
+}

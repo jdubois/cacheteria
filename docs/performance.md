@@ -293,6 +293,95 @@ builds. Report elapsed time starts after Maven reads the projects, so use
 the external `time` results for the end-to-end comparison. Repeat after
 a typical edit to see which expensive goals still hit.
 
+### Compare two builds
+
+To see which inputs changed, capture two local reports in the same environment.
+Keep the first one outside `target/`. For example, in a project with the
+extension already enabled:
+
+```sh
+trial=$(mktemp -d)
+export CACHETERIA_CAPTURE_INPUTS=1
+mvn -Dcacheteria.analyze=true clean package &&
+  cp target/cacheteria-analysis.json "$trial/before.json"
+# Make an edit, then keep the existing target directories.
+mvn -Dcacheteria.analyze=true package &&
+  cp target/cacheteria-analysis.json "$trial/after.json"
+unset CACHETERIA_CAPTURE_INPUTS
+cacheteria analyze "$trial/after.json" --compare "$trial/before.json"
+cacheteria analyze "$trial/after.json" --compare "$trial/before.json" --json
+```
+
+The comparison runs offline and never edits a project. It matches modules,
+plugins, goals and execution IDs, flags ambiguous matches and shows changed
+input labels, not their raw values. `inputs unknown` is not a match. With
+older reports, identities can also be missing. The text view omits unchanged
+compared rows; JSON includes all rows. Use `--html` for a single report only.
+Treat reports as local data: file names, content fingerprints and action
+keys can identify private project inputs. Keep capture off for timing runs.
+
+For example, OpenFeign's Bundle plugin changed the OSGi manifest in an
+otherwise unchanged Core module on the first incremental build. The
+comparison linked the observed manifest change with a Surefire classpath
+miss. Compare a third build to check whether the file stabilizes. Do not
+ignore manifest changes: runtime code can read them. The fixture in
+`scripts/plugin-scenarios.sh` covers this case.
+
+### Concurrent test experiment
+
+Two isolated Git worktrees ran the selected OpenFeign reactor through
+`clean package`, then edited different modules (SLF4J and Fastjson2) and
+repeated `clean package`. Five rotated rounds, Apple M1 Pro, JDK 25,
+Maven 3.10.3, private engines and an empty shared output store per round.
+This was a working-tree prototype based on `080b38c`, not that commit alone.
+Times are medians in seconds for the pair, including JVM startup.
+
+| Mode | Initial wall | Initial CPU | Initial tests executed | Edited wall |
+|---|---:|---:|---:|---:|
+| Plain Maven | 51.21 | 136.24 | 3,034 | 50.29 |
+| Cacheteria, no wait | 53.16 | 141.24 | 3,034 | 6.52 |
+| Cacheteria, 60 s wait limit | 51.42 | 109.94 | 1,517 | 6.72 |
+
+[Raw measurements](../benchmarks/2026-12-15/feign-worktree-pairs.json).
+Both cache modes executed 16 tests across the edited pair. Class files,
+normalized JAR contents and Surefire outcomes matched the plain controls
+in every round. The 22% reduction in initial CPU versus no wait fell short
+of the 25% experimental target. The elapsed difference was small. This is
+not evidence of a win on non-clean builds or with an already primed store.
+
+After building the release engine and packaging the extension, run from
+the repository root. `--repo` must contain the pinned upstream commit.
+The harness creates temporary linked worktrees and uses a fresh build store.
+
+```sh
+python3 -m scripts.benchmark_workflows --project feign --repo "$FEIGN" \
+  --scenario cold --clean --coordinate --trials 5 --output /tmp/pairs.json
+python3 -m scripts.benchmark_workflows --scenario test --diagnostics \
+  --output /tmp/control.json
+```
+
+Use `cold`, `compile` or `primed` for concurrent agents with no prime,
+test compilation or a full base build. The total loop includes priming.
+For `test`, `leaf` and `core`, the sequence is clean build, edit, repeat,
+second edit and revert of that second edit. Compare normal caching with
+`CACHETERIA_BENCH_READ_ONLY=1` on the edited builds (`--empty` also on
+the first). This benchmark-only control reads eligible results but does
+not publish goal outputs on misses. It is not a filesystem read-only mode.
+`--diagnostics` retains local reports and records overlapping exact-key
+miss windows. `--shared` uses a shared engine and omits its CPU measurement.
+`--apache` adds an independent Apache 1.3.0 control on OpenFeign with
+classes, test classes and reports attached. A divergent trial records the
+affected outputs and makes the command fail; do not compare its speed.
+
+To investigate OpenFeign's producer separately, use `--bundle rebuildBundle`
+or `--bundle supportIncrementalBuild` with `--scenario test`. These set
+the named Felix option and force fresh JAR creation in **every** arm:
+otherwise ModiTect can encounter an already modular JAR. Neither option
+made incremental and clean JARs identical in our diagnostic runs. No
+producer option, manifest exclusion or new cache rule is applied to users'
+builds. Read-only misses also reran tests that ordinary writes could reuse
+on the next build, so the default write policy is unchanged.
+
 ### Other reproducible benchmarks
 
 The [seven-project benchmark](#clean-builds-across-seven-projects) uses

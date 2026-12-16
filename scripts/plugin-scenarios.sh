@@ -10,6 +10,51 @@ run() {
   "${MVN:-mvn}" -B -ntp "-Dmaven.ext.class.path=$ext" -Dcacheteria.repo=false "$@"
 }
 # Mark each project root before Maven 4 can create .mvn and change the next build's session properties.
+mkdir -p "$work/bundle/.mvn" "$work/bundle/src/main/java/demo"
+cd "$work/bundle"
+cat > pom.xml <<'EOF'
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId><artifactId>bundle</artifactId><version>1</version>
+  <properties><maven.compiler.release>17</maven.compiler.release>
+    <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp></properties>
+  <build><plugins>
+    <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+    <plugin><groupId>org.apache.felix</groupId><artifactId>maven-bundle-plugin</artifactId><version>6.2.0</version>
+      <executions><execution><phase>process-classes</phase><goals><goal>manifest</goal></goals></execution></executions>
+    </plugin>
+    <plugin><artifactId>maven-jar-plugin</artifactId><version>3.5.1</version>
+      <configuration><archive><manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile></archive></configuration>
+    </plugin>
+  </plugins></build>
+</project>
+EOF
+echo 'package demo; public class Example { public java.util.List<String> names; }' > src/main/java/demo/Example.java
+(
+  export CACHETERIA_CAPTURE_INPUTS=1
+  run -Dcacheteria.analyze=true clean package > first.log 2>&1
+  cp target/cacheteria-analysis.json "$work/first.json"
+  cp target/classes/demo/Example.class "$work/first.class"
+  run -Dcacheteria.analyze=true package > second.log 2>&1
+  cmp target/classes/demo/Example.class "$work/first.class"
+  "$CACHETERIA_BIN" analyze --compare "$work/first.json" --json > "$work/changes.json"
+  python3 - "$work/changes.json" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))["goals"]
+jar = next(row for row in rows if row["goal"] == "jar:jar")
+assert any("MANIFEST.MF (observed during bundle:manifest)" in s for s in jar["changes"]), jar
+PY
+  mkdir -p src/main/resources
+  echo 'revision=2' > src/main/resources/git.properties
+  CACHETERIA_BENCH_READ_ONLY=1 run -Dcacheteria.analyze=true clean package > no-store.log 2>&1
+  grep -Fq 'executed, store disabled' no-store.log
+  run -Dcacheteria.analyze=true clean package > changed.log 2>&1
+  grep -Fq 'MISS bundle jar:jar' changed.log
+  unzip -p target/bundle-1.jar git.properties | grep -Fx 'revision=2'
+  "$CACHETERIA_BIN" analyze --compare "$work/first.json" > "$work/changes.txt"
+  grep -Fq 'generated git.properties' "$work/changes.txt"
+)
+
 mkdir -p "$work/checks/.mvn" "$work/checks/src/main/java/demo"
 cd "$work/checks"
 cat > pom.xml <<'EOF'

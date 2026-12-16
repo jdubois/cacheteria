@@ -22,6 +22,11 @@ struct Lookup {
     outputs: Vec<PathBuf>,
     #[serde(default)]
     timing: bool,
+    #[serde(default)]
+    diagnostics: bool,
+    #[serde(default)]
+    read_only: bool,
+    expected_key: Option<String>,
     components: Vec<Component>,
 }
 
@@ -121,11 +126,40 @@ impl Server {
             base,
             outputs,
             timing,
+            diagnostics,
+            read_only,
+            expected_key,
             components,
         } = lookup;
         let (key, parts) = self
             .hasher
             .key_excluding(&id, &base, &components, &outputs)?;
+        if expected_key.is_some_and(|expected| expected != key) {
+            bail!("test inputs changed during wait");
+        }
+        // Diagnostic fields never participate in a key or a stored manifest. Keep the
+        // flat wire format and only expose digests, not input values or external paths.
+        let mut reply = json!({ "key": key });
+        if diagnostics {
+            let mut inputs = Vec::new();
+            for c in &components {
+                let name = c.name();
+                if !name.starts_with("test-env-") {
+                    inputs.extend([name.to_owned(), parts[name].clone()]);
+                }
+            }
+            const LIMIT: usize = 256;
+            for (name, hash) in parts.iter().filter(|(name, _)| {
+                name.starts_with("classpath > ") || name.starts_with("sources > ")
+            }) {
+                if inputs.len() >= LIMIT * 2 {
+                    inputs.extend(["[truncated]".to_owned(), "true".to_owned()]);
+                    break;
+                }
+                inputs.extend([name.clone(), hash.clone()]);
+            }
+            reply["fingerprints"] = json!(inputs);
+        }
         if let Some(m) = self.store.lookup(
             &id,
             &key,
@@ -135,12 +169,9 @@ impl Server {
             stage.as_deref().unwrap_or(&base),
         )? {
             self.hasher.invalidate_under(&base);
-            let mut reply = json!({
-                "hit": true,
-                "key": key,
-                "files": m.files.len(),
-                "state": m.state,
-            });
+            reply["hit"] = json!(true);
+            reply["files"] = json!(m.files.len());
+            reply["state"] = json!(m.state);
             if timing && let Some(ns) = m.execution_ns.filter(|&ns| ns <= i64::MAX as u64) {
                 reply["execution_ns"] = json!(ns);
             }
@@ -162,17 +193,22 @@ impl Server {
                 .collect(),
             None => vec![],
         };
-        self.keys.insert(
-            key.clone(),
-            PendingLookup {
-                id,
-                base,
-                outputs,
-                components,
-                parts,
-            },
-        );
-        Ok(json!({ "hit": false, "key": key, "changed": changed, "first": first }))
+        if !read_only {
+            self.keys.insert(
+                key,
+                PendingLookup {
+                    id,
+                    base,
+                    outputs,
+                    components,
+                    parts,
+                },
+            );
+        }
+        reply["hit"] = json!(false);
+        reply["changed"] = json!(changed);
+        reply["first"] = json!(first);
+        Ok(reply)
     }
 
     fn dispatch(&mut self, req: Request) -> Result<Value> {

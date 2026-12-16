@@ -53,6 +53,17 @@ final class ResponseReader {
         return fields.containsKey("execution_ns") ? take("execution_ns", Long.class) : 0;
     }
 
+    List<String> fingerprints() throws IOException {
+        if (!fields.containsKey("fingerprints")) {
+            return List.of();
+        }
+        List<String> values = List.of(take("fingerprints", String[].class));
+        if (values.size() % 2 != 0) {
+            throw invalid();
+        }
+        return values;
+    }
+
     void finish() throws IOException {
         if (!fields.isEmpty()) {
             throw new IOException("unexpected engine response fields; check Cacheteria engine/extension versions");
