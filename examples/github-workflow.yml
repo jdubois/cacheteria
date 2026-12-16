@@ -1,9 +1,6 @@
 # Copy into a consumer repository's .github/workflows/.
 # Add the extension to .mvn/extensions.xml as described in docs/github-actions.md.
-# CACHETERIA_READ_TOKEN must have read access to the private jdubois/cacheteria
-# repository; the consumer's GITHUB_TOKEN normally cannot read a different private repo.
-# This example builds from a pinned source revision on trusted pushes only.
-# Update the pin and extension coordinates together when upgrading.
+# Update the action SHA, release tag and extension version together when upgrading.
 name: Build with Cacheteria
 
 on:
@@ -26,19 +23,10 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdubois/cacheteria/.github/actions/setup-cacheteria@525a55f657831f5b42803ae8a8cdee6d9d38b448 # v0.1.0
         with:
-          repository: jdubois/cacheteria
-          ref: b53d5a913f6e5515613a233ad37a28f73b727541
-          path: .cacheteria
-          token: ${{ secrets.CACHETERIA_READ_TOKEN }}
-          persist-credentials: false
-      - uses: ./.cacheteria/.github/actions/setup-cacheteria
-        with:
+          release: v0.1.0
           install-extension: "true"
-          # Optional: use an available release instead of building from source.
-          # release: edge
-          # github-token: ${{ secrets.CACHETERIA_READ_TOKEN }}
       - run: mvn -B -ntp clean verify
       - name: Trim cached output blobs before the post-job save
         shell: bash

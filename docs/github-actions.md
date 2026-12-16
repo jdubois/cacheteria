@@ -9,38 +9,35 @@ a `CACHETERIA_REMOTE` endpoint.
 ## Set up a consumer repository
 
 1. Add the [extension entry](README.md#enable-the-extension) to the consumer's
-   `.mvn/extensions.xml`. Use the version from your [chosen release](#build-from-source-or-download-a-release)
-   or, for the pinned source example, the version in that revision's
-   `maven-extension/pom.xml`. Developers and other jobs that load that XML also
-   need the extension installed, **even if they disable caching**.
+   `.mvn/extensions.xml`. Use `0.1.0` for the example's `v0.1.0` release.
+   Developers and other jobs that load that XML also need the extension
+   installed, **even if they disable caching**.
 2. Copy [examples/github-workflow.yml](../examples/github-workflow.yml)
    to `.github/workflows/build.yml` **in the consumer**. Adjust `main` to
    your trusted branch and the build command to your project. The example
    uses Ubuntu, Temurin 21 and the runner's Maven. Use `./mvnw` for the
    project build if your repository pins a compatible wrapper.
-3. For private Cacheteria access, configure the consumer's Actions secret
-   `CACHETERIA_READ_TOKEN` with read-only contents access to `jdubois/cacheteria`.
-   The consumer's `GITHUB_TOKEN` normally can't read another private repository.
-   For public access omit the second checkout's `token` override.
-4. Run two trusted pushes with the same build inputs, for example a code
+3. Run two trusted pushes with the same build inputs, for example a code
    change followed by a documentation-only change. Check Maven's
    `[cacheteria]` summary on both runs, and the restore and post-job save
    logs. Expect misses on an empty store and hits on unchanged eligible goals.
 
-The second checkout puts a pinned Cacheteria revision in `.cacheteria/`.
-If you copied an older example, update its `ref` even if the extension
-version in `.mvn/extensions.xml` hasn't changed. To require fresh tests in
+The workflow references the public action directly so GitHub's dependency
+graph can identify it. No second checkout or custom secret is needed.
+When upgrading, update the action SHA, `release` tag and extension version
+in `.mvn/extensions.xml` together. To require fresh tests in
 [Testcontainers modules](reference.md#testcontainers) regardless of Docker
 availability, pass `-Dcacheteria.testcontainers=strict` to Maven.
 
 After checkout and `actions/setup-java`, the essential steps are:
 
 ```yaml
-- uses: ./.cacheteria/.github/actions/setup-cacheteria
+- uses: jdubois/cacheteria/.github/actions/setup-cacheteria@525a55f657831f5b42803ae8a8cdee6d9d38b448 # v0.1.0
   with:
+    release: v0.1.0
     install-extension: "true"
 - run: mvn -B -ntp clean verify
-- name: Trim cached output blobs
+- name: Trim cached output blobs before the post-job save
   shell: bash
   run: '"$CACHETERIA_BIN" gc --max-size 1G'
 ```
@@ -56,7 +53,7 @@ repository for extension resolution.
 | Cache | What it saves | When it helps |
 |---|---|---|
 | `actions/setup-java` with `cache: maven` | Maven's local repository | Avoids downloading dependencies and plugins again. It doesn't restore compiled classes into `target/`. |
-| Cacheteria tools | Built engine and, if requested, packaged extension | Avoids recompiling the tools on an exact source/toolchain match. |
+| Cacheteria tools (local source builds only) | Built engine and, if requested, packaged extension | Avoids recompiling the tools on an exact source/toolchain match. |
 | Cacheteria store | `ac/` manifests, `cas/` blobs, `idx/` miss diagnostics and `jar/` digest summaries | Lets Maven restore matching goal outputs, even after a different commit. |
 
 The action exports `CACHETERIA_BIN` and `CACHETERIA_DIR` to later steps.
@@ -83,25 +80,27 @@ after incompatible changes. GitHub controls availability and eviction.
 
 ### Build from source or download a release?
 
-The example builds from a pinned source revision. On GitHub-hosted runners
-an exact tools-cache hit skips the Rust build and reinstalls the cached JAR
-if requested. The key includes the source commit, OS/image, architecture
-and, for the extension, Maven and Java versions. It has no fallback keys.
-Dirty or non-Git checkouts, custom `engine-path` and self-hosted runners
-skip tools caching. Use `cache-tools: "false"` for custom flags or toolchains.
-
-To use [prebuilt tools](README.md#prebuilt-tools), uncomment `release` and,
-for private assets, `github-token` in the example. Select an existing tag
-from `release-repository` (default `jdubois/cacheteria`). The action uses
-`gh` to download matching tools and checks `SHA256SUMS`. Prefer a reviewed
+The example uses [prebuilt tools](README.md#prebuilt-tools). The action
+uses `gh` with the built-in `GITHUB_TOKEN` to download the engine and
+extension from the selected release and checks `SHA256SUMS`. Prefer a
 versioned tag over the moving `edge` prerelease. Don't combine `release`
 and `engine-path`.
 
+Omit `release` to build from the pinned action's source. Match the extension
+version to that revision's `maven-extension/pom.xml`. GitHub downloads
+remote actions without `.git`, so this rebuilds the tools on each run.
+The build-output store is still cached.
+
+The separate tools cache requires a clean Git checkout of Cacheteria on a
+GitHub-hosted runner with no custom `engine-path`. Its exact key includes
+the source commit, OS/image, architecture and, for the extension, Maven and
+Java versions. Use `cache-tools: "false"` for custom flags or toolchains.
+
 ## Trust and performance
 
-Keep privileged builds separate from untrusted PRs. Fork PRs normally lack
-the read secret. Never expose it to PR code, run that code under
-`pull_request_target`, or restore untrusted caches into privileged jobs.
+Keep privileged builds separate from untrusted PRs. Never expose secrets
+to PR code, run that code under `pull_request_target`, or restore untrusted
+caches into privileged jobs.
 Cache contents can include executable code, reports and project information.
 Don't cache secrets. See [security guidance](../SECURITY.md).
 
