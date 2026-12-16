@@ -245,6 +245,11 @@ With **Maven 3.10 or newer, including Maven 4**, run this once to create
 overwrites an existing file: if the file exists without Cacheteria, it
 prints the element to add.
 
+This enables Cacheteria even in repositories you just cloned. Use it only
+with [trusted projects and cache writers](../SECURITY.md). Builds share
+one store by default. Set `CACHETERIA_DIR` to separate stores for projects
+that must not share cached outputs.
+
 ```sh
 cacheteria init --global
 ```

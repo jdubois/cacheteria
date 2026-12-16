@@ -100,6 +100,9 @@ pub fn init(global: bool) -> Result<()> {
     if global {
         let home = env::home_dir().context("cannot locate the home directory")?;
         let path = home.join(USER_EXTENSIONS);
+        println!(
+            "WARN  All projects share one cache by default. Use Cacheteria only with trusted projects and cache writers (see https://github.com/jdubois/cacheteria/blob/main/SECURITY.md)."
+        );
         fs::create_dir_all(path.parent().context("invalid user extensions path")?)?;
         configure(&path, "~/.m2/extensions.xml")?;
         println!(

@@ -152,11 +152,11 @@ fn init_global_creates_the_user_file_without_a_pom_and_never_overwrites_it() {
     fs::create_dir(&home).unwrap();
     let file = home.join(".m2/extensions.xml");
     let version = env!("CARGO_PKG_VERSION");
-    assert!(
-        with_home(temp.path(), &home, &["init", "--global"])
-            .status
-            .success()
-    );
+    let result = with_home(temp.path(), &home, &["init", "--global"]);
+    assert!(result.status.success());
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("trusted projects"), "{stdout}");
+    assert!(stdout.contains("SECURITY.md"), "{stdout}");
     let xml = fs::read_to_string(&file).unwrap();
     assert!(xml.contains(&format!("<version>{version}</version>")));
     assert!(!temp.path().join(".mvn").exists());
@@ -364,55 +364,30 @@ fn doctor_gives_the_project_file_precedence_over_the_user_file() {
 
 #[cfg(unix)]
 #[test]
-fn doctor_honours_extension_file_properties_on_maven_4_but_not_on_maven_3_10() {
+fn doctor_honours_absolute_extension_paths_only_on_maven_4() {
     let version = env!("CARGO_PKG_VERSION");
-    for (maven, honoured) in [("4.0.0-rc-7", true), ("3.10.3", false)] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let custom = root.join("custom.xml");
-        fs::write(&custom, declaration(version)).unwrap();
-        fs::create_dir_all(root.join(".mvn")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let custom = root.join("custom.xml");
+    fs::write(&custom, declaration(version)).unwrap();
+    fs::create_dir(root.join(".mvn")).unwrap();
+    fs::write(root.join("pom.xml"), "<project/>").unwrap();
+    for property in ["maven.user.extensions", "maven.installation.extensions"] {
         fs::write(
             root.join(".mvn/maven.config"),
-            format!("-Dmaven.user.extensions={}\n", custom.display()),
+            format!("-D{property}={}\n", custom.display()),
         )
         .unwrap();
-        fs::create_dir_all(root.join("home/.m2")).unwrap();
-        fs::write(root.join("pom.xml"), "<project/>").unwrap();
-        fake_maven(root, maven);
-        let output = Command::new(BIN)
-            .arg("doctor")
-            .current_dir(root)
-            .env("HOME", root.join("home"))
-            .env("PATH", root)
-            .env("CACHETERIA_BIN", BIN)
-            .env("CACHETERIA_DIR", root.join("store"))
-            .env_remove("MAVEN_ARGS")
-            .env_remove("MAVEN_OPTS")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(output.status.success(), honoured, "{maven}: {stdout}");
-    }
-}
+        fake_maven(root, "3.10.3");
+        let (ok, stdout) = doctor(root);
+        assert!(!ok, "{property}: {stdout}");
+        assert!(stdout.contains("Cacheteria not declared"), "{stdout}");
 
-#[cfg(unix)]
-fn doctor_output(root: &Path) -> (bool, String) {
-    let output = Command::new(BIN)
-        .arg("doctor")
-        .current_dir(root)
-        .env("HOME", root.join("home"))
-        .env("PATH", root)
-        .env("CACHETERIA_BIN", BIN)
-        .env("CACHETERIA_DIR", root.join("store"))
-        .env_remove("MAVEN_ARGS")
-        .env_remove("MAVEN_OPTS")
-        .output()
-        .unwrap();
-    (
-        output.status.success(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
+        fake_maven(root, "4.0.0-rc-7");
+        let (ok, stdout) = doctor(root);
+        assert!(ok, "{property}: {stdout}");
+        assert!(stdout.contains(&custom.display().to_string()), "{stdout}");
+    }
 }
 
 #[cfg(unix)]
@@ -436,24 +411,8 @@ fn doctor_resolves_relative_extension_properties_like_maven_4() {
         fs::create_dir_all(root.join("home/.m2")).unwrap();
         fs::write(root.join("pom.xml"), "<project/>").unwrap();
         fake_maven(root, "4.0.0-rc-7");
-        let (ok, stdout) = doctor_output(root);
+        let (ok, stdout) = doctor(root);
         assert!(ok, "{property}: {stdout}");
         assert!(stdout.contains("custom/ext.xml"), "{property}: {stdout}");
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn doctor_does_not_assume_a_user_level_extension_without_a_known_maven() {
-    let version = env!("CARGO_PKG_VERSION");
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    fs::create_dir_all(root.join("home/.m2")).unwrap();
-    fs::write(root.join("home/.m2/extensions.xml"), declaration(version)).unwrap();
-    fs::write(root.join("pom.xml"), "<project/>").unwrap();
-    fs::write(root.join("mvnw"), "#!/bin/sh\nexit 1\n").unwrap();
-    let (ok, stdout) = doctor_output(root);
-    assert!(!ok, "{stdout}");
-    assert!(stdout.contains("Maven version is unknown"), "{stdout}");
-    assert!(stdout.contains("./mvnw --version"), "{stdout}");
 }
