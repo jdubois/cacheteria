@@ -238,10 +238,42 @@ Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
 goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
 XML entry to stop loading the extension entirely.
 
+### Enable it for every project (Maven 3.10 or later)
+
+Maven 3.10 and 4 also load core extensions from `~/.m2/extensions.xml` (user)
+and `${maven.home}/conf/extensions.xml` (installation). The precedence is
+project, then user, then installation. Run `cacheteria init --global` once to
+create the user file, with no project or POM needed. Like `init`, it never
+overwrites an existing file: if the file exists without Cacheteria, it prints
+the element to add.
+
+```sh
+cacheteria init --global
+```
+
+Maven 3.9 and older ignore both files, so builds there run without
+Cacheteria. Keep `.mvn/extensions.xml` for those projects, or for a project
+that must pin another version: when the project and user versions differ, the
+project wins. Every entry still needs the engine and the extension to share one
+version. On Maven 4, `maven.user.extensions` and `maven.installation.extensions`
+replace the default files. A relative value resolves against the user home or
+the Maven installation directory. Maven 3.10 ignores those properties. Doctor
+reports where the winning declaration is, and fails when your Maven would not
+load it. When it cannot run `mvn` (for example in a wrapper-only project), it
+checks only the project file, because it cannot tell whether your Maven loads
+user-level extensions.
+
+A global entry applies to every Maven build you run, including repositories you
+have just cloned. Cacheteria is for [trusted projects and cache
+writers](../SECURITY.md), and builds share one store unless you set
+`CACHETERIA_DIR`. Use the global file only on a machine where every project is
+trusted, or give each trust boundary its own store.
+
 ## Check your setup
 
 Run `cacheteria doctor` from a Maven project or module. It checks
-the extension declaration and local JAR, the engine path, the shared
+the extension declaration (in the project and, on Maven 3.10 or later, the user and
+installation files) and local JAR, the engine path, the shared
 instance for the selected store and Docker availability. It runs
 `mvn --version` outside the project, so the Maven and Java versions are
 those of `mvn` on `PATH`, not necessarily your build. Doctor never runs
