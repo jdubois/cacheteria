@@ -98,8 +98,19 @@ declared sibling before staged publication. Root checks and ancestor
 literal module path and declared sibling root, including `../` when present,
 because Maven compares filenames without canonicalizing them. The record
 is never an output. Inputs
-outside the checkout, pre-existing execution status or missing compiler
-tracking files prevent reuse.
+outside the checkout or missing compiler tracking files prevent reuse.
+
+With `cacheteria.verifyCompilers=true`, existing javac status selects a
+read-only staged lookup instead of the default bypass. `createdFiles.lst`
+only proposes the set of class outputs to omit from the input fingerprint.
+All other existing files, including Kotlin classes, remain keyed. The
+staged clean entry must contain exactly the proposed classes and the same
+creation list, with matching bytes and executable bits. Reconstructed
+input names must match `inputFiles.lst`. A hit replays Maven state without
+publishing files or rewriting the input list. A mismatch, extra generated
+files or an unavailable clean result runs Maven without saving. This path
+uses existing clean keys and never promotes incremental outputs to clean ones.
+
 JAR goals bypass caching if path normalization would change an evaluated
 `archive` setting: the archiver can write that value literally into the manifest.
 `manifestFile` is a location only; its contents are fingerprinted separately.
@@ -132,6 +143,15 @@ the exact `.exec` file must both be absent before lookup, so a changed-file
 snapshot captures the whole result. The extension checks the execution
 data's file type, size and header before saving and again in staging before
 publication. This is not a full coverage parser. JaCoCo goals run normally.
+
+Opt-in [numbered Surefire coverage](reference.md#jacoco-coverage) uses
+`jacoco-forks-v1` instead. Its key includes the destination template, options,
+fork count and number of possible reactor-wide slots. The ordered agent
+component includes the optional Mockito agent. Only a single Surefire test
+execution with no competing test executions qualifies. Each possible
+numbered path is declared individually, never the whole build directory.
+The extension rejects pre-existing data, unexpected names and incomplete
+fork sets. Maven still merges the original per-fork files and runs its checks.
 
 Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
 manifest and project metadata, not unrelated dependency files. Class-Path,

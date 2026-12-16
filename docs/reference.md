@@ -73,6 +73,22 @@ For fully uncached verification run `mvn -Dcacheteria.enabled=false clean verify
 [how keys and restores work](architecture.md#keys-and-portability) and
 [security guidance](../SECURITY.md).
 
+### Verify existing Java classes (experimental)
+
+For a project where Maven recompiles unchanged Java sources, try
+`mvn -Dcacheteria.verifyCompilers=true test` after a cached `clean test`.
+This is off by default. A `verified in place` hit means Cacheteria compared
+the existing Java classes and Maven tracking files to a matching clean
+result in temporary staging. It did not replace the checkout's files.
+Comparing files can cost more than Maven's own up-to-date check.
+
+Only `javac` executions with complete tracking, class-only outputs and
+no generated files qualify. Kotlin compilation still runs on non-clean
+outputs. Its classes and other resources remain inputs to Java compilation.
+On any mismatch Maven handles incremental compilation normally; Cacheteria
+does not save that incremental result. Use `clean` to repair stale outputs
+or populate a new clean result.
+
 ### Fresh tests and declared inputs
 
 `mvn -Dcacheteria.tests=false clean verify` prevents both reads and writes
@@ -243,7 +259,7 @@ file under the module's build directory. `append` may be omitted because
 there is no prior data, or explicitly `false`. File output, dumping on exit,
 disabled JMX, class filters and session IDs are supported.
 
-Explicit `append=true`, multiple agents or forks, TCP output, class dumps,
+By default, explicit `append=true`, multiple agents or forks, TCP output, class dumps,
 ambiguous arguments, agent property overrides, `systemPropertiesFile` and
 legacy `systemProperties` make Maven run the tests normally. Don't depend
 on untracked inputs. Use separate coverage files to cache both test suites.
@@ -253,6 +269,23 @@ restored Surefire file, just as it would after a fresh unit test run.
 A hit restores the **original** execution data, including session information.
 JaCoCo's `report`, `merge` and `check` goals still run when configured. To
 collect fresh coverage, disable Cacheteria, not JaCoCo.
+
+**Experimental numbered forks:** `-Dcacheteria.forkCoverage=true` also
+supports one Surefire execution in the module's test plan with a fixed
+positive integer `forkCount`, reusable forks and this JaCoCo configuration:
+
+```xml
+<destFile>${project.build.directory}/jacoco-${surefire.forkNumber}.exec</destFile>
+<append>true</append>
+```
+
+Use fresh outputs and merge `jacoco-*.exec` with JaCoCo. The only optional
+second agent is the option-free Mockito Core 5.x agent after JaCoCo.
+Cacheteria requires one valid file per configured fork (at most 99 forks
+and 256 possible slots including reactor parallelism). If fewer forks start,
+for example with `-Dtest`, Maven's result stands but isn't saved. Do not
+enable this for tests that depend on the assigned fork number. Fresh-test
+policies still take precedence; `-Dcacheteria.tests=false` runs tests normally.
 
 ### Optional goals
 

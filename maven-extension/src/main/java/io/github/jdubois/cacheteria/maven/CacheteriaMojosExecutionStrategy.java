@@ -202,7 +202,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         long snapshot;
         try {
             long start = TRACE ? System.nanoTime() : 0;
-            rule.checkCacheable(m, session, p);
+            boolean verifyCompiler = rule.isCompiler()
+                    && Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.verifyCompilers", "false"))
+                    && Files.isDirectory(Rule.compilerStatus(m, p));
+            rule.checkCacheable(m, session, p, verifyCompiler);
             if (context == null) {
                 context = executor.newDependencyContext(session, plan);
             }
@@ -213,7 +216,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
             outs = rule.outputs(m, session, p);
             List<File> sources = rule.sources(m, session, p);
-            List<File> outputResources = rule.outputResources(m, session, p);
+            CompilerVerification verification =
+                    verifyCompiler ? CompilerVerification.prepare(Path.of(base), outs) : null;
+            List<File> outputResources =
+                    verification == null ? rule.outputResources(m, session, p) : verification.resources();
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
             // Maven can leave the descriptor's artifact list empty until the first execution.
             long prepared = TRACE ? System.nanoTime() : 0;
@@ -233,22 +239,19 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     dockerImages = DockerProbe.images();
                     components.append(',').append(text("docker-images-v1", dockerImages));
                 }
-                TestAgents agents = TestAgents.resolve(m, session, p);
+                TestAgents agents = TestAgents.resolve(m, session, p, plan);
                 if (agents.coverage() != null) {
                     coverage = agents;
-                    File data = Path.of(base).resolve(coverage.coverage()).toFile();
-                    Path reports = outs.get(0).toPath().normalize();
-                    if (data.toPath().startsWith(reports)
-                            || reports.startsWith(data.toPath())
-                            || !Files.notExists(reports)) {
-                        throw new IllegalStateException("JaCoCo requires a separate, fresh reports directory");
+                    outs = coverage.outputs(Path.of(base), outs.get(0));
+                    List<String> settings =
+                            new ArrayList<>(List.of(coverage.coverage().toString(), coverage.options()));
+                    if (coverage.numbered()) {
+                        settings.add(Integer.toString(coverage.forks()));
+                        settings.add(Integer.toString(coverage.slots()));
                     }
-                    outs = List.of(outs.get(0), data);
                     components
                             .append(',')
-                            .append(text(
-                                    "jacoco-v1",
-                                    strings(List.of(coverage.coverage().toString(), coverage.options()))))
+                            .append(text(coverage.numbered() ? "jacoco-forks-v1" : "jacoco-v1", strings(settings)))
                             .append(",{\"kind\":\"ordered\",\"name\":\"jacoco-agent\",\"paths\":")
                             .append(paths(coverage.jars()))
                             .append('}');
@@ -345,7 +348,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + paths(outs)
                     + (goal == null ? "" : ",\"timing\":true")
                     + (goal != null && goal.captureInputs() ? ",\"diagnostics\":true" : "")
-                    + (readOnly || probe ? ",\"read_only\":true" : "")
+                    + (readOnly || probe || verifyCompiler ? ",\"read_only\":true" : "")
                     + (expectedKey == null ? "" : ",\"expected_key\":" + q(expectedKey))
                     + ",\"components\":"
                     + components;
@@ -374,6 +377,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (goal != null && goal.captureInputs()) {
                     goal.lookup(lookup);
                 }
+                if (verifyCompiler && !lookup.hit) {
+                    throw new IllegalStateException("No matching clean compiler result");
+                }
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
                     if (replacement != null) {
@@ -395,7 +401,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         coverage.validate(stage.directory);
                     }
                     long publishStart = TRACE ? System.nanoTime() : 0;
-                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
+                    if (verification != null) {
+                        verification.verify(stage.directory, lookup.files, lookup.state, compilerInputs);
+                    } else {
+                        stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
+                    }
                     if (TRACE) {
                         LOG.info(
                                 "[cacheteria-trace] {}: publication {} us",
@@ -409,13 +419,20 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     Extended.validate(rule, p, outs);
                 }
                 catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
-                replayProjectState(p, m, lookup.state, projectHelper, compilerInputs);
+                replayProjectState(p, m, lookup.state, projectHelper, compilerInputs, verifyCompiler);
                 catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
                 client.hits.incrementAndGet();
-                client.restoredFiles.addAndGet(lookup.files);
-                LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
-                if (goal != null) {
-                    goal.restored(lookup.files, lookup.executionNanos);
+                if (verifyCompiler) {
+                    LOG.info("[cacheteria] HIT  {} (verified in place)", label);
+                    if (goal != null) {
+                        goal.result("hit", "Compiler outputs verified in place");
+                    }
+                } else {
+                    client.restoredFiles.addAndGet(lookup.files);
+                    LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
+                    if (goal != null) {
+                        goal.restored(lookup.files, lookup.executionNanos);
+                    }
                 }
                 return context;
             }
@@ -650,7 +667,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             MojoExecution m,
             List<String> state,
             MavenProjectHelper projectHelper,
-            CompilerInputs compilerInputs)
+            CompilerInputs compilerInputs,
+            boolean verified)
             throws IOException {
         File basedir = p.getBasedir();
         List<String> inputs = new ArrayList<>();
@@ -692,7 +710,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
         }
-        if (!inputs.isEmpty()) {
+        if (!verified && !inputs.isEmpty()) {
             // Maven tracks absolute input names, whereas createdFiles.lst is already output-relative.
             Path status = Files.createDirectories(Rule.compilerStatus(m, p));
             Path tmp = Files.createTempFile(status, "inputFiles", ".tmp");
