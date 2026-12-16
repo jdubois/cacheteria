@@ -285,6 +285,8 @@ its absolute path for Maven and run `"$CACHETERIA_BIN"` instead of
 |---|---|---|
 | `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
 | `-Dcacheteria.analyze=true` | `false` | Write [local goal timings and cache decisions](performance.md#analyze-a-local-build) to `cacheteria-analysis.json` in the top-level project's build directory. |
+| `CACHETERIA_CAPTURE_INPUTS=1` | Unset | Include diagnostic fingerprints in local analysis for [comparing two reports](performance.md#compare-two-builds). Requires analysis recording. |
+| `-Dcacheteria.testWaitMillis` | `0` | Experimental [coordination across worktrees](worktrees.md#avoiding-duplicate-test-work). Maximum wait per eligible Surefire miss in milliseconds; zero disables it. |
 | `-Dcacheteria.bin` / `CACHETERIA_BIN` | `cacheteria` on `PATH` | Executable for a private engine. |
 | `-Dcacheteria.dir` / `CACHETERIA_DIR` | `~/.cache/cacheteria` | Store shared by trusted builds. The CLI also accepts `--dir PATH`. |
 | `-Dcacheteria.repo` / `CACHETERIA_REPO` | [Depends on the build](#repository-selection) | Select worktree repository isolation independently of goal caching. |

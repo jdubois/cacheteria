@@ -137,7 +137,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         context = null;
                     }
                 } else {
-                    context = executeCached(m, rule, session, runner, mojos, context, goal);
+                    int waitMillis = rule == Rule.SUREFIRE ? TestLease.waitMillis(session) : 0;
+                    context = executeCached(m, rule, session, runner, mojos, context, goal, waitMillis, null);
                 }
             } finally {
                 if (analysis != null) {
@@ -168,7 +169,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             MojoExecutionRunner runner,
             List<MojoExecution> plan,
             DependencyContext context,
-            BuildAnalysis.Goal goal)
+            BuildAnalysis.Goal goal,
+            int waitMillis,
+            String expectedKey)
             throws LifecycleExecutionException {
         MavenProject p = session.getCurrentProject();
         String label = p.getArtifactId()
@@ -194,6 +197,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String dockerImages = null;
         Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
+        boolean readOnly = "1".equals(System.getenv("CACHETERIA_BENCH_READ_ONLY"));
+        boolean probe = waitMillis > 0 && !readOnly;
         long snapshot;
         try {
             long start = TRACE ? System.nanoTime() : 0;
@@ -333,6 +338,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + ",\"outputs\":"
                     + paths(outs)
                     + (goal == null ? "" : ",\"timing\":true")
+                    + (goal != null && goal.captureInputs() ? ",\"diagnostics\":true" : "")
+                    + (readOnly || probe ? ",\"read_only\":true" : "")
+                    + (expectedKey == null ? "" : ",\"expected_key\":" + q(expectedKey))
                     + ",\"components\":"
                     + components;
             if (TRACE) {
@@ -344,6 +352,12 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             try (RestoreStage stage = new RestoreStage()) {
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
+                if (expectedKey != null && !expectedKey.equals(lookup.key)) {
+                    throw new IllegalStateException("test inputs changed during wait");
+                }
+                if (goal != null && goal.captureInputs()) {
+                    goal.lookup(lookup);
+                }
                 if (lookup.hit) {
                     validateState(rule, lookup.state);
                     if (replacement != null) {
@@ -389,13 +403,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
                 return context;
             }
-            if (rule.isJar()) {
+            if (!readOnly && rule.isJar()) {
                 Files.deleteIfExists(outs.get(0).toPath());
             }
-            if (autoReports != null) {
+            if (!readOnly && !probe && autoReports != null) {
                 previousReports = TestReports.snapshot(outs.get(0).toPath());
             }
-            snapshot = client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
+            snapshot = readOnly || probe
+                    ? 0
+                    : client.call("snapshot", "{\"op\":\"snapshot\",\"dirs\":" + paths(outs) + "}").snapshot;
         } catch (Exception e) {
             client.bypassed.incrementAndGet();
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
@@ -411,6 +427,39 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             return null;
         }
 
+        if (probe) {
+            // Wait outside the engine transaction. Never catch Maven failures and retry a test.
+            TestLease lease;
+            try {
+                lease = TestLease.acquire(
+                        CacheteriaClient.runDirectory(session.getUserProperties(), session.getSystemProperties()),
+                        lookup.key,
+                        waitMillis);
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                LOG.warn("[cacheteria] {}: running independently: {}", label, e.getMessage());
+                client.bypassed.incrementAndGet();
+                runner.run(m);
+                if (goal != null) {
+                    goal.result("bypass", "Test lease unavailable");
+                }
+                return null;
+            }
+            try (lease) {
+                return executeCached(m, rule, session, runner, plan, null, goal, 0, lookup.key);
+            }
+        }
+        if (readOnly) {
+            runner.run(m);
+            client.disabled.incrementAndGet();
+            LOG.info("[cacheteria] {}: executed, store disabled (benchmark)", label);
+            if (goal != null) {
+                goal.result("disabled", "Benchmark miss: store disabled");
+            }
+            return null;
+        }
         File artifactBefore = p.getArtifact() != null ? p.getArtifact().getFile() : null;
         int attachedBefore = p.getAttachedArtifacts().size();
         Set<String> compileRootsBefore = new LinkedHashSet<>(p.getCompileSourceRoots());

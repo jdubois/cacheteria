@@ -80,8 +80,14 @@ enum Cmd {
         #[arg(default_value = "target/cacheteria-analysis.json")]
         report: PathBuf,
         /// Also write a self-contained HTML report
-        #[arg(long)]
+        #[arg(long, conflicts_with = "compare")]
         html: Option<PathBuf>,
+        /// Compare with an earlier local analysis, without contacting the engine
+        #[arg(long, value_name = "BEFORE")]
+        compare: Option<PathBuf>,
+        /// Emit a structured comparison instead of text
+        #[arg(long, requires = "compare")]
+        json: bool,
     },
     /// Print a snapshot inventory for read-through caching (never uploads anything)
     RemoteIndex,
@@ -213,7 +219,15 @@ fn main() -> Result<()> {
         ),
         Cmd::Stop { wait_secs } => stop(root, wait_secs),
         Cmd::Status => status(root),
-        Cmd::Analyze { report, html } => analysis::analyze(&report, html.as_deref()),
+        Cmd::Analyze {
+            report,
+            html,
+            compare,
+            json,
+        } => match compare {
+            Some(before) => analysis::compare(&before, &report, json),
+            None => analysis::analyze(&report, html.as_deref()),
+        },
         Cmd::Serve => Server::new(Store::open(root)?.with_remote_env())
             .run(io::stdin().lock(), io::stdout().lock()),
         Cmd::RemoteIndex => {

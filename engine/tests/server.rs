@@ -137,6 +137,69 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
 }
 
 #[test]
+fn read_only_miss_cannot_publish_and_diagnostics_do_not_change_the_key() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(cache.path().into()).unwrap());
+    let request = json!({
+        "op":"lookup", "base":wt.path(), "id":"g:a:compiler:compile:default",
+        "diagnostics":true, "read_only":true,
+        "components":[{"kind":"text","name":"config","value":"release=21"},
+                      {"kind":"files","name":"sources","paths":[wt.path().join("src")]}]
+    });
+    let miss = call(&mut server, request.clone());
+    assert_eq!(miss["hit"], false);
+    assert!(!miss["fingerprints"].to_string().contains("release=21"));
+    let snap = call(
+        &mut server,
+        json!({"op":"snapshot","dirs":[wt.path().join("target/classes")]}),
+    );
+    let refused = server.handle(
+        &json!({"op":"save","id":request["id"],"key":miss["key"],
+        "base":wt.path(),"snapshot":snap["snapshot"]})
+        .to_string(),
+    );
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("save without lookup")
+    );
+    let normal = build(&mut server, wt.path(), "cached");
+    assert_eq!(normal["key"], miss["key"]);
+    assert!(normal.get("fingerprints").is_none());
+    let hit = call(&mut server, request);
+    assert_eq!(hit["hit"], true);
+    assert!(hit["fingerprints"].is_array());
+    assert_eq!(hit["fingerprints"], miss["fingerprints"]);
+}
+
+#[test]
+fn waiting_for_a_test_does_not_restore_when_inputs_changed() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(cache.path().into()).unwrap());
+    let input = wt.path().join("src");
+    fs::write(&input, "first").unwrap();
+    let first = build(&mut server, wt.path(), "first");
+    fs::write(&input, "second").unwrap();
+    build(&mut server, wt.path(), "second");
+    let output = wt.path().join("target/classes/A.class");
+    fs::remove_file(&output).unwrap();
+    let changed = json!({"op":"lookup","base":wt.path(),"id":"g:a:compiler:compile:default",
+        "expected_key":first["key"],"components":[{"kind":"text","name":"config","value":"release=21"},
+        {"kind":"files","name":"sources","paths":[input]}]});
+    let reply = server.handle(&changed.to_string());
+    assert!(
+        reply["error"]
+            .as_str()
+            .unwrap()
+            .contains("changed during wait")
+    );
+    assert!(!output.exists());
+}
+
+#[test]
 fn staged_hit_never_writes_to_the_build_tree() {
     let cache = tempfile::tempdir().unwrap();
     let wt = tempfile::tempdir().unwrap();

@@ -11,6 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,10 +32,12 @@ final class BuildAnalysis implements AutoCloseable {
     private final long start = System.nanoTime();
     private final Queue<String> rows;
     private final AtomicInteger sequence = new AtomicInteger();
+    private final boolean capture;
     private SocketChannel live;
 
     private BuildAnalysis(boolean record) {
         rows = record ? new ConcurrentLinkedQueue<>() : null;
+        capture = record && "1".equals(System.getenv("CACHETERIA_CAPTURE_INPUTS"));
     }
 
     static BuildAnalysis open(MavenSession session, MavenProject project, boolean isolated) {
@@ -105,6 +113,10 @@ final class BuildAnalysis implements AutoCloseable {
         private String reason = "Maven execution failed";
         private long execution;
         private long original;
+        private Path output;
+        private Map<String, String> before;
+        private String lookup = "";
+        private String coordinates = "";
 
         Goal(int id, String identity) {
             this.id = id;
@@ -125,6 +137,62 @@ final class BuildAnalysis implements AutoCloseable {
             result("hit", files + (files == 1 ? " file restored" : " files restored"));
             this.original = original;
         }
+
+        boolean captureInputs() {
+            return before != null;
+        }
+
+        void lookup(CacheteriaClient.Response response) {
+            lookup = ",\"lookup_ms\":" + System.currentTimeMillis() + ",\"key\":" + q(response.key) + ",\"inputs\":"
+                    + CacheteriaClient.strings(response.fingerprints);
+        }
+
+        private String evidence() {
+            if (!captureInputs()) {
+                return "";
+            }
+            var after = resources(output);
+            var changed = before.keySet().stream()
+                    .filter(k -> !before.get(k).equals(after.get(k)))
+                    .toList();
+            StringBuilder files = new StringBuilder();
+            after.forEach((key, value) -> {
+                if (!files.isEmpty()) {
+                    files.append(',');
+                }
+                files.append(q(key)).append(':').append(q(value));
+            });
+            return lookup + ",\"finished_ms\":" + System.currentTimeMillis() + ",\"resources\":{" + files
+                    + "},\"modified\":" + CacheteriaClient.strings(changed);
+        }
+    }
+
+    // A bounded observation of shared generated resources, not proof of ownership or a cache input.
+    private static Map<String, String> resources(Path output) {
+        var result = new LinkedHashMap<String, String>();
+        for (String name : List.of("META-INF/MANIFEST.MF", "git.properties", "META-INF/build-info.properties")) {
+            Path file = output.resolve(name);
+            if (Files.notExists(file)) {
+                result.put(name, "absent");
+            } else if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+                result.put(name, "unknown");
+            } else {
+                try (var in = Files.newInputStream(file)) {
+                    byte[] bytes = in.readNBytes(65537);
+                    result.put(
+                            name,
+                            bytes.length > 65536
+                                    ? "unknown"
+                                    : HexFormat.of()
+                                            .formatHex(MessageDigest.getInstance("SHA-256")
+                                                    .digest(bytes)));
+                } catch (IOException | NoSuchAlgorithmException e) {
+                    LOG.warn("[cacheteria] cannot fingerprint generated resource {}: {}", name, e.getMessage());
+                    result.put(name, "unknown");
+                }
+            }
+        }
+        return result;
     }
 
     Goal begin(MavenSession session, MojoExecution mojo, Rule rule) {
@@ -134,6 +202,20 @@ final class BuildAnalysis implements AutoCloseable {
                 sequence.incrementAndGet(),
                 "\"module\":" + q(project.getArtifactId()) + ",\"goal\":" + q(name) + ",\"execution\":"
                         + q(String.valueOf(mojo.getExecutionId())));
+        if (rows != null) {
+            String root = ConfigNormalizer.rootDir(session);
+            Path base = project.getBasedir().toPath().toAbsolutePath().normalize();
+            String modulePath = root != null && base.startsWith(Path.of(root).normalize())
+                    ? Path.of(root).normalize().relativize(base).toString().replace('\\', '/')
+                    : project.getGroupId() + ":" + project.getArtifactId();
+            goal.coordinates = ",\"module_path\":" + q(modulePath) + ",\"plugin\":"
+                    + q(mojo.getGroupId() + ":" + mojo.getArtifactId()) + ",\"plugin_version\":"
+                    + q(String.valueOf(mojo.getVersion()));
+        }
+        if (capture && project.getBuild().getOutputDirectory() != null) {
+            goal.output = Path.of(project.getBuild().getOutputDirectory());
+            goal.before = resources(goal.output);
+        }
         String settings = "";
         if (live != null && rule != null && rule.isTestExecution()) {
             String plugin = rule == Rule.FAILSAFE ? "failsafe" : "surefire";
@@ -150,7 +232,7 @@ final class BuildAnalysis implements AutoCloseable {
                 + (goal.original == 0 ? "" : ",\"original_execution_ns\":" + goal.original) + "}";
         send("{\"id\":" + goal.id + result);
         if (rows != null) {
-            rows.add("{" + goal.identity + result);
+            rows.add("{" + goal.identity + goal.coordinates + goal.evidence() + result);
         }
     }
 

@@ -14,6 +14,7 @@ Supports:
   - Structured JSON baseline capture (`--save-baseline`) and delta reporting (`--compare`).
   - Back-to-back git-ref A/B benchmarking (`--ab <base-ref> [candidate-ref]`).
   - Self-contained HTML & vector-SVG PDF report generation (`--html`, `--pdf`).
+  - Developer and agent experiments: python3 -m scripts.benchmark_workflows --help
 """
 from __future__ import annotations
 
@@ -399,13 +400,13 @@ class Runner:
         self.ext_jar = ext_jar
         self.default_jdk = default_jdk
 
-    def command(self, store_dir: Path) -> list[str]:
+    def command(self, store_dir: Path, *, isolated: bool = False) -> list[str]:
         # mvnd can outlive a trial. Pass per-build paths explicitly; the
         # benchmark measures output reuse, not cold dependency downloads.
         return [
             self.mvn_bin, "-B", "-ntp", f"-Dmaven.ext.class.path={self.ext_jar}",
             f"-Dcacheteria.bin={self.engine_bin}", f"-Dcacheteria.dir={store_dir}",
-            "-Dcacheteria.repo=false",
+            f"-Dcacheteria.repo={str(isolated).lower()}",
         ]
 
     def start_daemon(self, store_dir: Path) -> None:

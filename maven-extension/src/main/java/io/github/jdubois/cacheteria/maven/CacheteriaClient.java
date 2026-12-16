@@ -526,6 +526,7 @@ public class CacheteriaClient {
         final int promoted;
         final int conflicts;
         final List<String> changed;
+        final List<String> fingerprints;
         final List<String> state;
         final long snapshot;
         final long executionNanos;
@@ -548,6 +549,7 @@ public class CacheteriaClient {
             executionNanos = hit ? reader.optionalTiming() : 0;
             state = hit ? List.of(reader.take("state", String[].class)) : List.of();
             changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();
+            fingerprints = lookup ? reader.fingerprints() : List.of();
             overlay = repo ? reader.take("overlay", String.class) : null;
             pool = repo ? reader.take("pool", String.class) : null;
             if (repo

@@ -434,7 +434,7 @@ build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage 
 # (core hits all 3 steps; dependents resolve `core/target/classes`); second hits all 18 steps.
 (
   cd "$W"
-  "${MVN:-mvn}" -B -ntp -T 2 clean test > "$WORK/parallel-test-1.log" 2>&1
+  "${MVN:-mvn}" -B -ntp -T 2 clean test -Dcacheteria.testWaitMillis=1000 > "$WORK/parallel-test-1.log" 2>&1
   "${MVN:-mvn}" -B -ntp -T 2 clean test -Dcacheteria.analyze=true > "$WORK/parallel-test-2.log" 2>&1
   "$CACHETERIA_BIN" analyze --html "$WORK/analysis.html" > "$WORK/analysis.txt"
 )

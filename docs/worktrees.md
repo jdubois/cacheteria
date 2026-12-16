@@ -92,6 +92,26 @@ reports while B must run that suite. Neither agent reads the other's live
 protects readers from partial files; it doesn't schedule builds or guarantee
 that only one copy of a goal runs.
 
+### Avoiding duplicate test work
+
+Prefer priming the shared base once. If two agents often start with an empty
+store, try `-Dcacheteria.testWaitMillis=60000` in **both** Maven commands.
+This is experimental and off by default. Only eligible Surefire executions
+with the exact same key coordinate. Different test inputs never share a
+result. The second process waits at most the configured interval for the
+lock, then checks its own inputs and the cache again. A failed producer
+does not provide a result. If locking times out or inputs change, tests run
+independently. Fresh-test policies take precedence.
+
+Waiting can reduce CPU use without reducing elapsed time. In the
+[OpenFeign experiment](performance.md#concurrent-test-experiment) it also
+added overhead on some edits. A wait shorter than the suite can cost both
+the wait and a full run: in a BootUI diagnostic pair the shared Engine
+tests ran in both worktrees after the 60-second wait expired.
+Use a local filesystem with reliable locks.
+The small lock files remain under `run/tests/`; don't remove them while
+builds are active. No shared engine is required.
+
 For a partial build, prefer `mvn -pl module-name -am test` to build required
 modules from the same checkout. If Maven resolves a reactor release from the
 pool, Cacheteria warns for known reactor coordinates but cannot change what a

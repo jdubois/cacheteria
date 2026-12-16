@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -90,6 +91,12 @@ impl Outcome {
             Self::Disabled if reason.starts_with("Test result caching disabled") => {
                 "Keep fresh as requested by the test policy."
             }
+            Self::Disabled if reason == "Benchmark miss: store disabled" => {
+                "Maven ran normally. Read-only benchmarks do not publish new results."
+            }
+            Self::Bypass if reason.starts_with("JaCoCo needs a fresh") => {
+                "Check for prior coverage data and separate destinations. Do not discard existing coverage."
+            }
             Self::Disabled
                 if goal == "failsafe:integration-test" && reason == "Optional rule off" =>
             {
@@ -106,6 +113,14 @@ impl Outcome {
 #[derive(Deserialize)]
 struct Goal {
     module: String,
+    module_path: Option<String>,
+    plugin: Option<String>,
+    plugin_version: Option<String>,
+    key: Option<String>,
+    inputs: Option<Vec<String>>,
+    resources: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    modified: Vec<String>,
     goal: String,
     execution: String,
     outcome: Outcome,
@@ -144,6 +159,20 @@ impl Report {
                 "invalid goal in analysis"
             );
             for value in [&mut g.module, &mut g.goal, &mut g.execution, &mut g.reason] {
+                value.retain(|c| !c.is_control());
+            }
+            ensure!(
+                g.inputs.as_ref().is_none_or(|items| items.len() % 2 == 0),
+                "invalid input fingerprints"
+            );
+            for value in g
+                .module_path
+                .iter_mut()
+                .chain(&mut g.plugin)
+                .chain(&mut g.plugin_version)
+                .chain(g.inputs.iter_mut().flatten())
+                .chain(&mut g.modified)
+            {
                 value.retain(|c| !c.is_control());
             }
         }
@@ -286,6 +315,216 @@ fn load(path: &Path) -> Result<Report> {
     Ok(report)
 }
 
+#[derive(Serialize)]
+struct Difference<'a> {
+    module: &'a str,
+    module_path: Option<&'a str>,
+    plugin: Option<&'a str>,
+    goal: &'a str,
+    execution: &'a str,
+    status: &'static str,
+    before: Option<Outcome>,
+    after: Option<Outcome>,
+    before_duration_ns: Option<u64>,
+    duration_ns: u64,
+    changes: Vec<String>,
+    advice: Option<&'static str>,
+}
+
+fn differences<'a>(before: &'a Report, after: &'a Report) -> Vec<Difference<'a>> {
+    let mut pairs = BTreeMap::new();
+    for (index, report) in [before, after].iter().enumerate() {
+        for g in &report.goals {
+            let id = (&g.module_path, &g.module, &g.plugin, &g.goal, &g.execution);
+            let entries = pairs.entry(id).or_insert_with(|| [Vec::new(), Vec::new()]);
+            entries[index].push(g);
+        }
+    }
+    let mut rows = Vec::new();
+    for [left, right] in pairs.into_values() {
+        let g = right.first().or_else(|| left.first()).unwrap();
+        let previous = match left.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        };
+        let current = match right.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        };
+        let mut changes = Vec::new();
+        let status = match (left.as_slice(), right.as_slice()) {
+            ([], [_]) => "added",
+            ([_], []) => "removed",
+            ([old], [new]) => {
+                if old.plugin_version != new.plugin_version {
+                    changes.push("plugin version".into());
+                }
+                let mut status = "inputs unknown";
+                if let (Some(a), Some(b)) = (&old.inputs, &new.inputs)
+                    && !a.is_empty()
+                    && !b.is_empty()
+                {
+                    let unpack = |items: &'a [String]| {
+                        items
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|[label, digest]| (label, digest))
+                            .collect::<BTreeMap<_, _>>()
+                    };
+                    let (a, b) = (unpack(a), unpack(b));
+                    let mut partial = false;
+                    for k in a.keys().chain(b.keys()).copied().collect::<BTreeSet<_>>() {
+                        if k == "[truncated]" {
+                            partial = true;
+                        } else if a.get(k) != b.get(k) {
+                            changes.push(k.clone());
+                        }
+                    }
+                    if old.key != new.key && changes.is_empty() {
+                        changes.push("other or redacted input".into());
+                        partial = true;
+                    }
+                    status = if partial {
+                        "partial inputs"
+                    } else {
+                        "compared"
+                    };
+                }
+                // Do not blame an unrelated resource for an earlier bypass or an
+                // unrelated goal just because it happened to exist at that point.
+                if let (Some(a), Some(b)) = (&old.resources, &new.resources) {
+                    for path in [
+                        "META-INF/MANIFEST.MF",
+                        "git.properties",
+                        "META-INF/build-info.properties",
+                    ] {
+                        let (Some(x), Some(y)) = (a.get(path), b.get(path)) else {
+                            continue;
+                        };
+                        if !new.modified.iter().any(|p| p == path)
+                            && !changes.iter().any(|c| c.contains("target/classes"))
+                        {
+                            continue;
+                        }
+                        if x == "unknown" || y == "unknown" {
+                            status = "partial inputs";
+                        } else if x != y {
+                            let mut writers = after.goals.iter().filter(|other| {
+                                other.module_path == new.module_path
+                                    && other.module == new.module
+                                    && other.modified.iter().any(|p| p == path)
+                                    && other.resources.as_ref().and_then(|r| r.get(path)) == Some(y)
+                            });
+                            let writer = match (writers.next(), writers.next()) {
+                                (Some(writer), None) => format!("observed during {}", writer.goal),
+                                _ => "writer unknown".to_string(),
+                            };
+                            changes.push(format!("generated {path} ({writer})"));
+                        }
+                    }
+                }
+                status
+            }
+            _ => "ambiguous",
+        };
+        let advice = if changes
+            .iter()
+            .any(|s| s.starts_with("generated META-INF/MANIFEST.MF"))
+        {
+            Some(
+                "Compare generated manifest headers. Check if the producer merges a previous manifest before changing cache rules.",
+            )
+        } else if changes
+            .iter()
+            .any(|s| s.starts_with("generated git.properties"))
+        {
+            Some(
+                "Check Git revision and dirty status. Tests can read this resource even if the bytecode is identical.",
+            )
+        } else if changes.iter().any(|s| s.starts_with("generated ")) {
+            Some(
+                "Compare generated resources across repeated builds before changing the cache policy.",
+            )
+        } else if changes.iter().any(|s| s == "classpath")
+            && !changes.iter().any(|s| s.starts_with("classpath > "))
+        {
+            Some(
+                "Check classpath order and whether reactor dependencies resolved to class directories or JARs.",
+            )
+        } else if right.len() == 1 {
+            g.outcome.advice(&g.goal, &g.reason)
+        } else {
+            None
+        };
+        rows.push(Difference {
+            module: &g.module,
+            module_path: g.module_path.as_deref(),
+            plugin: g.plugin.as_deref(),
+            goal: &g.goal,
+            execution: &g.execution,
+            status,
+            before: previous.map(|g| g.outcome),
+            after: current.map(|g| g.outcome),
+            before_duration_ns: previous.map(|g| g.duration_ns),
+            duration_ns: current.map_or(0, |g| g.duration_ns),
+            changes,
+            advice,
+        });
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.duration_ns));
+    rows
+}
+
+pub fn compare(before: &Path, after: &Path, json: bool) -> Result<()> {
+    let (a, b) = (load(before)?, load(after)?);
+    let rows = differences(&a, &b);
+    let mut related = BTreeMap::<_, Vec<_>>::new();
+    for row in &rows {
+        for change in row.changes.iter().filter(|s| s.starts_with("generated ")) {
+            related
+                .entry(change)
+                .or_default()
+                .push(format!("{} {} ({})", row.module, row.goal, row.execution));
+        }
+    }
+    related.retain(|_, goals| goals.len() > 1);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"version":1,"before_failed":a.failed,"after_failed":b.failed,"related_observations":related,
+            "before_elapsed_ns":a.elapsed_ns,"after_elapsed_ns":b.elapsed_ns,"goals":rows})
+        );
+    } else {
+        println!("Before: {}\nAfter: {}\n{NOTE}", a.summary(), b.summary());
+        for (change, goals) in related {
+            println!("Related observations: {change}: {}", goals.join(", "));
+        }
+        for r in rows {
+            if r.status == "compared" && r.changes.is_empty() && r.before == r.after {
+                continue;
+            }
+            println!(
+                "{:.3} s  {} {} ({})  {} -> {}  {}",
+                seconds(r.duration_ns),
+                r.module,
+                r.goal,
+                r.execution,
+                r.before.map_or("-", Outcome::label),
+                r.after.map_or("-", Outcome::label),
+                r.status
+            );
+            if !r.changes.is_empty() {
+                println!("  {}", r.changes.join(", "));
+            }
+            if let Some(advice) = r.advice {
+                println!("  {advice}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Summarize the slowest cache bypasses without dumping the full report or settings.
 pub fn diagnose(path: &Path) -> Result<()> {
     let report = load(path)?;
@@ -339,6 +578,43 @@ pub fn analyze(path: &Path, html: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compares_selected_reports_not_the_last_store_reason() {
+        let mut old: Report = serde_json::from_str(r#"{"version":1,"elapsed_ns":8,"failed":false,"goals":[
+            {"module":"a","goal":"surefire:test","execution":"x","outcome":"hit","reason":"restored","duration_ns":3,"stored_execution_ns":0,
+             "inputs":["classpath > target/classes","old"],"resources":{"git.properties":"old"}},
+            {"module":"a","goal":"legacy","execution":"y","outcome":"disabled","reason":"off","duration_ns":2,"stored_execution_ns":0}]}"#).unwrap();
+        let mut new: Report = serde_json::from_str(r#"{"version":1,"elapsed_ns":9,"failed":false,"goals":[
+            {"module":"a","goal":"git-commit-id:revision","execution":"default","outcome":"unsupported","reason":"uncached","duration_ns":1,"stored_execution_ns":0,
+             "resources":{"git.properties":"new"},"modified":["git.properties"]},
+            {"module":"a","goal":"legacy","execution":"y","outcome":"disabled","reason":"off","duration_ns":2,"stored_execution_ns":0},
+            {"module":"a","goal":"surefire:test","execution":"x","outcome":"miss","reason":"first build","duration_ns":5,"stored_execution_ns":4,
+             "inputs":["classpath > target/classes","new"],"resources":{"git.properties":"new"}}]}"#).unwrap();
+        old.prepare().unwrap();
+        new.prepare().unwrap();
+        let d = differences(&old, &new);
+        assert_eq!(
+            d[0].changes,
+            [
+                "classpath > target/classes",
+                "generated git.properties (observed during git-commit-id:revision)"
+            ]
+        );
+        assert_eq!(d[1].status, "inputs unknown");
+        assert_eq!(d[2].status, "added");
+        let duplicate = new.goals.pop().unwrap();
+        new.goals.push(Goal {
+            goal: "legacy".into(),
+            execution: "y".into(),
+            ..duplicate
+        });
+        assert!(
+            differences(&old, &new)
+                .iter()
+                .any(|g| g.status == "ambiguous")
+        );
+    }
 
     #[test]
     fn separates_stored_execution_from_overhead_and_restores() {

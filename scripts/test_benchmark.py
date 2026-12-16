@@ -5,9 +5,24 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import benchmark
+from scripts import benchmark_workflows as workflows
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_matching_misses_require_identical_keys_success_and_overlap(self):
+        miss = dict(module="core", goal="surefire:test", outcome="miss", key="a", lookup_ms=10, finished_ms=30)
+        other = [dict(miss, key="b"), dict(miss, outcome="unsaved"), dict(miss, lookup_ms=30, finished_ms=40),
+                 dict(miss, lookup_ms=18, finished_ms=45)]
+        self.assertEqual([dict(module="core", goal="surefire:test", overlap_ms=12)],
+                         workflows.overlap([miss], other))
+
+    def test_workflow_flags_retained_deleted_and_different_outputs(self):
+        reference = {"jar:a.jar": "old", "class:A.class": "same", "surefire:X": "pass"}
+        actual = {"jar:a.jar": "new", "class:A.class": "same", "class:Old.class": "stale"}
+        self.assertEqual(["class:Old.class", "jar:a.jar", "surefire:X"], workflows.differences(reference, actual))
+        with self.assertRaisesRegex(RuntimeError, "reference"):
+            workflows.differences({}, {})
+
     def test_build_picks_the_pom_version_with_stale_jars_present(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(benchmark.subprocess, "run"):
             root = Path(tmp)
