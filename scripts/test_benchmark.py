@@ -9,6 +9,44 @@ from scripts import benchmark_workflows as workflows
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_ab_uses_distinct_working_tree_and_revision_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline, candidate = root / "baseline", root / "candidate"
+            for path in (baseline, candidate):
+                path.mkdir()
+                (path / "engine").write_bytes(path.name.encode())
+                (path / "extension").write_bytes(b"unchanged")
+            builds = [(p / "engine", p / "extension") for p in (baseline, candidate)]
+            with patch.object(workflows, "runtime_sources", side_effect=["old", "new"]), \
+                    patch.object(benchmark, "build_cacheteria", side_effect=builds), \
+                    patch.object(subprocess, "check_output", return_value="revision"):
+                runners, ids = workflows.build_pair(root, baseline, candidate, "mvn", None, False)
+            self.assertEqual(baseline / "engine", runners["baseline"].engine_bin)
+            self.assertEqual(candidate / "extension", runners["current"].ext_jar)
+            self.assertNotEqual(ids["baseline"]["engine_sha256"], ids["current"]["engine_sha256"])
+            with patch.object(workflows, "runtime_sources", return_value="same"):
+                with self.assertRaisesRegex(ValueError, "identical"):
+                    workflows.build_pair(root, baseline, candidate, "mvn", None, False)
+
+    def test_paired_deltas_keep_round_order_and_missing_cpu(self):
+        trials = [{"baseline": {"warm": {"wall_s": a, "cpu_s": None}},
+                   "current": {"warm": {"wall_s": b, "cpu_s": None}}} for a, b in [(5, 3), (1, 2)]]
+        self.assertEqual([-2, 1], workflows.paired_stats(trials, "warm", "wall_s")["delta"])
+        self.assertIsNone(workflows.paired_stats(trials, "warm", "cpu_s"))
+
+    def test_diagnostics_keep_distinct_plugin_versions_and_engine_phases(self):
+        log = """[cacheteria-trace] phase key 42 us
+[cacheteria-trace] phase key_files 37 us
+[cacheteria-trace] restore files=5 bytes=75 rereads=0 decode_worker_us=12
+[INFO] [cacheteria-trace] plugin g:compiler:1:compile prepare_us=42 realm_us=31
+[INFO] [cacheteria-trace] plugin g:compiler:1:testCompile prepare_us=1 realm_us=3
+[INFO] [cacheteria-trace] plugin g:compiler:2:compile prepare_us=2 realm_us=20"""
+        trace = workflows.trace_details(log)
+        self.assertEqual(34, trace["plugins"]["g:compiler:1"]["realm_us"])
+        self.assertEqual(42, trace["phases_us"]["key"])
+        self.assertEqual(75, trace["restore"]["bytes"])
+
     def test_matching_misses_require_identical_keys_success_and_overlap(self):
         miss = dict(module="core", goal="surefire:test", outcome="miss", key="a", lookup_ms=10, finished_ms=30)
         other = [dict(miss, key="b"), dict(miss, outcome="unsaved"), dict(miss, lookup_ms=30, finished_ms=40),
@@ -22,6 +60,44 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(["class:Old.class", "jar:a.jar", "surefire:X"], workflows.differences(reference, actual))
         with self.assertRaisesRegex(RuntimeError, "reference"):
             workflows.differences({}, {})
+
+    def test_workflow_checks_loose_resources_and_sbom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resource = root / "core/target/classes/core.properties"
+            sbom = root / "target/classes/META-INF/sbom/application.cdx.json"
+            for path in (resource, sbom):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"original")
+            reference = workflows.outputs(root)
+            resource.write_bytes(b"edited")
+            sbom.unlink()
+            self.assertEqual(["resource:core/target/classes/core.properties",
+                              "resource:target/classes/META-INF/sbom/application.cdx.json"],
+                             workflows.differences(reference, workflows.outputs(root)))
+
+    def test_workflow_withholds_medians_for_invalid_or_diagnostic_rounds(self):
+        agent = dict(different_outputs=[], different_from_clean=[], write_failures=0)
+        first = {"current": {"warm": {"wall_s": 2, "agents": [agent]}}}
+        doc = {"requested_trials": 2, "diagnostics": False, "trials": [first]}
+        workflows.summarize(doc)
+        self.assertNotIn("median_loop_s", doc)
+        for problem in (dict(write_failures=1), dict(different_from_clean=["jar:test.jar"]),
+                        dict(different_outputs=["class:Old.class"]), {}):
+            second = {"current": {"warm": {"wall_s": 1, "agents": [dict(agent, **problem)]}}}
+            invalid = dict(doc, diagnostics=not problem, trials=[first, second])
+            workflows.summarize(invalid)
+            self.assertNotIn("median_loop_s", invalid)
+        doc["trials"].append(first)
+        workflows.summarize(doc)
+        self.assertEqual({"current": 2}, doc["median_loop_s"])
+
+    def test_preparation_distinguishes_first_use_from_repeated_work(self):
+        log = "\n".join(f"[INFO] [cacheteria-trace] {module} {goal}: dependency preparation 3 us, lookup inputs {us} us"
+                        for module, goal, us in [("a", "compiler:compile", 100), ("b", "compiler:compile", 5),
+                                                 ("b", "jar:jar", 200)])
+        self.assertEqual({"dependency_us": 6, "inputs_us": 205, "first_goal_inputs_us": 200},
+                         workflows.preparation(log)["b"])
 
     def test_build_picks_the_pom_version_with_stale_jars_present(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(benchmark.subprocess, "run"):

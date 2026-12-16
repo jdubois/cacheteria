@@ -302,12 +302,17 @@ impl Store {
         outputs: &[PathBuf],
         restore_root: &Path,
     ) -> Result<Option<Manifest>> {
-        if let Some(m) = self.get_manifest(key)
-            && m.id == id
-            && m.key == key
-            && m.components.get("location > base") == parts.get("location > base")
-            && (outputs.is_empty() || m.files.iter().all(|f| declared(base, outputs, &f.path)))
-            && self.restore(&m, restore_root)?
+        let start = crate::trace::start();
+        let local = self.get_manifest(key).filter(|m| {
+            m.id == id
+                && m.key == key
+                && m.components.get("location > base") == parts.get("location > base")
+                && (outputs.is_empty() || m.files.iter().all(|f| declared(base, outputs, &f.path)))
+        });
+        crate::trace::finish(start, "manifest");
+        let staged = restore_root != base;
+        if let Some(m) = local
+            && self.restore_to(&m, restore_root, staged)?
         {
             return Ok(Some(m));
         }
@@ -325,7 +330,7 @@ impl Store {
                 return Ok(None);
             }
         };
-        if !self.restore(&m, restore_root)? {
+        if !self.restore_to(&m, restore_root, staged)? {
             return Ok(None);
         }
         if let Err(e) = self.put_manifest(&m) {

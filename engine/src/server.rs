@@ -131,9 +131,11 @@ impl Server {
             expected_key,
             components,
         } = lookup;
+        let start = crate::trace::start();
         let (key, parts) = self
             .hasher
             .key_excluding(&id, &base, &components, &outputs)?;
+        crate::trace::finish(start, "key");
         if expected_key.is_some_and(|expected| expected != key) {
             bail!("test inputs changed during wait");
         }
@@ -360,7 +362,7 @@ impl Server {
     }
 
     pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> Result<()> {
-        let trace = std::env::var_os("CACHETERIA_TRACE").is_some();
+        let trace = *crate::trace::ENABLED;
         let mut timings: BTreeMap<String, (u32, std::time::Duration)> = BTreeMap::new();
         for line in input.lines() {
             let line = line?;

@@ -218,6 +218,9 @@ fn staged_hit_never_writes_to_the_build_tree() {
     let reply = call(&mut server, request.clone());
     assert_eq!(reply["hit"], true);
     assert!(reply.get("execution_ns").is_none());
+    // A second lookup into a populated stage must replace, not truncate, a hardlink.
+    fs::remove_file(stage.path().join(class)).unwrap();
+    fs::hard_link(wt.path().join(class), stage.path().join(class)).unwrap();
     request["timing"] = json!(true);
     assert_eq!(
         call(&mut server, request.clone())["execution_ns"],
@@ -235,6 +238,72 @@ fn staged_hit_never_writes_to_the_build_tree() {
         fs::read_to_string(wt.path().join(class)).unwrap(),
         "from Maven"
     );
+}
+
+#[test]
+fn large_staged_hit_rolls_back_when_a_later_blob_is_missing_or_corrupt() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().into()).unwrap();
+    let mut server = Server::new(store.clone());
+    let request = json!({"op":"lookup_staged", "stage":stage.path(), "base":wt.path(),
+                         "id":"large", "components":[], "outputs":[wt.path().join("out")]});
+    let lookup = call(&mut server, request.clone());
+    let snapshot = call(
+        &mut server,
+        json!({"op":"snapshot","dirs":[wt.path().join("out")]}),
+    );
+    let output = wt.path().join("out");
+    fs::create_dir(&output).unwrap();
+    for i in 0..10 {
+        fs::write(output.join(i.to_string()), vec![i; 1024 * 1024]).unwrap();
+    }
+    call(
+        &mut server,
+        json!({"op":"save","id":"large","key":lookup["key"],
+                             "base":wt.path(),"snapshot":snapshot["snapshot"]}),
+    );
+    let manifest = store.get_manifest(lookup["key"].as_str().unwrap()).unwrap();
+    let last = manifest.files.last().unwrap();
+    let blob = cache
+        .path()
+        .join("cas")
+        .join(&last.hash[..2])
+        .join(format!("{}.zst", last.hash));
+    let compressed = fs::read(&blob).unwrap();
+    fs::remove_file(&blob).unwrap();
+    assert_eq!(call(&mut server, request.clone())["hit"], false);
+    assert!(
+        stage
+            .path()
+            .join("out")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    fs::remove_dir(stage.path().join("out")).unwrap();
+    fs::write(&blob, b"broken").unwrap();
+    assert!(server.handle(&request.to_string())["error"].is_string());
+    assert!(
+        stage
+            .path()
+            .join("out")
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    fs::remove_dir(stage.path().join("out")).unwrap();
+    fs::write(blob, compressed).unwrap();
+    assert_eq!(call(&mut server, request)["files"], 10);
+    for i in 0..10 {
+        assert_eq!(
+            fs::read(stage.path().join("out").join(i.to_string())).unwrap(),
+            vec![i; 1024 * 1024]
+        );
+    }
 }
 
 #[test]

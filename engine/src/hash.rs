@@ -206,10 +206,16 @@ impl Hasher {
                 let store = self.store.as_ref();
                 let shared = self.shared.as_deref();
                 let computed = par_map(&to_hash, |(path, rel, stamp)| {
-                    if classpath_mode && needs_classpath_meta_normalization(rel) {
+                    if classpath_mode
+                        && (rel.ends_with(".class") || needs_classpath_meta_normalization(rel))
+                    {
                         let data = fs::read(path)?;
-                        let norm = normalize_classpath_metadata(rel, &data);
-                        Ok(blake3::hash(&norm).to_hex().to_string())
+                        let bytes = if rel.ends_with(".class") {
+                            std::borrow::Cow::Borrowed(data.as_slice())
+                        } else {
+                            normalize_classpath_metadata(rel, &data)
+                        };
+                        Ok(blake3::hash(&bytes).to_hex().to_string())
                     } else {
                         compute_raw_file_hash(path, stamp, now, store, shared)
                     }
@@ -380,7 +386,10 @@ impl Hasher {
             }
             Err(e) => return Err(e.into()),
         };
-        let stamp = FileStamp::from_meta(&meta);
+        self.archive_with_stamp(path, FileStamp::from_meta(&meta))
+    }
+
+    fn archive_with_stamp(&mut self, path: &Path, stamp: FileStamp) -> Result<ArchiveSummary> {
         if let Some((s, summary)) = self.archive_memo.get(path)
             && *s == stamp
         {
@@ -470,7 +479,15 @@ impl Hasher {
                 let mut resolved = Vec::with_capacity(entries.len());
                 for p in entries {
                     let summary = match fs::metadata(p) {
-                        Ok(meta) if is_archive_meta(p, &meta) => self.archive_summary(p)?,
+                        Ok(meta) if is_archive_meta(p, &meta) => {
+                            self.archive_with_stamp(p, FileStamp::from_meta(&meta))?
+                        }
+                        // Runtime classpaths never consume the javac ABI or processor flag.
+                        Ok(meta) if !compile_only && meta.is_dir() => ArchiveSummary {
+                            full_hex: self.tree_inner(p, true, exclude_dirs)?,
+                            compile_hex: String::new(),
+                            has_javac_ext: false,
+                        },
                         Ok(_) => self.classpath_dir_summary(p, exclude_dirs)?,
                         Err(e) if e.kind() == ErrorKind::NotFound => ArchiveSummary {
                             full_hex: "missing".into(),
@@ -524,7 +541,21 @@ impl Hasher {
         h.update(id.as_bytes());
         let mut tops = BTreeMap::new();
         for c in components {
+            let start = crate::trace::start();
             let (hash, details) = self.component(base, c, exclude_dirs)?;
+            if start.is_some() {
+                crate::trace::finish(
+                    start,
+                    match c {
+                        Component::Classpath { .. } if c.name() == "plugin-classpath" => {
+                            "key_plugin"
+                        }
+                        Component::Classpath { .. } => "key_classpath",
+                        Component::Ordered { .. } | Component::Files { .. } => "key_files",
+                        _ => "key_metadata",
+                    },
+                );
+            }
             for (l, d) in details {
                 parts.insert(format!("{} > {}", c.name(), l), d);
             }
