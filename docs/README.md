@@ -238,15 +238,43 @@ Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
 goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
 XML entry to stop loading the extension entirely.
 
+### Enable it for every project
+
+With **Maven 3.10 or newer, including Maven 4**, run this once to create
+`~/.m2/extensions.xml`. No project or POM is needed. Like `init`, it never
+overwrites an existing file: if the file exists without Cacheteria, it
+prints the element to add.
+
+This enables Cacheteria even in repositories you just cloned. Use it only
+with [trusted projects and cache writers](../SECURITY.md). Builds share
+one store by default. Set `CACHETERIA_DIR` to separate stores for projects
+that must not share cached outputs.
+
+```sh
+cacheteria init --global
+```
+
+The project declaration (`.mvn/extensions.xml`) takes precedence over the
+user file, which takes precedence over `${maven.home}/conf/extensions.xml`.
+The winning version must match the engine. Maven versions before 3.10
+ignore both global files; run `cacheteria init` in each project instead.
+
+Maven 4 lets you override the two global paths with `-Dmaven.user.extensions`
+and `-Dmaven.installation.extensions`. Doctor reads these options from
+`.mvn/maven.config` and `.mvn/jvm.config`. Relative paths start at the
+user's home directory and the Maven installation directory respectively,
+not the project directory. Maven 3.10 uses the default paths.
+
 ## Check your setup
 
 Run `cacheteria doctor` from a Maven project or module. It checks
-the extension declaration and local JAR, the engine path, the shared
+the winning extension declaration and local JAR, the engine path, the shared
 instance for the selected store and Docker availability. It runs
 `mvn --version` outside the project, so the Maven and Java versions are
 those of `mvn` on `PATH`, not necessarily your build. Doctor never runs
-the project wrapper. In a trusted wrapper-only project, check it separately
-with `./mvnw --version`.
+the project wrapper. Without `mvn` on `PATH`, Doctor can verify a project
+declaration but cannot confirm a global-only setup. In a trusted wrapper-only
+project, check the version separately with `./mvnw --version`.
 
 ![Example cacheteria doctor output from BootUI, with temporary paths shortened. The extension, engine, shared instance and Docker checks passed.](images/doctor.svg)
 

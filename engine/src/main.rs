@@ -29,7 +29,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Enable the matching extension in this Maven project without replacing existing files
-    Init,
+    Init {
+        /// Enable it for every project of this user in ~/.m2/extensions.xml (Maven 3.10+)
+        #[arg(long)]
+        global: bool,
+    },
     /// Check Maven, Java, extension setup, the shared instance and Docker without building
     Doctor,
     /// Run the shared instance that Maven builds connect to (foreground, live console output)
@@ -198,7 +202,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let root = cli.dir.clone().unwrap_or_else(default_root);
     match cli.cmd {
-        Cmd::Init => project::init(),
+        Cmd::Init { global } => project::init(global),
         Cmd::Doctor => project::doctor(cli.dir),
         Cmd::Start {
             daemon,

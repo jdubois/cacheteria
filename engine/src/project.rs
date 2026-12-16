@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const GROUP: &str = "com.julien-dubois.cacheteria";
 const ARTIFACT: &str = "cacheteria-maven-extension";
+const USER_EXTENSIONS: &str = ".m2/extensions.xml";
 
 fn extension() -> String {
     format!(
@@ -70,40 +71,57 @@ fn project_root() -> Result<PathBuf> {
     Ok(root.to_owned())
 }
 
-pub fn init() -> Result<()> {
-    let root = project_root()?;
-    ensure!(
-        root == env::current_dir()?,
-        "run cacheteria init at the Maven root: {}",
-        root.display()
-    );
-    let dir = root.join(".mvn");
-    ensure!(
-        !dir.is_symlink(),
-        "refusing to write through a .mvn symlink"
-    );
-    fs::create_dir_all(&dir)?;
-    let path = dir.join("extensions.xml");
+fn configure(path: &Path, label: &str) -> Result<()> {
     let xml = format!("<extensions>\n{}\n</extensions>\n", extension());
-    match fs::File::create_new(&path) {
+    match fs::File::create_new(path) {
         Ok(mut file) => {
             file.write_all(xml.as_bytes())?;
-            println!("Created .mvn/extensions.xml for Cacheteria {VERSION}.");
+            println!("Created {label} for Cacheteria {VERSION}.");
         }
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            let existing = fs::read_to_string(&path)?;
+            let existing = fs::read_to_string(path)?;
             match version(&existing)?.as_deref() {
                 Some(VERSION) => println!("Cacheteria {VERSION} is already configured."),
                 Some(_) => bail!(
-                    "Existing extension version differs. Set its version to {VERSION} in .mvn/extensions.xml. No files changed."
+                    "Existing extension version differs. Set its version to {VERSION} in {label}. No files changed."
                 ),
                 None => bail!(
-                    "Kept .mvn/extensions.xml unchanged. Add this inside <extensions>:\n{}",
+                    "Kept {label} unchanged. Add this inside <extensions>:\n{}",
                     extension()
                 ),
             }
         }
         Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+pub fn init(global: bool) -> Result<()> {
+    if global {
+        let home = env::home_dir().context("cannot locate the home directory")?;
+        let path = home.join(USER_EXTENSIONS);
+        println!(
+            "WARN  All projects share one cache by default. Use Cacheteria only with trusted projects and cache writers (see https://github.com/jdubois/cacheteria/blob/main/SECURITY.md)."
+        );
+        fs::create_dir_all(path.parent().context("invalid user extensions path")?)?;
+        configure(&path, "~/.m2/extensions.xml")?;
+        println!(
+            "Maven 3.10 and newer load this file for every project. For older Maven versions, run cacheteria init in each project instead."
+        );
+    } else {
+        let root = project_root()?;
+        ensure!(
+            root == env::current_dir()?,
+            "run cacheteria init at the Maven root: {}",
+            root.display()
+        );
+        let dir = root.join(".mvn");
+        ensure!(
+            !dir.is_symlink(),
+            "refusing to write through a .mvn symlink"
+        );
+        fs::create_dir_all(&dir)?;
+        configure(&dir.join("extensions.xml"), ".mvn/extensions.xml")?;
     }
     if VERSION.ends_with("-SNAPSHOT") {
         println!(
@@ -168,7 +186,12 @@ fn probe(program: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn maven(project: &Path) -> Result<()> {
+struct MavenInfo {
+    version: (u32, u32),
+    home: Option<PathBuf>,
+}
+
+fn maven(project: &Path) -> Result<Option<MavenInfo>> {
     let mvn = if cfg!(windows) { "mvn.cmd" } else { "mvn" };
     let wrapper = if cfg!(windows) { "mvnw.cmd" } else { "mvnw" };
     let output = match probe(mvn, &["--version"]) {
@@ -180,7 +203,7 @@ fn maven(project: &Path) -> Result<()> {
             println!(
                 "Info  No Maven on PATH. Check the project's Maven and Java versions with ./{wrapper} --version."
             );
-            return Ok(());
+            return Ok(None);
         }
         result => result?,
     };
@@ -189,19 +212,38 @@ fn maven(project: &Path) -> Result<()> {
         .find_map(|l| l.split_once("Apache Maven "))
         .and_then(|(_, tail)| tail.split_whitespace().next())
         .context("unknown Maven version")?;
+    let mut parts = maven.split('.');
+    let major = parts
+        .next()
+        .context("unknown Maven major version")?
+        .parse()?;
+    let minor = parts
+        .next()
+        .context("unknown Maven minor version")?
+        .parse()?;
     let java = output
         .lines()
         .find_map(|l| l.split_once("Java version: "))
         .and_then(|(_, tail)| tail.split(',').next())
         .context("unknown Java version")?;
     println!("Maven {maven} | Java {java} (mvn on PATH)");
-    let major = java
+    let java_major = java
         .split(['.', '-'])
         .next()
         .context("unknown Java version")?
         .parse::<u32>()?;
-    ensure!(major >= 17, "Maven needs Java 17 or newer for Cacheteria");
-    Ok(())
+    ensure!(
+        java_major >= 17,
+        "Maven needs Java 17 or newer for Cacheteria"
+    );
+    let home = output
+        .lines()
+        .find_map(|l| l.strip_prefix("Maven home: "))
+        .map(|home| PathBuf::from(home.trim()));
+    Ok(Some(MavenInfo {
+        version: (major, minor),
+        home,
+    }))
 }
 
 fn repository_override(props: &HashMap<String, String>) -> Result<bool> {
@@ -229,16 +271,90 @@ fn repository_override(props: &HashMap<String, String>) -> Result<bool> {
         .any(|n| n.tag_name().name() == "localRepository"))
 }
 
-fn extension_check(project: &Path, props: &HashMap<String, String>) -> Result<()> {
-    let xml = fs::read_to_string(project.join(".mvn/extensions.xml"))
-        .context("cannot read .mvn/extensions.xml; run cacheteria init for a new setup")?;
-    let actual = version(&xml)?
-        .context("Cacheteria not declared; run cacheteria init for the XML snippet")?;
+struct Declaration {
+    path: PathBuf,
+    version: String,
+}
+
+fn declarations(
+    project: &Path,
+    props: &HashMap<String, String>,
+    maven: Option<&MavenInfo>,
+) -> Result<Vec<Declaration>> {
+    let mut files = vec![project.join(".mvn/extensions.xml")];
+    if let Some(maven) = maven.filter(|m| m.version >= (3, 10)) {
+        // Maven 3.10 uses fixed paths. Maven 4 resolves overrides against each home.
+        let resolve = |home: Option<&Path>, key: &str, default: &str| {
+            let path = match props.get(key) {
+                Some(value) if maven.version.0 >= 4 => Path::new(value),
+                _ => Path::new(default),
+            };
+            if path.is_absolute() {
+                Some(path.to_owned())
+            } else {
+                home.map(|base| base.join(path))
+            }
+        };
+        files.extend(resolve(
+            env::home_dir().as_deref(),
+            "maven.user.extensions",
+            USER_EXTENSIONS,
+        ));
+        files.extend(resolve(
+            maven.home.as_deref(),
+            "maven.installation.extensions",
+            "conf/extensions.xml",
+        ));
+    }
+    let mut found = Vec::new();
+    for path in files {
+        let xml = match fs::read_to_string(&path) {
+            Ok(xml) => xml,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).context(format!("cannot read {}", path.display())),
+        };
+        if let Some(version) = version(&xml).context(format!("{}", path.display()))? {
+            found.push(Declaration { path, version });
+        }
+    }
+    Ok(found)
+}
+
+fn extension_check(
+    project: &Path,
+    props: &HashMap<String, String>,
+    maven: Option<&MavenInfo>,
+) -> Result<()> {
+    let found = declarations(project, props, maven)?;
+    let Some((effective, others)) = found.split_first() else {
+        let Some(maven) = maven else {
+            bail!(
+                "Cacheteria not declared in .mvn/extensions.xml; cannot verify user or installation extensions without the Maven version (requires Maven 3.10 or newer)"
+            );
+        };
+        if maven.version < (3, 10) {
+            bail!(
+                "Maven before 3.10 does not load user-level extensions; run cacheteria init in this project"
+            );
+        }
+        bail!(
+            "Cacheteria not declared in the project, user or installation extensions.xml; run cacheteria init for a new setup"
+        );
+    };
+    let origin = effective.path.display();
     ensure!(
-        actual == VERSION,
-        "extension version differs from engine {VERSION}; check .mvn/extensions.xml"
+        effective.version == VERSION,
+        "extension version differs from engine {VERSION}: {origin} declares Cacheteria {}",
+        effective.version
     );
-    println!("OK  Maven extension {VERSION} declared");
+    println!("OK  Maven extension {VERSION} declared in {origin}");
+    for other in others.iter().filter(|d| d.version != effective.version) {
+        println!(
+            "WARN  {} declares Cacheteria {}; {origin} takes precedence.",
+            other.path.display(),
+            other.version
+        );
+    }
     let repo = props
         .get("maven.repo.local")
         .map(PathBuf::from)
@@ -321,8 +437,15 @@ pub fn doctor(dir: Option<PathBuf>) -> Result<()> {
             println!("ERROR  {name}: {e:#}");
         }
     };
-    check("mvn --version", maven(&project));
-    check("Maven extension", extension_check(&project, &props));
+    let mut maven_info = None;
+    check(
+        "mvn --version",
+        maven(&project).map(|info| maven_info = info),
+    );
+    check(
+        "Maven extension",
+        extension_check(&project, &props, maven_info.as_ref()),
+    );
     let executable = env::current_exe()?.canonicalize()?;
     let bin = props
         .get("cacheteria.bin")
