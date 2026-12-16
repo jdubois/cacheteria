@@ -1,0 +1,49 @@
+name: Finish Cacheteria
+description: Report managed cache reuse and save bounded snapshots from successful trusted writers.
+inputs:
+  max-size:
+    description: Referenced blob budget in MiB (integer).
+    default: "128"
+  max-bytes:
+    description: Maximum uncompressed bytes across the four archived directories.
+    default: "200000000"
+  reports:
+    description: Newline-separated analysis file paths relative to the checkout (last invocation per path).
+    default: target/cacheteria-analysis.json
+outputs:
+  save-status:
+    description: Why upload was skipped, or attempted (see the cache action log for confirmation).
+    value: ${{ steps.report.outputs.status }}
+runs:
+  using: composite
+  steps:
+    - name: Check producer and bound snapshot
+      id: check
+      if: always()
+      shell: bash
+      env:
+        JOB_STATUS: ${{ job.status }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        EVENT_REPOSITORY: ${{ github.event.repository.full_name }}
+        MAX_MIB: ${{ inputs.max-size }}
+        MAX_BYTES: ${{ inputs.max-bytes }}
+      run: bash "$GITHUB_ACTION_PATH/../setup-cacheteria/python.sh" "$GITHUB_ACTION_PATH/finish.py" check
+    - name: Save managed outputs
+      if: success() && job.status == 'success' && steps.check.outputs.save == 'true'
+      id: save
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/cacheteria-managed/tools/store/cas
+          ${{ runner.temp }}/cacheteria-managed/tools/store/ac
+          ${{ runner.temp }}/cacheteria-managed/tools/store/idx
+          ${{ runner.temp }}/cacheteria-managed/tools/store/jar
+        key: ${{ steps.check.outputs.key }}
+    - name: Summarize Cacheteria
+      id: report
+      if: always() && steps.check.outcome == 'success'
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        SAVE_OUTCOME: ${{ steps.save.outcome }}
+      run: bash "$GITHUB_ACTION_PATH/../setup-cacheteria/python.sh" "$GITHUB_ACTION_PATH/finish.py" report

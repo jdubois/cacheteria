@@ -152,6 +152,10 @@ file already exists, it checks the configuration without overwriting it.
 [Doctor](docs/README.md#check-your-setup) checks your setup without running
 a build. If you use the Maven Wrapper, check its version with `./mvnw --version`.
 
+**GitHub Actions:** `init` doesn't install an engine on your runners or
+persist outputs between jobs. See [GitHub Actions setup](docs/github-actions.md)
+for a read-only consumer, a trusted writer and a build summary.
+
 <details>
 <summary>Manual setup for Docker, older releases or an existing extensions.xml</summary>
 

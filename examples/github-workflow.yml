@@ -1,9 +1,6 @@
-# Copy into a consumer repository's .github/workflows/.
-# Add the extension to .mvn/extensions.xml as described in docs/github-actions.md.
-# CACHETERIA_READ_TOKEN must have read access to the private jdubois/cacheteria
-# repository; the consumer's GITHUB_TOKEN normally cannot read a different private repo.
-# This example builds from a pinned source revision on trusted pushes only.
-# Update the pin and extension coordinates together when upgrading.
+# Copy to a consumer's .github/workflows/. Set the repository variable
+# CACHETERIA_ACTION_SHA to a reviewed commit containing BOTH composite actions.
+# For projects already declaring Cacheteria in XML, see docs/github-actions.md.
 name: Build with Cacheteria
 
 on:
@@ -26,20 +23,30 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Require a pinned action revision
+        shell: bash
+        env:
+          REVISION: ${{ vars.CACHETERIA_ACTION_SHA }}
+        run: |
+          if [[ ! "$REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Set CACHETERIA_ACTION_SHA to a reviewed Cacheteria commit."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jdubois/cacheteria
-          ref: b53d5a913f6e5515613a233ad37a28f73b727541
+          ref: ${{ vars.CACHETERIA_ACTION_SHA }}
           path: .cacheteria
-          token: ${{ secrets.CACHETERIA_READ_TOKEN }}
+          sparse-checkout: .github/actions
           persist-credentials: false
-      - uses: ./.cacheteria/.github/actions/setup-cacheteria
+      - id: cacheteria
+        uses: ./.cacheteria/.github/actions/setup-cacheteria
         with:
-          install-extension: "true"
-          # Optional: use an available release instead of building from source.
-          # release: edge
-          # github-token: ${{ secrets.CACHETERIA_READ_TOKEN }}
+          release: v0.1.0
+          activation: direct
+          workload: verify
+          cache-mode: write # Omit in consumers of this writer's snapshot.
+          analyze: "true"
       - run: mvn -B -ntp clean verify
-      - name: Trim cached output blobs before the post-job save
-        shell: bash
-        run: '"$CACHETERIA_BIN" gc --max-size 1G'
+      - uses: ./.cacheteria/.github/actions/finish-cacheteria
+        if: always() && steps.cacheteria.outcome == 'success'

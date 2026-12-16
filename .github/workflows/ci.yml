@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 scripts/release_version.py
-          python3 -m unittest scripts.test_release_version scripts.test_central_bundle
+          python3 -m unittest scripts.test_release_version scripts.test_central_bundle scripts.test_actions
       - name: Lint and smoke-test the installer (macOS and Linux)
         if: runner.os != 'Windows'
         run: |

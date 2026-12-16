@@ -1,9 +1,27 @@
 name: Setup Cacheteria
 description: >
   Build (or download a prebuilt) Cacheteria engine and restore its build cache with actions/cache.
-  The cache is saved automatically at the end of the job (post step of actions/cache).
-  Run `cacheteria gc --max-size <size>` as the last step of your job to keep entries small.
+  Set workload for managed restore and use finish-cacheteria to save and report.
+  Without workload, actions/cache still saves automatically at the end of the job.
 inputs:
+  workload:
+    description: Compatible group of builds (e.g. unit-tests or coverage). Enables managed caching.
+    default: ""
+  cache-mode:
+    description: Managed output cache policy, read (default) or write (trusted default branch only).
+    default: ""
+  activation:
+    description: Managed Maven activation, xml (default), direct (released JAR), or seed (Docker input only).
+    default: ""
+  seed-jdk:
+    description: Builder distribution and major for seed mode, e.g. temurin-21.
+    default: ""
+  checksums:
+    description: Optional independent SHA256SUMS lines for every downloaded release asset.
+    default: ""
+  analyze:
+    description: Opt in to Maven analysis for the managed finish summary.
+    default: "false"
   cache-dir:
     description: Directory holding the cacheteria store (default $RUNNER_TEMP/cacheteria).
     default: ""
@@ -33,10 +51,43 @@ inputs:
 outputs:
   cache-hit:
     description: Whether an exact cache entry was restored.
-    value: ${{ steps.cache.outputs.cache-hit }}
+    value: ${{ steps.managed.outputs.cache-hit || steps.cache.outputs.cache-hit }}
+  cache-key:
+    description: Managed primary archive key.
+    value: ${{ steps.prepare.outputs.key }}
+  matched-key:
+    description: Managed archive key actually restored, including fallback matches.
+    value: ${{ steps.managed.outputs.cache-matched-key }}
+  restore-status:
+    description: Managed archive result (exact, fallback, miss).
+    value: ${{ steps.restored.outputs.status }}
+  cache-mode:
+    description: Effective managed cache policy after the trust check.
+    value: ${{ steps.prepare.outputs.mode }}
+  cache-dir:
+    description: Output store path.
+    value: ${{ steps.setup.outputs.dir }}
+  tools-dir:
+    description: Tools directory; in seed mode mount this as the build-only context.
+    value: ${{ steps.setup.outputs.tools }}
 runs:
   using: composite
   steps:
+    - name: Validate managed setup
+      if: inputs.workload != '' || inputs.cache-mode != '' || inputs.activation != '' || inputs.seed-jdk != '' || inputs.checksums != '' || inputs.analyze != 'false'
+      shell: bash
+      env:
+        WORKLOAD: ${{ inputs.workload }}
+        MODE: ${{ inputs.cache-mode }}
+        ACTIVATION: ${{ inputs.activation }}
+        SEED_JDK: ${{ inputs.seed-jdk }}
+        ANALYZE: ${{ inputs.analyze }}
+        PREFIX: ${{ inputs.key-prefix }}
+        CUSTOM_DIR: ${{ inputs.cache-dir }}
+        INSTALL_EXTENSION: ${{ inputs.install-extension }}
+        RELEASE: ${{ inputs.release }}
+        CHECKSUMS: ${{ inputs.checksums }}
+      run: bash "$GITHUB_ACTION_PATH/python.sh" "$GITHUB_ACTION_PATH/managed.py" init
     - name: Locate Cacheteria tools and store
       id: setup
       shell: bash
@@ -44,18 +95,29 @@ runs:
         SRC: ${{ inputs.engine-path }}
         DIR: ${{ inputs.cache-dir }}
         EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
-        CACHE_TOOLS: ${{ inputs.cache-tools == 'true' && runner.environment == 'github-hosted' }}
+        CACHE_TOOLS: ${{ inputs.cache-tools == 'true' && runner.environment == 'github-hosted' && inputs.workload == '' }}
         INSTALL_EXTENSION: ${{ inputs.install-extension }}
         RELEASE: ${{ inputs.release }}
+        WORKLOAD: ${{ inputs.workload }}
+        ACTIVATION: ${{ inputs.activation }}
       run: |
         set -euo pipefail
         ROOT=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
         DIR=${DIR:-$RUNNER_TEMP/cacheteria}
         TOOLS=$RUNNER_TEMP/cacheteria-tools
-        echo "CACHETERIA_BIN=$TOOLS/cacheteria$EXE" >> "$GITHUB_ENV"
-        echo "CACHETERIA_DIR=$DIR" >> "$GITHUB_ENV"
-        echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-        echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+        if [[ -n "$WORKLOAD" ]]; then
+          TOOLS=$RUNNER_TEMP/cacheteria-managed/tools
+          DIR=$TOOLS/store
+        fi
+        if [[ "$ACTIVATION" != seed ]]; then
+          echo "CACHETERIA_BIN=$TOOLS/cacheteria$EXE" >> "$GITHUB_ENV"
+          echo "CACHETERIA_DIR=$DIR" >> "$GITHUB_ENV"
+        fi
+        {
+          echo "bin=$TOOLS/cacheteria$EXE"
+          echo "dir=$DIR"
+          echo "tools=$TOOLS"
+        } >> "$GITHUB_OUTPUT"
         # A custom or edited source tree must never consume or populate a clean build's key.
         if [[ -n "$RELEASE" && -n "$SRC" ]]; then
           echo "::error::Set either release or engine-path, not both."
@@ -89,6 +151,9 @@ runs:
         TAG: ${{ inputs.release }}
         TOOLS: ${{ steps.setup.outputs.tools }}
         INSTALL_EXTENSION: ${{ inputs.install-extension }}
+        ACTIVATION: ${{ inputs.activation }}
+        CHECKSUMS: ${{ inputs.checksums }}
+        BIN: ${{ steps.setup.outputs.bin }}
       run: |
         set -euo pipefail
         case "$RUNNER_OS-$RUNNER_ARCH" in
@@ -102,6 +167,8 @@ runs:
         assets=("$asset")
         if [[ "$INSTALL_EXTENSION" == true ]]; then
           assets+=(cacheteria-maven-extension.jar cacheteria-maven-extension.pom)
+        elif [[ "$ACTIVATION" == direct || "$ACTIVATION" == seed ]]; then
+          assets+=(cacheteria-maven-extension.jar)
         fi
         DL=$(mktemp -d "$RUNNER_TEMP/cacheteria-release.XXXXXX")
         patterns=()
@@ -119,15 +186,25 @@ runs:
             echo "::error::Checksum mismatch for $a in $REPO@$TAG."
             exit 1
           fi
+          if [[ -n "$CHECKSUMS" ]]; then
+            pin=$(awk -v f="$a" '$2 == f || $2 == "*" f { print $1 }' <<< "$CHECKSUMS")
+            if [[ "$actual" != "$pin" ]]; then
+              echo "::error::Missing or incorrect pinned checksum for $a."
+              exit 1
+            fi
+          fi
         done
         mkdir -p "$TOOLS"
-        cp "$DL/$asset" "$CACHETERIA_BIN"
-        chmod +x "$CACHETERIA_BIN"
-        if [[ "$INSTALL_EXTENSION" == true ]]; then
+        cp "$DL/$asset" "$BIN"
+        chmod +x "$BIN"
+        if [[ -f "$DL/cacheteria-maven-extension.jar" ]]; then
           cp "$DL/cacheteria-maven-extension.jar" "$TOOLS/extension.jar"
+        fi
+        if [[ "$INSTALL_EXTENSION" == true ]]; then
           cp "$DL/cacheteria-maven-extension.pom" "$TOOLS/extension.pom"
         fi
-        echo "Using Cacheteria $TAG ($(cat "$DL/COMMIT")) from $REPO: $("$CACHETERIA_BIN" --version)"
+        version=$("$BIN" --version)
+        echo "Using Cacheteria $TAG ($(cat "$DL/COMMIT")) from $REPO: $version"
     - name: Build Cacheteria engine on tool cache miss
       if: inputs.release == '' && steps.tools.outputs.cache-hit != 'true'
       shell: bash
@@ -168,10 +245,36 @@ runs:
           [[ ${#jars[@]} == 1 ]]
           cp "${jars[0]}" "$TOOLS/extension.jar"
         fi
-    # Each run gets an immutable snapshot; restore the latest compatible branch snapshot first.
-    # Only archive the build-output store (`cas`, `ac`, `idx`), never ephemeral worktree overlays.
+    - name: Select compatible Cacheteria outputs
+      id: prepare
+      if: inputs.workload != ''
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        EVENT_REPOSITORY: ${{ github.event.repository.full_name }}
+      run: bash "$GITHUB_ACTION_PATH/python.sh" "$GITHUB_ACTION_PATH/managed.py" prepare
+    - name: Restore managed outputs
+      id: managed
+      if: inputs.workload != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.setup.outputs.dir }}/cas
+          ${{ steps.setup.outputs.dir }}/ac
+          ${{ steps.setup.outputs.dir }}/idx
+          ${{ steps.setup.outputs.dir }}/jar
+        key: ${{ steps.prepare.outputs.key }}
+        restore-keys: ${{ steps.prepare.outputs.prefix }}
+    - name: Record managed restore
+      id: restored
+      if: inputs.workload != ''
+      shell: bash
+      env:
+        MATCHED_KEY: ${{ steps.managed.outputs.cache-matched-key }}
+      run: bash "$GITHUB_ACTION_PATH/python.sh" "$GITHUB_ACTION_PATH/managed.py" restored
     - name: Restore Cacheteria store
       id: cache
+      if: inputs.workload == ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
