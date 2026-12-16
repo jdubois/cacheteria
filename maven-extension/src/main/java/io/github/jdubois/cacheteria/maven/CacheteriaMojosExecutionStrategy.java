@@ -216,10 +216,14 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> outputResources = rule.outputResources(m, session, p);
             List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
             // Maven can leave the descriptor's artifact list empty until the first execution.
+            long prepared = TRACE ? System.nanoTime() : 0;
             plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
+            long realm = TRACE ? System.nanoTime() : 0;
             List<File> pluginCp = rule.pluginClasspath(m);
+            long artifacts = TRACE ? System.nanoTime() : 0;
             List<File> cp = rule.classpath(m, session, p);
             boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
+            long classpath = TRACE ? System.nanoTime() : 0;
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v3"));
@@ -271,7 +275,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (rule.hasModuleInfo(sources)) {
                 components.append(',').append(text("project-version", String.valueOf(p.getVersion())));
             }
+            long configStart = TRACE ? System.nanoTime() : 0;
             components.append(',').append(text("config", ConfigNormalizer.normalize(m, session, p, client)));
+            long configEnd = TRACE ? System.nanoTime() : 0;
             if (rule.isCheck()) {
                 components.append(',').append(text("verification", Verification.metadata(rule, m, session, p, client)));
                 if (!outs.isEmpty()) {
@@ -344,11 +350,21 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     + ",\"components\":"
                     + components;
             if (TRACE) {
+                long ready = System.nanoTime();
                 LOG.info(
                         "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
                         label,
                         (resolved - start) / 1000,
-                        (System.nanoTime() - resolved) / 1000);
+                        (ready - resolved) / 1000);
+                LOG.info(
+                        "[cacheteria-trace] plugin {} prepare_us={} realm_us={} artifacts_us={} classpath_us={} config_us={} request_us={}",
+                        plugin,
+                        (prepared - resolved) / 1000,
+                        (realm - prepared) / 1000,
+                        (artifacts - realm) / 1000,
+                        (classpath - artifacts) / 1000,
+                        (configEnd - configStart) / 1000,
+                        (ready - configEnd + configStart - classpath) / 1000);
             }
             try (RestoreStage stage = new RestoreStage()) {
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");

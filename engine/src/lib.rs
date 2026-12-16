@@ -8,3 +8,4 @@ mod remote;
 pub mod server;
 pub mod sha;
 pub mod store;
+mod trace;

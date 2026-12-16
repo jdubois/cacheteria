@@ -126,17 +126,27 @@ pub fn par_map_init<T: Sync, S, R: Send>(
     init: impl Fn() -> Result<S> + Sync,
     f: impl Fn(&mut S, &T) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .min(8);
-    if items.len() < 16 || threads == 1 {
+        .min(8)
+        .min(items.len() / 2);
+    if items.len() < 8 || threads == 1 {
         let mut state = init()?;
         return items.iter().map(|item| f(&mut state, item)).collect();
     }
     let init = &init;
     let f = &f;
     std::thread::scope(|s| {
+        if *crate::trace::ENABLED {
+            eprintln!(
+                "[cacheteria-trace] batch items={} workers={threads}",
+                items.len()
+            );
+        }
         let handles: Vec<_> = items
             .chunks(items.len().div_ceil(threads))
             .map(|chunk| {
@@ -377,6 +387,7 @@ impl Store {
         &self,
         f: &FileEntry,
         decompressor: &mut zstd::bulk::Decompressor<'_>,
+        decode_ns: &AtomicU64,
     ) -> Result<Option<Vec<u8>>> {
         let blob = self.blob_path(&f.hash, Encoding::Zstd)?;
         let compressed = match fs::read(&blob) {
@@ -384,6 +395,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        let start = crate::trace::start();
         let data = match decompressor.decompress(&compressed, f.size as usize) {
             Ok(data) => data,
             Err(e) => {
@@ -391,6 +403,9 @@ impl Store {
                 bail!("corrupt compressed cache blob {} removed: {e}", f.hash);
             }
         };
+        if let Some(start) = start {
+            decode_ns.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        }
         if blake3::hash(&data).to_hex().as_str() != f.hash {
             fs::remove_file(&blob).ok();
             bail!("corrupt cache blob {} removed", f.hash);
@@ -416,6 +431,12 @@ impl Store {
 
     /// Restore all files of a manifest under `base`. Returns false if any blob is missing.
     pub fn restore(&self, m: &Manifest, base: &Path) -> Result<bool> {
+        self.restore_to(m, base, false)
+    }
+
+    pub(crate) fn restore_to(&self, m: &Manifest, base: &Path, staged: bool) -> Result<bool> {
+        let start = crate::trace::start();
+        let decode_ns = AtomicU64::new(0);
         for f in &m.files {
             validate_rel_path(&f.path)?;
         }
@@ -441,11 +462,17 @@ impl Store {
         let prefetch = zstd_entries
             .iter()
             .try_fold(PREFETCH_LIMIT, |remaining, f| remaining.checked_sub(f.size));
-        let data = if prefetch.is_some() {
+        // A private local stage is disposable until Maven receives a complete hit.
+        // Keep preflight for live outputs, reused stages and possible remote retries.
+        let fresh = staged && fs::read_dir(base)?.next().is_none();
+        let stream = fresh && self.remote.is_none() && prefetch.is_none();
+        let data = if stream {
+            None
+        } else if prefetch.is_some() {
             let blobs = par_map_init(
                 &zstd_entries,
                 || Ok(zstd::bulk::Decompressor::new()?),
-                |dec, f| self.read_blob(f, dec),
+                |dec, f| self.read_blob(f, dec, &decode_ns),
             )?;
             let Some(blobs) = blobs.into_iter().collect::<Option<Vec<_>>>() else {
                 return Ok(false);
@@ -457,7 +484,7 @@ impl Store {
             let checks = par_map_init(
                 &zstd_entries,
                 || Ok(zstd::bulk::Decompressor::new()?),
-                |dec, f| Ok(self.read_blob(f, dec)?.is_some()),
+                |dec, f| Ok(self.read_blob(f, dec, &decode_ns)?.is_some()),
             )?;
             if checks.into_iter().any(|present| !present) {
                 return Ok(false);
@@ -465,10 +492,12 @@ impl Store {
             None
         };
 
+        crate::trace::finish(start, "verify");
+        let start = crate::trace::start();
         let pre_existing: Vec<bool> = m
             .files
             .iter()
-            .map(|f| base.join(&f.path).exists())
+            .map(|f| !fresh && base.join(&f.path).exists())
             .collect();
         let parents: HashSet<PathBuf> = m
             .files
@@ -488,11 +517,24 @@ impl Store {
         for p in parents {
             fs::create_dir_all(p)?;
         }
+        crate::trace::finish(start, "directories");
+        let start = crate::trace::start();
+        let rereads = if data.is_some() || stream {
+            0
+        } else {
+            zstd_entries.len()
+        };
 
-        // Write/clone to a sibling temp file and rename atomically so existing hardlinks
-        // (e.g. Resolver >= 2.0.25 `aether.installer.hardLink`) are never truncated in place.
         let write = |f: &FileEntry, data: &[u8]| -> Result<()> {
             let dest = base.join(&f.path);
+            // Maven publishes a private stage only after a complete, validated hit.
+            // Exclusive creation never truncates an existing file or follows a final symlink.
+            if fresh {
+                let mut file = fs::File::create_new(&dest)?;
+                file.write_all(data)?;
+                return apply_perms(&dest, f.executable);
+            }
+            // Direct restores and reused stages must atomically replace existing hardlinks.
             let tmp = sibling_tmp(&dest);
             let res = (|| -> Result<()> {
                 fs::write(&tmp, data)?;
@@ -507,27 +549,31 @@ impl Store {
         };
         let zstd_res = if let Some(blobs) = data {
             let files: Vec<_> = zstd_entries.into_iter().zip(blobs).collect();
-            par_map(&files, |(f, blob)| write(f, blob)).map(|_| ())
+            par_map(&files, |(f, blob)| write(f, blob)).map(|_| true)
         } else {
             par_map_init(
                 &zstd_entries,
                 || Ok(zstd::bulk::Decompressor::new()?),
                 |dec, f| {
-                    let blob = self
-                        .read_blob(f, dec)?
-                        .context("blob disappeared during restore")?;
-                    write(f, &blob)
+                    let Some(blob) = self.read_blob(f, dec, &decode_ns)? else {
+                        if stream {
+                            return Ok(false);
+                        }
+                        bail!("blob disappeared during restore");
+                    };
+                    write(f, &blob)?;
+                    Ok(true)
                 },
             )
-            .map(|_| ())
+            .map(|written| written.into_iter().all(|present| present))
         };
-        if let Err(e) = zstd_res {
+        if !matches!(zstd_res, Ok(true)) {
             for (f, existed) in m.files.iter().zip(&pre_existing) {
                 if !existed {
                     fs::remove_file(base.join(&f.path)).ok();
                 }
             }
-            return Err(e);
+            return zstd_res;
         }
 
         let raw_pairs: Vec<(&FileEntry, PathBuf)> = raw_entries
@@ -555,6 +601,15 @@ impl Store {
                 }
             }
             return Err(e);
+        }
+        crate::trace::finish(start, "write");
+        if start.is_some() {
+            eprintln!(
+                "[cacheteria-trace] restore files={} bytes={} rereads={rereads} decode_worker_us={}",
+                m.files.len(),
+                m.files.iter().map(|f| f.size).sum::<u64>(),
+                decode_ns.into_inner() / 1000
+            );
         }
         Ok(true)
     }
