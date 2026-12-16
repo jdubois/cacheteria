@@ -151,8 +151,9 @@ cacheteria doctor
 file already exists, it checks the configuration without overwriting it.
 [Doctor](docs/README.md#check-your-setup) checks your setup without running
 a build. If you use the Maven Wrapper, check its version with `./mvnw --version`.
-On Maven 3.10 or later, `cacheteria init --global` enables it for every project instead; see
-[Enable it for every project](docs/README.md#enable-it-for-every-project-maven-310-or-later).
+
+With Maven 3.10 or newer (including Maven 4), use `cacheteria init --global`
+to [enable it for every project](docs/README.md#enable-it-for-every-project) instead.
 
 <details>
 <summary>Manual setup for Docker, older releases or an existing extensions.xml</summary>

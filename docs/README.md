@@ -238,47 +238,38 @@ Use `-Dcacheteria.repo=false` to keep Maven's usual repository while caching
 goals. Use `-Dcacheteria.enabled=false` to turn both features off. Remove the
 XML entry to stop loading the extension entirely.
 
-### Enable it for every project (Maven 3.10 or later)
+### Enable it for every project
 
-Maven 3.10 and 4 also load core extensions from `~/.m2/extensions.xml` (user)
-and `${maven.home}/conf/extensions.xml` (installation). The precedence is
-project, then user, then installation. Run `cacheteria init --global` once to
-create the user file, with no project or POM needed. Like `init`, it never
-overwrites an existing file: if the file exists without Cacheteria, it prints
-the element to add.
+With **Maven 3.10 or newer, including Maven 4**, run this once to create
+`~/.m2/extensions.xml`. No project or POM is needed. Like `init`, it never
+overwrites an existing file: if the file exists without Cacheteria, it
+prints the element to add.
 
 ```sh
 cacheteria init --global
 ```
 
-Maven 3.9 and older ignore both files, so builds there run without
-Cacheteria. Keep `.mvn/extensions.xml` for those projects, or for a project
-that must pin another version: when the project and user versions differ, the
-project wins. Every entry still needs the engine and the extension to share one
-version. On Maven 4, `maven.user.extensions` and `maven.installation.extensions`
-replace the default files. A relative value resolves against the user home or
-the Maven installation directory. Maven 3.10 ignores those properties. Doctor
-reports where the winning declaration is, and fails when your Maven would not
-load it. When it cannot run `mvn` (for example in a wrapper-only project), it
-checks only the project file, because it cannot tell whether your Maven loads
-user-level extensions.
+The project declaration (`.mvn/extensions.xml`) takes precedence over the
+user file, which takes precedence over `${maven.home}/conf/extensions.xml`.
+The winning version must match the engine. Maven versions before 3.10
+ignore both global files; run `cacheteria init` in each project instead.
 
-A global entry applies to every Maven build you run, including repositories you
-have just cloned. Cacheteria is for [trusted projects and cache
-writers](../SECURITY.md), and builds share one store unless you set
-`CACHETERIA_DIR`. Use the global file only on a machine where every project is
-trusted, or give each trust boundary its own store.
+Maven 4 lets you override the two global paths with `-Dmaven.user.extensions`
+and `-Dmaven.installation.extensions`. Doctor reads these options from
+`.mvn/maven.config` and `.mvn/jvm.config`. Relative paths start at the
+user's home directory and the Maven installation directory respectively,
+not the project directory. Maven 3.10 uses the default paths.
 
 ## Check your setup
 
 Run `cacheteria doctor` from a Maven project or module. It checks
-the extension declaration (in the project and, on Maven 3.10 or later, the user and
-installation files) and local JAR, the engine path, the shared
+the winning extension declaration and local JAR, the engine path, the shared
 instance for the selected store and Docker availability. It runs
 `mvn --version` outside the project, so the Maven and Java versions are
 those of `mvn` on `PATH`, not necessarily your build. Doctor never runs
-the project wrapper. In a trusted wrapper-only project, check it separately
-with `./mvnw --version`.
+the project wrapper. Without `mvn` on `PATH`, Doctor can verify a project
+declaration but cannot confirm a global-only setup. In a trusted wrapper-only
+project, check the version separately with `./mvnw --version`.
 
 ![Example cacheteria doctor output from BootUI, with temporary paths shortened. The extension, engine, shared instance and Docker checks passed.](images/doctor.svg)
 

@@ -30,7 +30,7 @@ struct Cli {
 enum Cmd {
     /// Enable the matching extension in this Maven project without replacing existing files
     Init {
-        /// Enable it for every project of this user in ~/.m2/extensions.xml (Maven 3.10 or later)
+        /// Enable it for every project of this user in ~/.m2/extensions.xml (Maven 3.10+)
         #[arg(long)]
         global: bool,
     },
