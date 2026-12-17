@@ -5,12 +5,10 @@ Deterministic performance & correctness benchmark harness for Cacheteria.
 Supports:
   - Offline synthetic 8-module reactor (`--suite synthetic`) for A/B checks.
   - Pinned real-world OSS GitHub corpus (`--suite oss` or `--suite all`):
-      * jhy/jsoup          (single-module, Java 11 multi-release overlay, 2,648 tests)
-      * alibaba/druid      (monolithic SQL AST module, ~6,000 output files)
       * OpenFeign/feign    (multi-module reactor, human edits, N=1..6 AI worktrees, CI sim)
-      * chinabugotech/hutool (-T 4 parallel reactor with volatile Build-Timestamp manifest)
-      * Opt-in: jdubois/boot-ui and spring-projects/spring-petclinic (relocation and edits)
-      * Opt-in: jhipster/jhipster-sample-app (backend compilation and generated sources)
+      * jhipster/jhipster-sample-app (backend tests, packaging, generated sources and edits)
+      * apache/maven (full reactor) and jdubois/boot-ui (CLI, relocation and edits)
+      * Extended: Spring Petclinic, Spring Data JPA, Quarkus ArC and Apache Camel core
   - SHA-256 output parity verification against uncached builds on every audited project.
   - Structured JSON baseline capture (`--save-baseline`) and delta reporting (`--compare`).
   - Back-to-back git-ref A/B benchmarking (`--ab <base-ref> [candidate-ref]`).
@@ -45,53 +43,37 @@ except ImportError:  # pragma: no cover (Windows)
     resource = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+JDK_25_PROJECTS = ("feign", "boot-ui", "petclinic", "jhipster")
+DEFAULT_OSS = ("jhipster", "feign", "maven", "boot-ui")
+EXTENDED_OSS = ("petclinic", "spring-data-jpa", "quarkus", "camel")
 
 PINNED_OSS = {
-    "jsoup": {
-        "repo": "https://github.com/jhy/jsoup.git",
-        "sha": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
-        "category": "single-module",
-        "args": [
-            "clean",
-            "package",
-            "-Dgpg.skip=true",
-            "-Djapicmp.skip=true",
-            "-Dmaven.javadoc.skip=true",
-        ],
-    },
-    "druid-core": {
-        "repo": "https://github.com/alibaba/druid.git",
-        "sha": "fa8dc9912637a2f729eef9f55356621fec18d40e",
-        "category": "monolith",
-        "args": [
-            "-pl",
-            "core",
-            "clean",
-            "package",
-            "-Dtest=WallSelectWhereTest,WallSelectLimitTest",
-            "-Dmaven.javadoc.skip=true",
-            "-Drat.skip=true",
-            "-Dcheckstyle.skip=true",
-            "-Dgpg.skip=true",
-        ],
-    },
-    "hutool-t4": {
-        "repo": "https://github.com/chinabugotech/hutool.git",
-        "sha": "87ec11862baae72914df703e25939eb44a8a843c",
+    "maven": {
+        "repo": "https://github.com/apache/maven.git",
+        "sha": "3e54c93a704957b63ee3494413a2b544fd3d825b",
         "category": "multi-module",
-        "args": [
-            "-T",
-            "4",
-            "-pl",
-            "hutool-core,hutool-crypto,hutool-json,hutool-http",
-            "-am",
-            "clean",
-            "package",
-            "-Dtest=CollUtilTest,StrUtilTest,SymmetricTest,JSONUtilTest",
-            "-Dsurefire.failIfNoSpecifiedTests=false",
-            "-Dmaven.javadoc.skip=true",
-            "-Dgpg.skip=true",
-        ],
+        "args": ["clean", "test"],
+    },
+    "spring-data-jpa": {
+        "repo": "https://github.com/spring-projects/spring-data-jpa.git",
+        "sha": "522fd16ee59ce45cc59a860ff8310e5be964c8fb",
+        "category": "multi-module",
+        "args": ["-pl", "spring-data-jpa", "-am", "clean", "test"],
+    },
+    "quarkus": {
+        "repo": "https://github.com/quarkusio/quarkus.git",
+        "sha": "d1a1739f3d14035670c1dcd294caeab0d153d79b",
+        "category": "multi-module",
+        # The separate ArC tests module writes nondeterministic bytecode into test-classes.
+        "args": ["-f", "independent-projects/arc/pom.xml", "-pl", "runtime,processor", "-am", "clean", "test"],
+    },
+    "camel": {
+        "repo": "https://github.com/apache/camel.git",
+        "sha": "4936ada737a7f905eb63438d1ef22e88a7d2e81f",
+        "category": "multi-module",
+        # Parallel JUnit classes can move cases between Surefire XML files on identical builds.
+        "args": ["-f", "core/pom.xml", "-pl", "camel-util,camel-api,camel-support", "-am",
+                 "-Dcamel.surefire.parallel=false", "clean", "test"],
     },
     "feign": {
         "repo": "https://github.com/OpenFeign/feign.git",
@@ -130,7 +112,9 @@ PINNED_OSS = {
         "repo": "https://github.com/jhipster/jhipster-sample-app.git",
         "sha": "cd6f935f6733d51b7051d1f50d418263ebc0dcd2",
         "category": "single-module",
-        "args": ["-P-webapp", "clean", "test-compile"],
+        "args": ["-P-webapp", "clean", "package"],
+        "edit": ("src/main/java/io/github/jhipster/sample/domain/User.java",
+                 "authorities = new HashSet<>()", "authorities = new HashSet<>({size})", 4),
     },
 }
 
@@ -918,7 +902,7 @@ def ensure_pinned_clone(name: str, spec: dict[str, Any], cache_dir: Path, host_j
     )
 
     jdk_override: str | None = None
-    if name in ("feign", "boot-ui", "petclinic", "jhipster"):
+    if name in JDK_25_PROJECTS:
         jdk25, maj25 = detect_jdk(25)
         if jdk25 and maj25 >= 24:
             jdk_override = jdk25
@@ -929,9 +913,27 @@ def ensure_pinned_clone(name: str, spec: dict[str, Any], cache_dir: Path, host_j
     return dest, jdk_override
 
 
+def prepare_oss_checkout(repo: Path, project: str) -> None:
+    if project in ("spring-data-jpa", "quarkus"):
+        # Exclude upstream build scans and competing caches from every arm.
+        (repo / ".mvn/extensions.xml").unlink()
+
+
+def oss_reference(repo: Path, *, generated: bool) -> dict[str, str]:
+    outputs = fingerprint_outputs(repo, generated=generated)
+    if not any(k.startswith("surefire:") for k in outputs):
+        raise RuntimeError(f"No Surefire reports in {repo} control")
+    if generated:
+        if not any(k.startswith("generated:") for k in outputs):
+            raise RuntimeError("JHipster control produced no annotation processor outputs")
+        if not any(k.startswith("jar:") for k in outputs):
+            raise RuntimeError("JHipster control produced no backend JAR")
+    return outputs
+
+
 def run_relocated_edits(
     runner: Runner, repo: Path, spec: dict[str, Any], store: Path, jdk: str | None,
-    trials: int, expected: dict[str, str],
+    trials: int, expected: dict[str, str], *, generated: bool,
 ) -> dict[str, Any]:
     relative, before, after, initial_size = spec["edit"]
     relocated, edits = [], []
@@ -940,17 +942,17 @@ def run_relocated_edits(
             wt = Path(tmp) / f"checkout-{trial}"
             subprocess.run(["git", "worktree", "add", "-q", "--detach", str(wt), spec["sha"]], cwd=repo, check=True)
             try:
-                relocated.append(runner.run_mvn(wt, spec["args"], store, jdk=jdk, expected=expected))
+                relocated.append(runner.run_mvn(wt, spec["args"], store, jdk=jdk, expected=expected, generated=generated))
                 path = wt / relative
                 src = path.read_text()
                 if src.count(before) != 1:
                     raise RuntimeError(f"Expected a unique edit target in {relative}")
                 path.write_text(src.replace(before, after.format(size=initial_size + trial)))
                 runner.run_mvn(wt, spec["args"], store, jdk=jdk, enabled=False)
-                edited = fingerprint_outputs(wt)
+                edited = oss_reference(wt, generated=generated)
                 if not any(k.startswith("class:") and expected.get(k) != v for k, v in edited.items()):
                     raise RuntimeError(f"Edit did not change bytecode in {relative}")
-                edits.append(runner.run_mvn(wt, spec["args"], store, jdk=jdk, expected=edited))
+                edits.append(runner.run_mvn(wt, spec["args"], store, jdk=jdk, expected=edited, generated=generated))
             finally:
                 subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=repo, check=True)
     return {"relocated": runner.median_results(relocated), "leaf_edit": runner.median_results(edits)}
@@ -964,12 +966,11 @@ def run_oss_suite(runner: Runner, selected: list[str], cache_dir: Path, trials: 
         args = list(spec["args"])
         store = Path(tempfile.mkdtemp(prefix=f"cb-{name[:6]}-", dir=short_tmp_root()))
         try:
+            prepare_oss_checkout(repo_dir, name)
             print(f"[oss:{name}] Warming ~/.m2 and running {trials} trial(s) ...", flush=True)
             _ = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=False)
             generated = name == "jhipster"
-            fp_unc = fingerprint_outputs(repo_dir, generated=generated)
-            if generated and not any(k.startswith("generated:") for k in fp_unc):
-                raise RuntimeError("JHipster control produced no annotation processor outputs")
+            fp_unc = oss_reference(repo_dir, generated=generated)
             shutil.rmtree(store)
             store.mkdir()
 
@@ -1008,21 +1009,8 @@ def run_oss_suite(runner: Runner, selected: list[str], cache_dir: Path, trials: 
                 warm_daemon = runner.run_median(trials, unchanged)
 
                 if "edit" in spec:
-                    extra = run_relocated_edits(runner, repo_dir, spec, store, jdk, trials, fp_unc)
-
-                if name == "jsoup":
-                    jf = repo_dir / "src/main/java/org/jsoup/Jsoup.java"
-                    orig_j = jf.read_text()
-                    jf.write_text(orig_j + "\n// audit comment\n")
-                    extra["comment_edit"] = runner.run_edit(repo_dir, args, store, jdk=jdk)
-                    jf.write_text(orig_j)
-
-                    tf = repo_dir / "src/test/java/org/jsoup/JsoupTest.java"
-                    orig_t = tf.read_text()
-                    rb = orig_t.rfind("}")
-                    tf.write_text(orig_t[:rb] + "\n  static final int AUDIT_T = 1;\n" + orig_t[rb:])
-                    extra["test_edit"] = runner.run_edit(repo_dir, args, store, jdk=jdk)
-                    tf.write_text(orig_t)
+                    extra.update(run_relocated_edits(runner, repo_dir, spec, store, jdk, trials, fp_unc,
+                                                     generated=generated))
 
                 if name == "feign":
                     cj = repo_dir / "core/src/main/java/feign/Feign.java"
@@ -1286,19 +1274,28 @@ def run_single_checkout(checkout: Path, args: argparse.Namespace, mvn_bin: str, 
     if args.suite in ("synthetic", "all"):
         doc["synthetic"] = run_synthetic_suite(runner, args.trials)
     if args.suite in ("oss", "all"):
-        selected = [p.strip() for p in args.projects.split(",") if p.strip()]
-        unknown = [p for p in selected if p not in PINNED_OSS]
-        if unknown:
-            raise ValueError(f"Unknown --projects {unknown}; choose from {list(PINNED_OSS)}")
-        doc["oss"] = run_oss_suite(runner, selected, Path(args.cache_repos_dir), args.trials, jdk_major)
+        doc["oss"] = run_oss_suite(runner, args.projects, Path(args.cache_repos_dir), args.trials, jdk_major)
     return doc
+
+
+def select_projects(value: str) -> list[str]:
+    if value == "extended":
+        return list(EXTENDED_OSS)
+    if value == "all":
+        return list(DEFAULT_OSS + EXTENDED_OSS)
+    selected = [p.strip() for p in value.split(",") if p.strip()]
+    if not selected or any(p not in PINNED_OSS for p in selected):
+        raise argparse.ArgumentTypeError(f"Choose 'extended', 'all' or projects from {', '.join(PINNED_OSS)}")
+    return selected
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run reproducible Cacheteria performance & parity benchmarks.")
-    ap.add_argument("--suite", choices=["synthetic", "oss", "all"], default="synthetic", help="Benchmark suite to run (default: synthetic; use 'all' for full OSS audit)")
-    ap.add_argument("--projects", default="jsoup,druid-core,hutool-t4,feign",
-                    help="Comma-separated OSS projects for oss/all; boot-ui, petclinic and jhipster are opt-in")
+    ap.add_argument("--suite", choices=["synthetic", "oss", "all"], default="synthetic",
+                    help="Run the synthetic reactor (default), selected OSS projects, or both (all)")
+    ap.add_argument("--projects", type=select_projects, default=",".join(DEFAULT_OSS),
+                    help="Comma-separated OSS projects (default: %(default)s), "
+                         f"'extended' for {','.join(EXTENDED_OSS)}, or 'all' for both tiers")
     ap.add_argument("--trials", type=int, default=1, help="Timed trials per scenario; records median when >1")
     ap.add_argument("--cache-repos-dir", default=str(Path(tempfile.gettempdir()) / "cacheteria-bench-repos"), help="Directory for cached pinned OSS clones")
     ap.add_argument("--no-build", action="store_true", help="Reuse existing release binary & packaged extension JAR if present")

@@ -56,8 +56,8 @@ def differences(reference: dict, actual: dict) -> list[str]:
     return sorted(k for k in reference.keys() | actual.keys() if reference.get(k) != actual.get(k))
 
 
-def outputs(root: Path) -> dict[str, str]:
-    result = bench.fingerprint_outputs(root)
+def outputs(root: Path, project: str = "synthetic") -> dict[str, str]:
+    result = bench.fingerprint_outputs(root, generated=project == "jhipster")
     # Check loose resources too: a correct JAR alone does not prove the working tree was restored.
     for path in [root / "core/target/classes/core.properties",
                  *root.glob("target/classes/META-INF/sbom/*")]:
@@ -137,10 +137,11 @@ def checkout(repo: Path, dest: Path, sha: str):
 
 
 @contextmanager
-def worktree(repo: Path, dest: Path, sha: str):
+def worktree(repo: Path, dest: Path, sha: str, project: str):
     with checkout(repo, dest, sha):
         (dest / ".mvn").mkdir(exist_ok=True)
-        if (dest / ".mvn/extensions.xml").exists():
+        bench.prepare_oss_checkout(dest, project)
+        if project != "camel" and (dest / ".mvn/extensions.xml").exists():
             raise RuntimeError("Expected a fixture without preconfigured extensions")
         yield dest
 
@@ -235,6 +236,18 @@ def edit(root: Path, project: str, change: str, variant: int = 0):
     elif project == "petclinic" and change == "core":
         path = root / bench.PINNED_OSS[project]["edit"][0]
         before, after = "this.telephone = telephone;", "this.telephone = (telephone != null) ? telephone.strip() : null;"
+    elif project == "jhipster" and change == "test":
+        path = root / "src/test/java/io/github/jhipster/sample/service/mapper/UserMapperTest.java"
+        before = "class UserMapperTest {"
+        after = before + """
+
+    @Test
+    void newUserHasNoAuthorities() {
+        assertThat(new User().getAuthorities()).isEmpty();
+    }"""
+    elif project == "jhipster" and change == "core":
+        path = root / "src/main/java/io/github/jhipster/sample/service/mapper/UserMapper.java"
+        before, after = "authorities = new HashSet<>()", "authorities = new HashSet<>(4)"
     else:
         rel, before, pattern, size = bench.PINNED_OSS[project]["edit"]
         path, after = root / rel, pattern.format(size=size + variant)
@@ -252,7 +265,13 @@ def cpu():
     return None
 
 
-def run_batch(runner, roots, args, store, mode, diagnostics, isolated, shared):
+def analysis_file(root: Path, args: list[str]) -> Path:
+    if "-f" in args:
+        root = (root / args[args.index("-f") + 1]).parent
+    return root / "target/cacheteria-analysis.json"
+
+
+def run_batch(runner, roots, args, store, mode, diagnostics, isolated, shared, project):
     def launch(root):
         env = os.environ.copy()
         for key in ("CACHETERIA_BENCH_READ_ONLY", "CACHETERIA_CAPTURE_INPUTS", "CACHETERIA_REMOTE",
@@ -320,7 +339,7 @@ def run_batch(runner, roots, args, store, mode, diagnostics, isolated, shared):
                     raise RuntimeError("Missing or shared writable worktree repository")
                 overlays.add(overlay[1])
             if diagnostics:
-                report = json.loads((root / "target/cacheteria-analysis.json").read_text())
+                report = json.loads(analysis_file(root, args).read_text())
                 if report["failed"] or not any("key" in g for g in report["goals"]):
                     raise RuntimeError("Missing successful diagnostic capture")
                 goals.append(report["goals"])
@@ -334,7 +353,7 @@ def run_batch(runner, roots, args, store, mode, diagnostics, isolated, shared):
             row["agents"][-1].update(trace_details(log))
     if len(goals) == 2:
         row["matching_misses"] = overlap(*goals)
-    return row, [outputs(root) for root in roots]
+    return row, [outputs(root, project) for root in roots]
 
 
 def experiment(runner, repo, project, sha, scenario, mode, diagnostics, scratch, clean=False, shared=False,
@@ -357,17 +376,17 @@ def experiment(runner, repo, project, sha, scenario, mode, diagnostics, scratch,
     def measure(label, roots, command, policy=mode):
         if mode == "clean" and "clean" not in command:
             command = ["clean", *command]
-        rows[label], snapshots[label] = run_batch(runner, roots, command, store, policy, diagnostics, pair, shared)
+        rows[label], snapshots[label] = run_batch(runner, roots, command, store, policy, diagnostics, pair, shared, project)
         if diagnostics and policy not in ("plain", "clean", "apache"):
             for tree in roots:
-                shutil.copyfile(tree / "target/cacheteria-analysis.json",
+                shutil.copyfile(analysis_file(tree, command),
                                 diagnostics / f"{mode}-{tree.name}-{label}.json")
 
-    with worktree(repo, scratch / "first", sha) as first:
+    with worktree(repo, scratch / "first", sha, project) as first:
         if scenario in ("warm", "matrix"):
             measure("base", [first], args)
             measure("warm", [first], args)
-            with worktree(repo, scratch / "second", sha) as second:
+            with worktree(repo, scratch / "second", sha, project) as second:
                 measure("relocated", [second], args)
                 if scenario == "matrix":
                     for change in INDIVIDUAL_EDITS:
@@ -376,9 +395,9 @@ def experiment(runner, repo, project, sha, scenario, mode, diagnostics, scratch,
                         path.write_text(original)
                     measure("revert", [second], args)
         elif pair:
-            with worktree(repo, scratch / "second", sha) as second:
+            with worktree(repo, scratch / "second", sha, project) as second:
                 if scenario != "cold":
-                    with worktree(repo, scratch / "base", sha) as base:
+                    with worktree(repo, scratch / "base", sha, project) as base:
                         prime = ["test-compile" if a in ("test", "package", "verify") else a for a in args]
                         measure("prime", [base], prime if scenario == "compile" else args)
                 roots = [first, second]
@@ -416,8 +435,7 @@ def experiment(runner, repo, project, sha, scenario, mode, diagnostics, scratch,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", choices=["synthetic", "feign", "boot-ui", "petclinic", "druid-core"],
-                        default="synthetic")
+    parser.add_argument("--project", choices=["synthetic", *bench.PINNED_OSS], default="synthetic")
     parser.add_argument("--repo", type=Path, help="Pinned upstream Git checkout; only disposable linked worktrees are built")
     parser.add_argument("--scenario", choices=["test", "leaf", "core", "warm", "matrix", *PAIR_SCENARIOS],
                         required=True, help="warm: clean repeats and relocation; matrix: also independent synthetic edits")
@@ -439,8 +457,10 @@ def main():
         parser.error("Use positive trials and provide --repo for pinned projects")
     if opts.scenario == "matrix" and opts.project != "synthetic":
         parser.error("--scenario matrix requires the synthetic reactor")
-    if opts.project == "druid-core" and opts.scenario != "warm":
-        parser.error("Druid core supports the warm scenario only")
+    if opts.project in ("maven", "spring-data-jpa", "quarkus", "camel") and opts.scenario != "warm":
+        parser.error(f"{opts.project} supports the warm scenario only")
+    if opts.project == "camel" and opts.apache:
+        parser.error("The Apache cache control would replace Camel's required Maven extensions")
     if opts.project == "petclinic" and opts.scenario not in ("leaf", "warm"):
         parser.error("Petclinic supports leaf and warm only; parallel builds would share a fixed database port")
     developer_loop = opts.scenario in ("test", "leaf", "core")
@@ -453,7 +473,7 @@ def main():
     if opts.aa and not opts.ab:
         parser.error("--aa requires --ab REF")
     root = bench.REPO_ROOT
-    java, major = bench.detect_jdk(21 if opts.project in ("synthetic", "druid-core") else 25)
+    java, major = bench.detect_jdk(25 if opts.project in bench.JDK_25_PROJECTS else 21)
     runner = bench.Runner(bench.find_mvn(), root / "engine/target/release/cacheteria", bench.extension_jar(root), java)
     if not opts.ab and (not runner.engine_bin.is_file() or not runner.ext_jar.is_file()):
         parser.error("Build the release engine and package the Maven extension first")
