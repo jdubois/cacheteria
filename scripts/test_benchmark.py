@@ -1,6 +1,7 @@
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +10,23 @@ from scripts import benchmark_workflows as workflows
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_cli_selects_default_extended_and_explicit_projects(self):
+        default = ["jhipster", "feign", "maven", "boot-ui"]
+        extended = ["petclinic", "spring-data-jpa", "quarkus", "camel"]
+        with patch.object(benchmark, "find_mvn", return_value="mvn"), \
+                patch.object(benchmark, "detect_jdk", return_value=(None, 21)), \
+                patch.object(benchmark, "run_single_checkout") as run:
+            for options, expected in [
+                ([], default),
+                (["--projects", "extended"], extended),
+                (["--projects", "all"], default + extended),
+                (["--projects", "camel, feign"], ["camel", "feign"]),
+            ]:
+                with self.subTest(options=options), patch("sys.argv", ["benchmark.py", "--suite", "oss", *options]):
+                    benchmark.main()
+                    self.assertEqual(expected, run.call_args.args[1].projects)
+        self.assertCountEqual(benchmark.PINNED_OSS, default + extended)
+
     def test_ab_uses_distinct_working_tree_and_revision_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -85,11 +103,47 @@ class BenchmarkTest(unittest.TestCase):
                 path.parent.mkdir(parents=True)
                 path.write_bytes(b"original")
             reference = benchmark.fingerprint_outputs(root, generated=True)
+            self.assertEqual(reference, workflows.outputs(root, "jhipster"))
             source.write_bytes(b"changed")
             index.unlink()
             self.assertEqual(["generated:target/generated-sources/annotations/User_.java",
                               "generated:target/generated-test-sources/test-annotations/entity/index/Wrapper"],
                              workflows.differences(reference, benchmark.fingerprint_outputs(root, generated=True)))
+
+    def test_jhipster_control_rejects_compile_only_or_unpackaged_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "target/generated-sources/annotations/User_.java"
+            source.parent.mkdir(parents=True)
+            source.write_text("class User_ {}")
+            with self.assertRaisesRegex(RuntimeError, "Surefire"):
+                benchmark.oss_reference(root, generated=True)
+            report = root / "target/surefire-reports/TEST-UserTest.xml"
+            report.parent.mkdir()
+            report.write_text('<testsuite><testcase name="user"/></testsuite>')
+            with self.assertRaisesRegex(RuntimeError, "backend JAR"):
+                benchmark.oss_reference(root, generated=True)
+            with zipfile.ZipFile(root / "target/app.jar", "w") as jar:
+                jar.writestr("BOOT-INF/classes/User.class", b"original")
+            reference = benchmark.oss_reference(root, generated=True)
+            report.write_text('<testsuite><testcase name="user"><skipped/></testcase></testsuite>')
+            with self.assertRaisesRegex(RuntimeError, "TEST-UserTest.xml"):
+                benchmark.assert_parity("repeat", reference, benchmark.oss_reference(root, generated=True))
+
+    def test_jhipster_incremental_and_edit_results_are_both_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = benchmark.Runner("mvn", root / "engine", root / "extension.jar", None)
+            with patch.object(benchmark, "ensure_pinned_clone", return_value=(root, None)), \
+                    patch.object(benchmark, "oss_reference", return_value={"class:User": "a"}), \
+                    patch.object(runner, "run_mvn", return_value={"wall_s": 1, "hit_pct": 0, "goals": None}), \
+                    patch.object(runner, "start_daemon"), patch.object(runner, "stop_daemon"), \
+                    patch.object(benchmark.time, "sleep"), patch.object(benchmark.subprocess, "run"), \
+                    patch.object(benchmark, "run_relocated_edits", return_value={"relocated": {}, "leaf_edit": {}}):
+                result = benchmark.run_oss_suite(runner, ["jhipster"], root, 1, 21)
+            metrics = benchmark.flatten_metrics({"oss": result})
+            for label in ("incremental", "incremental_verify", "relocated", "leaf_edit"):
+                self.assertIn(f"oss.jhipster.{label}", metrics)
 
     def test_workflow_withholds_medians_for_invalid_or_diagnostic_rounds(self):
         agent = dict(different_outputs=[], different_from_clean=[], write_failures=0)

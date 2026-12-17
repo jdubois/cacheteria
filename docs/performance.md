@@ -144,7 +144,9 @@ In fresh worktrees, BootUI took **5.95 s** unchanged and **20.28 s**
 after a CLI bytecode change. For six simultaneous OpenFeign worktrees
 with different edits, the median time until all finished fell from
 **67.04 s to 17.55 s**. These are local builds, not hosted CI or total
-agent task times. [Reproduce the benchmarks](#other-reproducible-benchmarks).
+agent task times. To reproduce this historical selection, use the
+[harness at the measured revision](https://github.com/jdubois/cacheteria/blob/2b717832ea3076f8af32c8a0f909de93e4f6fb83/scripts/benchmark.py).
+The [current benchmark corpus](#other-reproducible-benchmarks) has changed.
 
 ## BootUI CLI
 
@@ -455,7 +457,7 @@ python3 -m scripts.benchmark_workflows --project synthetic --scenario warm \
 ### Plugin-heavy builds
 
 The synthetic result does not predict the cost of running extra plugins.
-On the pinned OpenFeign and Druid workloads, extending **individual goal**
+On the historical OpenFeign and Druid workloads, extending **individual goal**
 coverage saved more time than grouping lookups. Neither project used the
 module shortcut in these measurements.
 
@@ -480,14 +482,37 @@ builds in the same checkout, not fresh worktrees.
 
 ### Other reproducible benchmarks
 
-The [seven-project benchmark](#clean-builds-across-seven-projects) uses
-[`scripts/benchmark.py`](../scripts/benchmark.py), not the separate
-[BootUI wrapper study](reproduce-bootui.md). It builds local tools without
-installing a snapshot and uses temporary stores. From the Cacheteria root
-with Python 3, Git and the [source prerequisites](build-from-source.md#native-tools),
-set `JAVA_HOME_21` and `JAVA_HOME_25` to the respective JDK homes. The
-recorded runs used Homebrew OpenJDK 21.0.13.1 and 25.0.5.1, Python 3.15.3,
-Cargo 1.100.1 and a running Docker engine.
+[`scripts/benchmark.py`](../scripts/benchmark.py) defaults to the synthetic
+reactor. `--suite oss` runs four pinned projects. Use `--projects extended`
+for just the four optional projects, `--projects all` for all eight, or a
+comma-separated list to mix tiers. `--suite all` adds the synthetic reactor
+to the selected OSS projects. The harness builds local tools
+without installing a snapshot and uses temporary stores. Set `JAVA_HOME_21`
+and `JAVA_HOME_25` to the respective JDK homes and install Python 3, Git and
+the [source prerequisites](build-from-source.md#native-tools).
+
+| Tier | Project selector | JDK | Workload |
+|---|---|---:|---|
+| Default | `jhipster` | 25 | JHipster sample backend, `-P-webapp clean package`, incremental repeats and a domain edit |
+| Default | `feign` | 25 | OpenFeign core and six adapters, `clean test`, edits, parallel worktrees and simulated CI |
+| Default | `maven` | 21 | Apache Maven 3.9.11, full source reactor through `clean test` |
+| Default | `boot-ui` | 25 | BootUI CLI and dependencies, `clean test`, fresh worktrees and a CLI edit |
+| Extended | `petclinic` | 25 | Spring Petclinic, `clean verify` with executable JAR packaging and database tests |
+| Extended | `spring-data-jpa` | 21 | Spring Data JPA 3.5.5, `spring-data-jpa` and prerequisites, including unit and persistence tests |
+| Extended | `quarkus` | 21 | Quarkus 3.20.2, ArC runtime and processor with their unit tests |
+| Extended | `camel` | 21 | Apache Camel 4.10.3, `camel-util`, `camel-api`, `camel-support` and prerequisites in the core reactor |
+
+The last three use `-am clean test`. Spring Data JPA and Quarkus run
+without their upstream `.mvn/extensions.xml` in the benchmark checkouts
+to avoid build scans and other caches in both control and cached runs.
+The separate ArC `tests` module generates different class bytes between
+uncached runs, so it is outside the selection. Camel retains its build
+extensions but uses `-Dcamel.surefire.parallel=false` because concurrent
+JUnit classes can change which XML report contains each case. Neither
+workload relaxes the parity checks.
+
+The [paired harness](#concurrent-test-experiment) supports `--scenario warm`
+for Maven, Spring Data JPA, Quarkus and Camel. Do not use `--apache` with Camel.
 
 ```sh
 # Run sequentially, writing new results outside the checkout.
@@ -495,16 +520,13 @@ out=$(mktemp -d)
 python3 scripts/benchmark.py --suite synthetic --trials 3 \
   --compare benchmarks/baseline.json --save-baseline "$out/synthetic.json"
 
-# Use the tools just built. BootUI, Feign and Petclinic use JDK 25.
-for project in boot-ui jsoup druid-core feign petclinic; do
-  python3 scripts/benchmark.py --suite oss --projects "$project" \
-    --no-build --trials 2 --save-baseline "$out/$project.json" || break
-done
+# Use the tools just built. Use --projects maven,quarkus for a subset.
+python3 scripts/benchmark.py --suite oss --no-build --trials 2 \
+  --save-baseline "$out/oss.json"
 
-# The pinned Hutool targets Java 8 and needs the Java 8 JAXB API on JDK 21.
-MAVEN_ARGS=-Dmaven.compiler.release=8 python3 scripts/benchmark.py \
-  --suite oss --projects hutool-t4 --no-build --trials 2 \
-  --save-baseline "$out/hutool-t4.json"
+# Extended tier only. Start Docker for Petclinic's database tests.
+python3 scripts/benchmark.py --suite oss --projects extended \
+  --no-build --trials 2 --save-baseline "$out/extended.json"
 
 # Compare two revisions back-to-back on the same machine
 python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
@@ -520,17 +542,27 @@ capacity (`leaf_edit`) and checks that the edit actually changed bytecode.
 
 For the [JHipster sample application](https://github.com/jhipster/jhipster-sample-app/tree/cd6f935f6733d51b7051d1f50d418263ebc0dcd2),
 run `python3 scripts/benchmark.py --suite oss --projects jhipster --trials 3`.
-This opt-in workload uses `-P-webapp test-compile` to isolate Java compilation
-without building the frontend or running tests. In addition to clean builds,
-it compares non-clean repeats with compiler verification off (`incremental`)
-and on (`incremental_verify`), alternating their order. Each repeat follows a
-warm clean build with the same settings and a private engine. SHA-256 checks
-include generated main and test sources and Hibernate indexes. Existing
-generated sources cause a conservative bypass, so enabling verification
-doesn't imply that either compiler goal was skipped.
+This runs Surefire and packages the Spring Boot JAR, without the frontend
+or Failsafe integration tests. Don't compare these timings with the old
+`test-compile` workload. It compares non-clean repeats with compiler
+verification off (`incremental`) and on (`incremental_verify`), alternating
+their order. Each repeat follows a warm clean build with the same settings
+and a private engine. It also restores in a fresh worktree and changes the
+initial capacity of the user's authority set. SHA-256 checks include generated
+main and test sources and Hibernate indexes, even after the edit. Existing
+generated sources can trigger a conservative compiler bypass.
+
+For a non-clean developer loop, point `JHIPSTER` at a clone containing the
+pinned commit. This adds a mapper test, repeats the build, changes `User`
+and reverts that last edit in temporary worktrees:
+
+```sh
+python3 -m scripts.benchmark_workflows --project jhipster --repo "$JHIPSTER" \
+  --scenario test --trials 2 --output "$out/jhipster-loop.json"
+```
 
 The harness compares SHA-256 fingerprints of classes, normalized JAR entries
-and Surefire outcomes **after each trial**, including `-T 4` and every
+and Surefire outcomes **after each trial**, including synthetic `-T 4` and every
 parallel worker. Edits use uncached controls with the same source changes.
 Control builds and hashing are outside the cached build timer but can
 substantially increase total audit time.

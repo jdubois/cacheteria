@@ -28,7 +28,12 @@ python3 scripts/benchmark.py --suite synthetic --trials 2 --ab origin/main
 python3 scripts/benchmark.py --suite synthetic --trials 3 --compare benchmarks/baseline.json
 ```
 
-### 3. Full Pinned Open-Source Audit + PDF Report (`jsoup`, `druid-core`, `hutool-t4`, `feign`)
+### 3. Default Pinned Open-Source Audit + PDF Report
+
+The default OSS tier uses `JAVA_HOME_25` for `jhipster`, `feign` and `boot-ui`
+(CLI reactor), and `JAVA_HOME_21` for `maven`. `--suite all` adds the synthetic reactor.
+JHipster runs backend tests and packages the application without the frontend.
+See [workload details](../../../docs/performance.md#other-reproducible-benchmarks).
 
 Clones exact pinned upstream Git commit SHAs (cached under `/tmp/cacheteria-bench-repos`), warms `~/.m2`, runs human inner-loop edits, `N = 1, 2, 4, 6` parallel AI `git worktree` agents, and ephemeral CI simulations, and renders a vector-SVG PDF report:
 
@@ -40,18 +45,20 @@ python3 scripts/benchmark.py \
   --pdf /tmp/cacheteria-audit-report.pdf
 ```
 
-To run a subset of the OSS corpus (for example, single-module `jsoup` + multi-module `feign` only):
+To compare a subset of the OSS corpus:
 
 ```sh
-python3 scripts/benchmark.py --suite oss --projects jsoup,feign --trials 2 --ab origin/main
+python3 scripts/benchmark.py --suite oss --projects jhipster,feign --trials 2 --ab origin/main
 ```
 
-For the opt-in BootUI CLI reactor and Spring Petclinic (fresh worktrees and
-bytecode-changing edits), set `JAVA_HOME_25` and start Docker for database
-tests. These longer builds are not part of the default corpus:
+The extended tier uses JDK 25 and Docker for `petclinic` database tests and
+JDK 21 for `spring-data-jpa`, `quarkus` (ArC) and `camel` (selected core modules).
 
 ```sh
-python3 scripts/benchmark.py --suite oss --projects boot-ui,petclinic --trials 1
+# Extended tier only
+python3 scripts/benchmark.py --suite oss --projects extended --trials 1
+# Both tiers plus the synthetic reactor
+python3 scripts/benchmark.py --suite all --projects all --trials 1
 ```
 
 ### 4. Refreshing `benchmarks/baseline.json`
