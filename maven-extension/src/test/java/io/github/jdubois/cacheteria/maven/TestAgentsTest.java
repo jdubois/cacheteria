@@ -102,7 +102,29 @@ class TestAgentsTest {
     }
 
     @Test
-    void requiresAnUnambiguousPrivateCoverageOutput(@TempDir Path base) throws IOException {
+    void validatesTheWholeForkSetBeforePublication(@TempDir Path base) throws IOException {
+        Path jar = agentJar(base);
+        Path target = Files.createDirectory(base.resolve("target"));
+        String arg = "-javaagent:" + jar + "=destfile=" + target.resolve("jacoco-${surefire.forkNumber}.exec")
+                + ",append=true";
+        assertThrows(IllegalStateException.class, () -> TestAgents.parse(arg, base.toFile(), target.toFile()));
+        var agents = TestAgents.parse(arg, base.toFile(), target.toFile(), 2, 4);
+        assertThrows(
+                IllegalStateException.class,
+                () -> agents.outputs(base, target.resolve("jacoco-3.exec").toFile()));
+        byte[] data = {1, (byte) 0xc0, (byte) 0xc0, 0, 0, 0};
+        Files.write(target.resolve("jacoco-3.exec"), data);
+        assertThrows(IOException.class, () -> agents.validate(base));
+        Path second = Files.writeString(target.resolve("jacoco-4.exec"), "invalid");
+        assertThrows(IOException.class, () -> agents.validate(base));
+        Files.write(second, data);
+        agents.validate(base);
+        assertThrows(IllegalStateException.class, () -> TestAgents.parse(arg, base.toFile(), target.toFile(), 2, 4));
+        Files.move(second, target.resolve("jacoco-5.exec"));
+        assertThrows(IOException.class, () -> agents.validate(base));
+    }
+
+    private static Path agentJar(Path base) throws IOException {
         Path jar = base.resolve("org.jacoco.agent-0.8.16-runtime.jar");
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
@@ -110,6 +132,12 @@ class TestAgentsTest {
         try (var out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
             out.finish();
         }
+        return jar;
+    }
+
+    @Test
+    void requiresAnUnambiguousPrivateCoverageOutput(@TempDir Path base) throws IOException {
+        Path jar = agentJar(base);
         Path target = Files.createDirectory(base.resolve("target"));
         Path file = target.resolve("test.exec");
         String agent = "-javaagent:" + jar + "=destfile=";

@@ -76,6 +76,21 @@ class BenchmarkTest(unittest.TestCase):
                               "resource:target/classes/META-INF/sbom/application.cdx.json"],
                              workflows.differences(reference, workflows.outputs(root)))
 
+    def test_compiler_parity_includes_generated_sources_and_indexes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "target/generated-sources/annotations/User_.java"
+            index = root / "target/generated-test-sources/test-annotations/entity/index/Wrapper"
+            for path in (source, index):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"original")
+            reference = benchmark.fingerprint_outputs(root, generated=True)
+            source.write_bytes(b"changed")
+            index.unlink()
+            self.assertEqual(["generated:target/generated-sources/annotations/User_.java",
+                              "generated:target/generated-test-sources/test-annotations/entity/index/Wrapper"],
+                             workflows.differences(reference, benchmark.fingerprint_outputs(root, generated=True)))
+
     def test_workflow_withholds_medians_for_invalid_or_diagnostic_rounds(self):
         agent = dict(different_outputs=[], different_from_clean=[], write_failures=0)
         first = {"current": {"warm": {"wall_s": 2, "agents": [agent]}}}

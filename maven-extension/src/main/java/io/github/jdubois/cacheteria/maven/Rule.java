@@ -162,7 +162,8 @@ enum Rule {
                 || archive.getChild("index") != null;
     }
 
-    void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p, boolean module)
+    void checkCacheable(
+            MojoExecution mojo, MavenSession session, MavenProject p, boolean module, boolean verifyCompiler)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
         boolean supported = version != null
@@ -198,7 +199,7 @@ enum Rule {
             return;
         }
         if (this != SUREFIRE) {
-            checkCompilerCacheable(mojo, session, p);
+            checkCompilerCacheable(mojo, session, p, verifyCompiler);
             return;
         }
         checkSurefireCacheable(mojo, session, p);
@@ -304,7 +305,8 @@ enum Rule {
         }
     }
 
-    private void checkCompilerCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
+    private void checkCompilerCacheable(
+            MojoExecution mojo, MavenSession session, MavenProject p, boolean verifyCompiler)
             throws IOException, ExpressionEvaluationException {
         if (!ConfigNormalizer.evalBoolean(mojo, session, "failOnError", true)) {
             throw new IllegalStateException("compiler failOnError=false is not cacheable");
@@ -342,11 +344,11 @@ enum Rule {
         }
 
         List<File> outs = outputs(mojo, session, p);
-        if (!Files.notExists(outs.get(2).getParentFile().toPath())) {
+        if (!verifyCompiler && !Files.notExists(outs.get(2).getParentFile().toPath())) {
             throw new IllegalStateException("compiler execution already has incremental status");
         }
         Path classOut = outs.get(0).toPath();
-        if (!Files.notExists(classOut)) {
+        if (!verifyCompiler && !Files.notExists(classOut)) {
             try (Stream<Path> files = Files.walk(classOut, FileVisitOption.FOLLOW_LINKS)) {
                 if (files.anyMatch(path -> path.toString().endsWith(".class"))
                         && !Extended.followsKotlin(p, classOut)) {

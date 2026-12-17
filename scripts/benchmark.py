@@ -10,6 +10,7 @@ Supports:
       * OpenFeign/feign    (multi-module reactor, human edits, N=1..6 AI worktrees, CI sim)
       * chinabugotech/hutool (-T 4 parallel reactor with volatile Build-Timestamp manifest)
       * Opt-in: jdubois/boot-ui and spring-projects/spring-petclinic (relocation and edits)
+      * Opt-in: jhipster/jhipster-sample-app (backend compilation and generated sources)
   - SHA-256 output parity verification against uncached builds on every audited project.
   - Structured JSON baseline capture (`--save-baseline`) and delta reporting (`--compare`).
   - Back-to-back git-ref A/B benchmarking (`--ab <base-ref> [candidate-ref]`).
@@ -124,6 +125,12 @@ PINNED_OSS = {
         "args": ["clean", "verify"],
         "edit": ("src/main/java/org/springframework/samples/petclinic/owner/Owner.java",
                  "pets = new ArrayList<>()", "pets = new ArrayList<>({size})", 4),
+    },
+    "jhipster": {
+        "repo": "https://github.com/jhipster/jhipster-sample-app.git",
+        "sha": "cd6f935f6733d51b7051d1f50d418263ebc0dcd2",
+        "category": "single-module",
+        "args": ["-P-webapp", "clean", "test-compile"],
     },
 }
 
@@ -325,8 +332,8 @@ def normalize_jar_entry(name: str, data: bytes) -> bytes:
     return data
 
 
-def fingerprint_outputs(repo_dir: Path) -> dict[str, str]:
-    """Compute deterministic SHA-256 digests of classes, JAR contents, and Surefire outcomes."""
+def fingerprint_outputs(repo_dir: Path, *, generated: bool = False) -> dict[str, str]:
+    """Hash classes, JAR contents, Surefire outcomes and optionally annotation processor outputs."""
     fp: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(repo_dir):
         dirnames.sort()
@@ -337,6 +344,11 @@ def fingerprint_outputs(repo_dir: Path) -> dict[str, str]:
             continue
         if "target" not in parts:
             continue
+
+        if generated and parts[:2] in (("target", "generated-sources"), ("target", "generated-test-sources")):
+            for fn in sorted(filenames):
+                p = Path(dirpath) / fn
+                fp["generated:" + p.relative_to(repo_dir).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
 
         # 1. Compiled .class files
         if "classes" in parts or "test-classes" in parts:
@@ -444,6 +456,7 @@ class Runner:
         enabled: bool = True,
         use_daemon: bool = True,
         expected: dict[str, str] | None = None,
+        generated: bool = False,
     ) -> dict[str, Any]:
         env = os.environ.copy()
         eff_jdk = jdk or self.default_jdk
@@ -473,7 +486,8 @@ class Runner:
             raise RuntimeError(f"Maven failed ({proc.returncode}) in {repo_dir}:\n{tail}")
 
         if expected is not None:
-            assert_parity(f"{repo_dir.name}: {' '.join(args)}", expected, fingerprint_outputs(repo_dir))
+            assert_parity(f"{repo_dir.name}: {' '.join(args)}", expected,
+                          fingerprint_outputs(repo_dir, generated=generated))
 
         return {
             "wall_s": round(wall, 3),
@@ -904,7 +918,7 @@ def ensure_pinned_clone(name: str, spec: dict[str, Any], cache_dir: Path, host_j
     )
 
     jdk_override: str | None = None
-    if name in ("feign", "boot-ui", "petclinic"):
+    if name in ("feign", "boot-ui", "petclinic", "jhipster"):
         jdk25, maj25 = detect_jdk(25)
         if jdk25 and maj25 >= 24:
             jdk_override = jdk25
@@ -952,12 +966,16 @@ def run_oss_suite(runner: Runner, selected: list[str], cache_dir: Path, trials: 
         try:
             print(f"[oss:{name}] Warming ~/.m2 and running {trials} trial(s) ...", flush=True)
             _ = runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=False)
-            fp_unc = fingerprint_outputs(repo_dir)
+            generated = name == "jhipster"
+            fp_unc = fingerprint_outputs(repo_dir, generated=generated)
+            if generated and not any(k.startswith("generated:") for k in fp_unc):
+                raise RuntimeError("JHipster control produced no annotation processor outputs")
             shutil.rmtree(store)
             store.mkdir()
 
-            def unchanged(enabled=True, daemon=True):
-                return runner.run_mvn(repo_dir, args, store, jdk=jdk, enabled=enabled, use_daemon=daemon, expected=fp_unc)
+            def unchanged(enabled=True, daemon=True, command=args):
+                return runner.run_mvn(repo_dir, command, store, jdk=jdk, enabled=enabled, use_daemon=daemon,
+                                      expected=fp_unc, generated=generated)
 
             uncached = runner.run_median(trials, lambda: unchanged(enabled=False))
             raw_mb = round(target_dirs_bytes(repo_dir) / (1024 * 1024), 2)
@@ -972,8 +990,19 @@ def run_oss_suite(runner: Runner, selected: list[str], cache_dir: Path, trials: 
             time.sleep(2.2)
             warm_serve = runner.run_median(trials, lambda: unchanged(daemon=False))
 
-            runner.start_daemon(store)
             extra: dict[str, Any] = {}
+            if name == "jhipster":
+                repeats = {"incremental": [], "incremental_verify": []}
+                for trial in range(trials):
+                    for label in (reversed(repeats) if trial % 2 else repeats):
+                        verify = str(label == "incremental_verify").lower()
+                        command = [f"-Dcacheteria.verifyCompilers={verify}", *args]
+                        unchanged(daemon=False, command=command)
+                        command.remove("clean")
+                        repeats[label].append(unchanged(daemon=False, command=command))
+                extra.update({label: runner.median_results(rows) for label, rows in repeats.items()})
+
+            runner.start_daemon(store)
             try:
                 unchanged()
                 warm_daemon = runner.run_median(trials, unchanged)
@@ -1072,7 +1101,8 @@ def flatten_metrics(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:
             if n in syn.get("ai_worktrees", {}).get("warm_cached", {}):
                 flat[f"synthetic.ai_warm_n{n}"] = syn["ai_worktrees"]["warm_cached"][n]
     for proj, pdata in doc.get("oss", {}).items():
-        for k in ("uncached", "cold", "warm_serve", "warm_daemon", "relocated", "comment_edit", "test_edit", "comment_root", "leaf_edit"):
+        for k in ("uncached", "cold", "warm_serve", "warm_daemon", "incremental", "incremental_verify",
+                  "relocated", "comment_edit", "test_edit", "comment_root", "leaf_edit"):
             if k in pdata:
                 flat[f"oss.{proj}.{k}"] = pdata[k]
         for n in ("1", "2", "4", "6"):
@@ -1268,7 +1298,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Run reproducible Cacheteria performance & parity benchmarks.")
     ap.add_argument("--suite", choices=["synthetic", "oss", "all"], default="synthetic", help="Benchmark suite to run (default: synthetic; use 'all' for full OSS audit)")
     ap.add_argument("--projects", default="jsoup,druid-core,hutool-t4,feign",
-                    help="Comma-separated OSS projects for oss/all; boot-ui and petclinic are opt-in")
+                    help="Comma-separated OSS projects for oss/all; boot-ui, petclinic and jhipster are opt-in")
     ap.add_argument("--trials", type=int, default=1, help="Timed trials per scenario; records median when >1")
     ap.add_argument("--cache-repos-dir", default=str(Path(tempfile.gettempdir()) / "cacheteria-bench-repos"), help="Directory for cached pinned OSS clones")
     ap.add_argument("--no-build", action="store_true", help="Reuse existing release binary & packaged extension JAR if present")

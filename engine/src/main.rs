@@ -112,6 +112,9 @@ enum Cmd {
     },
     /// Evict least-recently-used entries until the cache fits in --max-size and prune deleted worktrees
     Gc {
+        /// Report each evicted goal, its original execution time and incremental blob cost
+        #[arg(short, long)]
+        verbose: bool,
         /// e.g. 500M, 2G
         #[arg(long, default_value = "5G")]
         max_size: String,
@@ -296,13 +299,26 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Gc {
+            verbose,
             max_size,
             grace_secs,
         } => {
             let max_bytes = parse_size(&max_size)?;
             let grace = Duration::from_secs(grace_secs);
             let (wt_removed, _) = gc_worktrees(&root, grace)?;
-            let (m, b) = Store::open(root)?.gc(max_bytes, grace)?;
+            let (m, b) =
+                Store::open(root)?.gc_with_evictions(max_bytes, grace, |entry, bytes| {
+                    if verbose {
+                        let time = entry.execution_ns.map_or_else(
+                            || "unknown".to_string(),
+                            |ns| format!("{:.3}s", Duration::from_nanos(ns).as_secs_f64()),
+                        );
+                        eprintln!(
+                            "evicted {:?} execution={time} additional_bytes={bytes}",
+                            entry.id
+                        );
+                    }
+                })?;
             println!("removed {m} entries, {b} blobs, {wt_removed} dead worktrees");
             Ok(())
         }

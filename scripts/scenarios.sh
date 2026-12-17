@@ -82,6 +82,27 @@ EOF
       </plugins></build>
     </profile>
     <profile>
+      <id>fork-coverage</id>
+      <build><plugins>
+        <plugin>
+          <groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.16</version>
+          <executions>
+            <execution><id>agent</id><goals><goal>prepare-agent</goal></goals>
+              <configuration><destFile>\${project.build.directory}/jacoco-\${surefire.forkNumber}.exec</destFile><append>true</append></configuration>
+            </execution>
+            <execution><id>merge</id><phase>verify</phase><goals><goal>merge</goal></goals>
+              <configuration><fileSets><fileSet><directory>\${project.build.directory}</directory>
+                <includes><include>jacoco-*.exec</include></includes></fileSet></fileSets></configuration>
+            </execution>
+            <execution><id>report</id><goals><goal>report</goal></goals></execution>
+          </executions>
+        </plugin>
+        <plugin><artifactId>maven-surefire-plugin</artifactId>
+          <configuration><argLine>@{argLine}</argLine><forkCount>2</forkCount></configuration>
+        </plugin>
+      </plugins></build>
+    </profile>
+    <profile>
       <id>testcontainers</id>
       <dependencies><dependency>
         <groupId>org.testcontainers</groupId><artifactId>testcontainers-postgresql</artifactId><version>2.0.5</version><scope>test</scope>
@@ -269,13 +290,37 @@ rm "$CACHETERIA_DIR/run/live.sock" "$CACHETERIA_DIR/run/daemon.sock"
 )
 echo "PASS offline default and explicit repository isolation"
 
+# A verified hit must not replace existing classes. A new file is an input, not a compiler output.
+(
+  cd "$W"
+  verify=("${MVN:-mvn}" -B -ntp -pl core -Dcacheteria.verifyCompilers=true)
+  file=core/target/classes/demo/core/C1.class
+  ln "$file" "$WORK/unchanged.class"
+  "${verify[@]}" test-compile > "$WORK/verified.log" 2>&1
+  for goal in compile testCompile; do
+    grep -Fq "HIT  core compiler:$goal (verified in place)" "$WORK/verified.log"
+  done
+  test "$file" -ef "$WORK/unchanged.class"
+  cmp "$file" "$M/$file"
+  cp "$file" core/target/classes/Unowned.class
+  "${verify[@]}" compile > "$WORK/unowned.log" 2>&1
+  grep -Fq 'cache bypassed for core compiler:compile' "$WORK/unowned.log"
+  rm -f core/target/classes/Unowned.class
+  printf 'corrupt' > "$file"
+  "${verify[@]}" compile > "$WORK/changed-output.log" 2>&1
+  grep -Fq 'cache bypassed for core compiler:compile' "$WORK/changed-output.log"
+  "${verify[@]}" clean test-compile > "$WORK/recovered.log" 2>&1
+  cmp "$file" "$M/$file"
+)
+echo "PASS incremental verification leaves existing files in place and rejects changed outputs"
+
 # An incremental build after a relocated hit must remove classes for deleted sources.
 (
   trap 'echo "FAIL incremental deletion after relocated hit (see $WORK/incremental.log)" >&2' ERR
   cd "$W"
   grep -Fxq "$(pwd -P)/core/src/main/java/demo/core/C40.java" core/target/maven-status/maven-compiler-plugin/compile/default-compile/inputFiles.lst
   rm core/src/main/java/demo/core/C40.java core/src/test/java/demo/core/C40Test.java
-  "${MVN:-mvn}" -B -ntp -pl core package > "$WORK/incremental.log" 2>&1
+  "${MVN:-mvn}" -B -ntp -pl core -Dcacheteria.verifyCompilers=true package > "$WORK/incremental.log" 2>&1
   test ! -e core/target/classes/demo/core/C40.class
   test ! -e core/target/test-classes/demo/core/C40Test.class
   jar tf core/target/core-1.0-SNAPSHOT.jar > "$WORK/entries"
@@ -444,6 +489,17 @@ grep -Fq 'unsupported JaCoCo option (append)' "$W/core/target/cacheteria-analysi
 # Skipping JaCoCo leaves argLine clean, so Surefire is eligible again.
 build "$W" 3 "-Djacoco.skip=true re-enables Surefire caching (cold)" -pl core -Pcoverage -Djacoco.skip=true
 build "$W" 4 "-Djacoco.skip=true hits Surefire on warm run" -pl core -Pcoverage -Djacoco.skip=true
+
+forks=(-T 2 -pl core -Pfork-coverage -Dcacheteria.forkCoverage=true)
+build "$M" 3 "numbered JaCoCo files saved together" "${forks[@]}"
+build "$W" 4 "numbered JaCoCo files restored before merge" "${forks[@]}"
+grep -Fq 'HIT  core surefire:test' "$W.build.log"
+for f in jacoco-1.exec jacoco-2.exec site/jacoco/jacoco.csv; do
+  test -s "$M/core/target/$f"
+  cmp "$M/core/target/$f" "$W/core/target/$f"
+done
+build "$W" 3 "fresh test policy overrides fork coverage" "${forks[@]}" -Dcacheteria.tests=false
+grep -Fq 'Test result caching disabled' "$W.build.log"
 
 # Multi-module `clean test -T 2` without `package` or ~/.m2 install relies on replaying
 # Maven lifecycle phases and project artifact directories on compiler hits.
