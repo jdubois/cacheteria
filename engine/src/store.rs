@@ -698,6 +698,16 @@ impl Store {
     /// LRU garbage collection: drop least-recently-used manifests until referenced blobs fit
     /// in `max_bytes`, then sweep unreferenced blobs and stale temp files older than `grace`.
     pub fn gc(&self, max_bytes: u64, grace: Duration) -> Result<(usize, usize)> {
+        self.gc_with_evictions(max_bytes, grace, |_, _| {})
+    }
+
+    /// Report only manifests actually evicted, with the cost to keep them at this LRU position.
+    pub fn gc_with_evictions(
+        &self,
+        max_bytes: u64,
+        grace: Duration,
+        mut evicted: impl FnMut(&Manifest, u64),
+    ) -> Result<(usize, usize)> {
         let mut manifests = vec![];
         for e in WalkDir::new(self.root.join("ac"))
             .into_iter()
@@ -742,6 +752,7 @@ impl Store {
                 keep.extend(unique_keys);
             } else if fs::remove_file(path).is_ok() {
                 removed_manifests += 1;
+                evicted(m, extra);
             }
         }
         let now = SystemTime::now();

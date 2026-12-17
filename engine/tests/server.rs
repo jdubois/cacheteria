@@ -508,8 +508,20 @@ fn relocatable_hits_explained_misses_and_gc() {
     fs::create_dir_all(wt3.path().join("src")).unwrap();
     fs::write(wt3.path().join("src/A.java"), "class A {}").unwrap();
     let store = Store::open(cache.path().into()).unwrap();
-    let (removed, _) = store.gc(0, Duration::ZERO).unwrap();
+    let mut evictions = vec![];
+    store
+        .gc_with_evictions(u64::MAX, Duration::ZERO, |_, _| panic!("entry fits"))
+        .unwrap();
+    let (removed, _) = store
+        .gc_with_evictions(0, Duration::ZERO, |entry, bytes| {
+            evictions.push((entry.key.clone(), entry.execution_ns, bytes));
+        })
+        .unwrap();
     assert_eq!(removed, 1);
+    assert_eq!(evictions.len(), 1);
+    assert_eq!(evictions[0].0, first["key"]);
+    assert_eq!(evictions[0].1, Some(5_000_000_000));
+    assert!(evictions[0].2 > 0);
     assert_eq!(lookup(&mut s, wt3.path(), "src")["hit"], false);
     assert!(!wt3.path().join("target").exists());
 }
