@@ -391,6 +391,9 @@ verified import from an existing local repository. Both import paths parallelize
 across version directories (up to eight workers) under the pool writer lock.
 All classifiers and tracking records for one version stay on the same worker.
 
+`gc --verbose` reports actual manifest evictions, the recorded producer
+duration and the additional blob cost at that point in the LRU traversal.
+It does not change retention order or the grace period.
 `gc` prunes overlays of deleted/pruned Git worktrees (checked via `git worktree
 list --porcelain` when no build lease is held), evicts manifests by recency to
 meet the blob budget and sweeps unreferenced blobs and stale temporary files
@@ -584,6 +587,17 @@ JVM/Maven versions, plugin classpath, parent POMs, and source/resource trees
 for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
+
+The explicitly declared [Vite build](reference.md#vite-production-builds)
+uses `vite-v1` for module-relative paths, declared outputs and the environment
+digest. Its `frontend` component (`name`, `paths`) takes the working directory
+and Node installation in that order. It freshly hashes relative names, Unix
+executability and file contents in parallel, excluding only declared output
+trees. Reinstalled dependency trees do not populate the persistent stat index.
+Relative `.bin` links must resolve to files inside the installed dependencies;
+other links bypass. Save recomputes the same component and rejects input
+changes. Unexpected Maven state, missing outputs or missing `dist/index.html`
+prevent reuse. Older engines reject the new component rather than skipping npm.
 
 The extension sends `ordered` components (`name`, `paths`) for source inputs,
 compiler output resources and the binary inputs of Kotlin, Shade, Spring Boot,

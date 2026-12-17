@@ -1,4 +1,4 @@
-use crate::store::{ArchiveSummary, FileStamp, Store, par_map};
+use crate::store::{ArchiveSummary, FileStamp, Store, executable, par_map};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -33,6 +33,8 @@ pub enum Component {
     Files { name: String, paths: Vec<PathBuf> },
     /// Raw files in resolution order (packagers may embed entire JARs).
     Ordered { name: String, paths: Vec<PathBuf> },
+    /// Reinstalled npm trees need fresh hashes, not thousands of one-use stat entries.
+    Frontend { name: String, paths: Vec<PathBuf> },
     /// Ordered classpath: directories and archives hashed by normalized content.
     Classpath {
         name: String,
@@ -49,6 +51,7 @@ impl Component {
             Component::Text { name, .. }
             | Component::Files { name, .. }
             | Component::Ordered { name, .. }
+            | Component::Frontend { name, .. }
             | Component::Classpath { name, .. } => name,
         }
     }
@@ -433,6 +436,25 @@ impl Hasher {
                     details.push((format!("{index}:{}", label(base, path)), digest));
                 }
             }
+            Component::Frontend { paths, .. } => {
+                let [work, _tools] = paths.as_slice() else {
+                    anyhow::bail!("expected a frontend working directory and Node installation");
+                };
+                let package: serde_json::Value =
+                    serde_json::from_slice(&fs::read(work.join("package.json"))?)?;
+                let scripts = &package["scripts"];
+                anyhow::ensure!(
+                    scripts["build"] == "vite build"
+                        && scripts.get("prebuild").is_none()
+                        && scripts.get("postbuild").is_none(),
+                    "requires a plain vite build script without npm hooks"
+                );
+                for path in paths {
+                    let digest = frontend_tree(path, exclude_dirs)?;
+                    h.update(digest.as_bytes());
+                    details.push((label(base, path), digest));
+                }
+            }
             Component::Files { paths, .. } => {
                 // Paths are a set: sort by their tree hash so root order does not matter.
                 let mut hashes = vec![];
@@ -551,7 +573,9 @@ impl Hasher {
                             "key_plugin"
                         }
                         Component::Classpath { .. } => "key_classpath",
-                        Component::Ordered { .. } | Component::Files { .. } => "key_files",
+                        Component::Ordered { .. }
+                        | Component::Files { .. }
+                        | Component::Frontend { .. } => "key_files",
                         _ => "key_metadata",
                     },
                 );
@@ -570,6 +594,57 @@ impl Hasher {
         parts.extend(tops);
         Ok((h.finalize().to_hex().to_string(), parts))
     }
+}
+
+fn frontend_tree(root: &Path, outputs: &[PathBuf]) -> Result<String> {
+    anyhow::ensure!(
+        root.symlink_metadata()?.is_dir(),
+        "missing frontend directory"
+    );
+    let mut files = Vec::new();
+    for entry in WalkDir::new(root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| !outputs.iter().any(|out| e.path().starts_with(out)))
+    {
+        let entry = entry?;
+        if !entry.file_type().is_dir() {
+            files.push(entry.into_path());
+        }
+    }
+    let digests = par_map(&files, |path| {
+        let mut h = blake3::Hasher::new();
+        h.update(path.strip_prefix(root)?.as_os_str().as_encoded_bytes());
+        h.update(&[0]);
+        let meta = path.symlink_metadata()?;
+        if meta.is_symlink() {
+            // npm creates relative executable links under node_modules/.bin. The
+            // target is independently hashed as a regular file in the same tree.
+            let link = fs::read_link(path)?;
+            let resolved = path.canonicalize()?;
+            anyhow::ensure!(
+                path.parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|p| p == ".bin")
+                    && link.is_relative()
+                    && resolved.starts_with(root.join("node_modules"))
+                    && resolved.is_file(),
+                "unsupported frontend symlink"
+            );
+            h.update(b"link\0");
+            h.update(link.as_os_str().as_encoded_bytes());
+        } else {
+            anyhow::ensure!(meta.is_file(), "unsupported frontend file type");
+            h.update(&[u8::from(executable(&meta))]);
+            h.update_reader(fs::File::open(path)?)?;
+        }
+        Ok(h.finalize())
+    })?;
+    let mut h = blake3::Hasher::new();
+    for digest in digests {
+        h.update(digest.as_bytes());
+    }
+    Ok(h.finalize().to_hex().to_string())
 }
 
 fn compute_raw_file_hash(
@@ -1030,6 +1105,79 @@ mod tests {
     use super::*;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn frontend_keys_include_the_toolchain_and_reject_other_scripts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let work = base.join("frontend");
+        let tools = base.join("target/node");
+        fs::create_dir(&work).unwrap();
+        fs::create_dir_all(&tools).unwrap();
+        let package = work.join("package.json");
+        fs::write(&package, r#"{"scripts":{"build":"vite build"}}"#).unwrap();
+        let component = Component::Frontend {
+            name: "sources".into(),
+            paths: vec![work.clone(), tools.clone()],
+        };
+        let key = || Hasher::default().component(base, &component, &[]);
+        fs::write(tools.join("node"), "node-1").unwrap();
+        let initial = key().unwrap().0;
+        fs::write(tools.join("node"), "node-2").unwrap();
+        assert_ne!(initial, key().unwrap().0);
+        for scripts in [
+            r#"{"scripts":{"build":"vite build && npm test"}}"#,
+            r#"{"scripts":{"build":"vite build","postbuild":"npm test"}}"#,
+            r#"{"scripts":{"prebuild":"generate","build":"vite build"}}"#,
+        ] {
+            fs::write(&package, scripts).unwrap();
+            assert!(key().is_err());
+        }
+    }
+
+    #[test]
+    fn frontend_hashes_installed_packages_and_sources_but_not_declared_outputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let outputs = [root.join("dist"), root.join("src/generated")];
+        let package = root.join("node_modules/vite/index.js");
+        fs::create_dir_all(package.parent().unwrap()).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(&package, "v1").unwrap();
+        fs::write(root.join("src/app.js"), "app").unwrap();
+        let key = || frontend_tree(root, &outputs).unwrap();
+        let original = key();
+        for output in &outputs {
+            fs::create_dir(output).unwrap();
+            fs::write(output.join("asset"), "built").unwrap();
+        }
+        assert_eq!(key(), original);
+        fs::write(&package, "v2").unwrap();
+        assert_ne!(key(), original);
+        fs::write(&package, "v1").unwrap();
+        fs::rename(root.join("src/app.js"), root.join("src/main.js")).unwrap();
+        assert_ne!(key(), original);
+        let renamed = key();
+        fs::write(root.join(".env.production"), "VITE_THEME=dark").unwrap();
+        assert_ne!(key(), renamed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frontend_accepts_npm_bin_links_only_to_installed_files() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let link = root.join("node_modules/.bin/vite");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        fs::write(root.join("node_modules/vite.js"), "executable").unwrap();
+        symlink("../vite.js", &link).unwrap();
+        frontend_tree(&root, &[]).unwrap();
+        fs::remove_file(&link).unwrap();
+        fs::write(root.join("other"), "executable").unwrap();
+        symlink("../../other", &link).unwrap();
+        assert!(frontend_tree(&root, &[]).is_err());
+    }
 
     fn jar(path: &Path, year: u16, content: &[u8]) {
         let mut w = zip::ZipWriter::new(fs::File::create(path).unwrap());

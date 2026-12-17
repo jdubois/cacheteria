@@ -301,6 +301,39 @@ policies still take precedence; `-Dcacheteria.tests=false` runs tests normally.
 
 ### Optional goals
 
+#### Vite production builds
+
+Opt in only for a deterministic `frontend-maven-plugin:2.0.2:npm` execution
+whose `run build` script is exactly `vite build`, without npm pre/post hooks.
+Declare the complete output set for the **artifact ID and execution ID** in
+the module POM or on the command line. For example, BootUI's Vite plugin also
+writes a generated icon font and CSS:
+
+```sh
+mvn -pl bootui-ui -am clean package \
+  -Dcacheteria.viteOutputs.bootui-ui.npm-build=dist,src/generated
+```
+
+Use `dist` alone for a standard SPA. Both output paths are relative to the
+frontend working directory and must be absent before lookup. `clean` normally
+does **not** remove `dist` under the source tree. Use fresh checkouts; existing
+outputs stay with Maven. Cacheteria requires a module-local frontend subdirectory
+with `src`, `package.json`, `package-lock.json`, installed `node_modules` and
+the plugin's Node/npm installation under the Maven build directory. It never
+skips Node installation, `npm ci`, frontend tests or resource copying.
+
+The key includes the working tree (including dependencies), installed tools,
+plugin configuration and a digest of `VITE_*`, `NODE_*`, `npm_config_*`,
+`LC_*`, `CI`, `LANG` and `TZ`. Declare other required variables with
+`cacheteria.viteEnv.<artifactId>.<executionId>` (comma-separated names).
+Missing declared variables, custom plugin dependencies or configured
+`environmentVariables` bypass reuse. Don't opt in for workspace dependencies,
+external configuration, undeclared inputs or effects, embedded checkout paths,
+network-dependent builds, or output that depends on timestamps or empty
+directories. This is not generic npm script caching.
+
+#### Quarkus and Failsafe
+
 Quarkus and Failsafe caching are **off by default**. For deterministic,
 self-contained clean builds, use `-Dcacheteria.failsafe=true` to enable
 only Failsafe, or `-Dcacheteria.extended=true` for both. An explicit

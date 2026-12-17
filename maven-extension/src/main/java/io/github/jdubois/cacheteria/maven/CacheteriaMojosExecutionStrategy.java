@@ -90,6 +90,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         for (MojoExecution m : mojos) {
             client.goals.incrementAndGet();
             Rule rule = Rule.of(m);
+            if (rule == Rule.VITE && ViteBuild.declaration(m, session) == null) {
+                rule = null;
+            }
             BuildAnalysis.Goal goal = analysis == null ? null : analysis.begin(session, m, rule);
             try {
                 boolean active = rule != null && ruleEnabled(rule, session);
@@ -191,6 +194,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
         CompilerInputs compilerInputs = null;
+        ViteBuild vite = null;
         SpringBootJar replacement = null;
         TestAgents coverage = null;
         TestReports autoReports = null;
@@ -221,7 +225,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             String jvm = rule.jvmDescription(m, session, p, toolchainManager, mojoScope);
             String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
             outs = rule.outputs(m, session, p);
-            List<File> sources = rule.sources(m, session, p);
+            if (rule == Rule.VITE) {
+                vite = ViteBuild.prepare(m, session, p, outs);
+            }
+            List<File> sources = vite == null ? rule.sources(m, session, p) : vite.inputs();
             CompilerVerification verification =
                     verifyCompiler ? CompilerVerification.prepare(Path.of(base), outs) : null;
             List<File> outputResources =
@@ -239,6 +246,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
 
             StringBuilder components = new StringBuilder("[");
             components.append(text("resolution", "maven-plan-v3"));
+            if (vite != null) {
+                components.append(',').append(text("vite-v1", vite.metadata()));
+            }
             if (rule.isTestExecution()) {
                 autoReports = TestPolicy.appendInputs(components, session, m);
                 if (autoReports != null) {
@@ -306,7 +316,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     components.append(",{\"kind\":\"local\"}");
                 }
             }
-            if (rule == Rule.SUREFIRE || rule.isCheck() || rule.extended()) {
+            if (rule == Rule.SUREFIRE || vite != null || rule.isCheck() || rule.extended()) {
                 components
                         .append(',')
                         .append(text(
@@ -316,7 +326,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             // The same bytes in different roles (e.g. includesFile vs excludesFile) are not equivalent.
             components
-                    .append(",{\"kind\":\"ordered\",\"name\":\"sources\",\"paths\":")
+                    .append(",{\"kind\":")
+                    .append(q(vite == null ? "ordered" : "frontend"))
+                    .append(",\"name\":\"sources\",\"paths\":")
                     .append(paths(sources))
                     .append('}');
             if (!outputResources.isEmpty()) {
@@ -415,6 +427,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         }
                         if (coverage != null) {
                             coverage.validate(stage.directory);
+                        }
+                        if (vite != null) {
+                            vite.validate(stage.directory, lookup.state);
                         }
                         long publishStart = TRACE ? System.nanoTime() : 0;
                         stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
@@ -539,6 +554,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             List<String> state =
                     captureProjectState(rule, p, artifactBefore, attachedBefore, compileRootsBefore, testRootsBefore);
+            if (vite != null) {
+                vite.validate(Path.of(base), state);
+            }
             if (compilerInputs != null) {
                 Path inputs = Rule.compilerStatus(m, p).resolve("inputFiles.lst");
                 if ((!Files.isRegularFile(inputs) || !outs.get(2).isFile())
