@@ -602,6 +602,18 @@ class CacheteriaClientTest {
     }
 
     @Test
+    void rejectsUntrackedInputsInLocalCheckstyleRules() {
+        for (String rule : List.of(
+                "<module name=\"SuppressionFilter\"><property name=\"file\" value=\"other.xml\"/></module>",
+                "<module name=\"my.CustomCheck\"/>",
+                "<property name=\"cacheFile\" value=\"cache.bin\"/>",
+                "<property name=\"charset\" value=\"${custom.encoding}\"/>")) {
+            String xml = "<module name=\"Checker\">" + rule + "</module>";
+            assertThrows(IllegalStateException.class, () -> CheckstyleRules.validateXml(xml));
+        }
+    }
+
+    @Test
     void validatesAllModuleOutputsBeforePublishingInGoalOrder(@TempDir Path base) throws IOException {
         Path classes = base.resolve("target/classes");
         Path jar = base.resolve("target/app.jar");

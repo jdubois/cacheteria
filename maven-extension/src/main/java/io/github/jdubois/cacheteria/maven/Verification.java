@@ -40,7 +40,10 @@ final class Verification {
             }
         }
         if (rule != Rule.ENFORCER) {
-            files.add(new File(p.getBasedir(), "src"));
+            // Checkstyle scans the declared roots below, not arbitrary siblings under src.
+            if (rule != Rule.CHECKSTYLE) {
+                files.add(new File(p.getBasedir(), "src"));
+            }
             p.getCompileSourceRoots().forEach(path -> files.add(new File(path)));
             p.getTestCompileSourceRoots().forEach(path -> files.add(new File(path)));
             p.getResources().forEach(r -> files.add(new File(r.getDirectory())));
@@ -52,17 +55,24 @@ final class Verification {
         return files;
     }
 
-    static String metadata(Rule rule, MojoExecution m, MavenSession session, MavenProject p, CacheteriaClient client)
+    static String metadata(
+            Rule rule,
+            MojoExecution m,
+            MavenSession session,
+            MavenProject p,
+            CacheteriaClient client,
+            List<File> inputs)
             throws ExpressionEvaluationException {
         String extra = rule == Rule.PMD ? ConfigNormalizer.normalize(pmdFork(m), session, p, client) : "";
-        return "checks-v1\n" + session.getSystemProperties().getProperty("maven.version") + "\n" + p.getId() + "\n"
-                + ConfigNormalizer.relativize(inputs(rule, p).toString(), session, p, client) + "\n" + extra;
+        String version = rule == Rule.CHECKSTYLE ? "checkstyle-v2" : "checks-v1";
+        return version + "\n" + session.getSystemProperties().getProperty("maven.version") + "\n" + p.getId() + "\n"
+                + ConfigNormalizer.relativize(inputs.toString(), session, p, client) + "\n" + extra;
     }
 
     static void check(Rule rule, MojoExecution m, MavenSession session, MavenProject p)
             throws ExpressionEvaluationException {
         require(!ConfigNormalizer.evalBoolean(m, session, "skip", false), "check skipped");
-        require(m.getPlugin().getDependencies().isEmpty(), "custom check dependencies");
+        require(rule == Rule.CHECKSTYLE || m.getPlugin().getDependencies().isEmpty(), "custom check dependencies");
         File target = new File(p.getBuild().getDirectory());
         for (File output : outputs(rule, target)) {
             require(!output.exists(), "pre-existing check output: " + output);
@@ -124,14 +134,11 @@ final class Verification {
                 }
             }
             case CHECKSTYLE -> {
-                String config = ConfigNormalizer.evalString(m, session, "configLocation");
                 require(
-                        Set.of("sun_checks.xml", "google_checks.xml").contains(config)
-                                && !new File(p.getBasedir(), config).exists()
-                                && "LICENSE.txt".equals(ConfigNormalizer.evalString(m, session, "headerLocation"))
+                        "LICENSE.txt".equals(ConfigNormalizer.evalString(m, session, "headerLocation"))
                                 && !ConfigNormalizer.evalBoolean(m, session, "skipExec", false)
                                 && ConfigNormalizer.evalBoolean(m, session, "failOnViolation", true),
-                        "requires bundled Checkstyle rules");
+                        "requires default Checkstyle header and strict execution");
                 absent(
                         m,
                         session,
@@ -143,9 +150,16 @@ final class Verification {
                         "testSourceDirectories",
                         "testSourceDirectory",
                         "propertyExpansion");
-                for (String param : List.of("cacheFile", "outputFile", "rulesFiles")) {
+                var destinations = java.util.Map.of(
+                        "cacheFile",
+                        "checkstyle-cachefile",
+                        "outputFile",
+                        "checkstyle-result.xml",
+                        "rulesFiles",
+                        "checkstyle-rules.xml");
+                for (String param : destinations.keySet()) {
                     File file = ConfigNormalizer.evalFile(m, session, p, param, null);
-                    require(file != null && outputs(rule, target).contains(file), "custom Checkstyle output");
+                    require(new File(target, destinations.get(param)).equals(file), "custom Checkstyle output");
                 }
             }
             case PMD -> {

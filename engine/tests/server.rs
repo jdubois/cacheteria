@@ -304,6 +304,33 @@ fn waiting_for_a_test_does_not_restore_when_inputs_changed() {
 }
 
 #[test]
+fn raw_tree_ignores_only_the_generated_manifest() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(cache.path().into()).unwrap());
+    let classes = wt.path().join("classes");
+    let output = classes.join("META-INF/MANIFEST.MF");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let resource = classes.join("META-INF/other");
+    fs::write(&resource, "before").unwrap();
+    let lookup = json!({"op":"lookup","id":"manifest","base":wt.path(),"outputs":[output],
+        "components":[{"kind":"tree","name":"sources","paths":[classes]}]});
+    let miss = call(&mut server, lookup.clone());
+    let snap = call(&mut server, json!({"op":"snapshot","dirs":[output]}));
+    fs::write(&output, "generated").unwrap();
+    call(
+        &mut server,
+        json!({"op":"save","id":"manifest","base":wt.path(),
+        "snapshot":snap["snapshot"],"key":miss["key"]}),
+    );
+    fs::remove_file(&output).unwrap();
+    assert_eq!(call(&mut server, lookup.clone())["hit"], true);
+    assert_eq!(fs::read(&output).unwrap(), b"generated");
+    fs::write(resource, "after").unwrap();
+    assert_eq!(call(&mut server, lookup)["hit"], false);
+}
+
+#[test]
 fn staged_hit_never_writes_to_the_build_tree() {
     let cache = tempfile::tempdir().unwrap();
     let wt = tempfile::tempdir().unwrap();

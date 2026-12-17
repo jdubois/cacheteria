@@ -58,6 +58,8 @@ enum Rule {
     KOTLIN("org.jetbrains.kotlin", "kotlin-maven-plugin", "compile"),
     KOTLIN_TEST("org.jetbrains.kotlin", "kotlin-maven-plugin", "test-compile"),
     SHADE("maven-shade-plugin", "shade"),
+    BUNDLE("org.apache.felix", "maven-bundle-plugin", "manifest"),
+    MODITECT("org.moditect", "moditect-maven-plugin", "add-module-info"),
     REPACKAGE("org.springframework.boot", "spring-boot-maven-plugin", "repackage"),
     QUARKUS("io.quarkus.platform", "quarkus-maven-plugin", "build"),
     FAILSAFE("maven-failsafe-plugin", "integration-test"),
@@ -130,7 +132,13 @@ enum Rule {
     }
 
     boolean extended() {
-        return isKotlin() || this == SHADE || this == REPACKAGE || this == QUARKUS || this == FAILSAFE;
+        return isKotlin()
+                || this == SHADE
+                || this == REPACKAGE
+                || this == QUARKUS
+                || this == FAILSAFE
+                || this == BUNDLE
+                || this == MODITECT;
     }
 
     boolean isJar() {
@@ -157,8 +165,14 @@ enum Rule {
     void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p, boolean module)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
-        if (version == null
-                || !(version.startsWith(isKotlin() ? "2." : "3.") || (this == REPACKAGE && version.startsWith("4.")))) {
+        boolean supported = version != null
+                && switch (this) {
+                    case BUNDLE -> version.equals("6.2.0");
+                    case MODITECT -> version.equals("1.3.0.Final");
+                    case REPACKAGE -> version.startsWith("3.") || version.startsWith("4.");
+                    default -> version.startsWith(isKotlin() ? "2." : "3.");
+                };
+        if (!supported) {
             throw new IllegalStateException("unsupported plugin version: " + version);
         }
         Path basedir = Path.of(ConfigNormalizer.canonical(p.getBasedir()));
@@ -901,7 +915,7 @@ enum Rule {
                 switch (this) {
                     case COMPILE, PMD, KOTLIN -> Set.of("compile", "provided", "system");
                     case JAR, TEST_JAR, SHADE -> Set.of("compile", "runtime");
-                    case QUARKUS, REPACKAGE -> Set.of("compile", "provided", "system", "runtime");
+                    case QUARKUS, REPACKAGE, MODITECT -> Set.of("compile", "provided", "system", "runtime");
                     default -> Set.of("compile", "provided", "system", "runtime", "test");
                 };
         Path rootNorm = Path.of(ConfigNormalizer.canonical(new File(ConfigNormalizer.rootDir(session))));
@@ -964,7 +978,8 @@ enum Rule {
         File target = new File(p.getBuild().getDirectory());
         return switch (this) {
             case SPOTLESS, CHECKSTYLE, PMD, ENFORCER -> Verification.outputs(this, target);
-            case KOTLIN, KOTLIN_TEST, SHADE, REPACKAGE, QUARKUS, FAILSAFE -> Extended.outputs(this, mojo, session, p);
+            case KOTLIN, KOTLIN_TEST, SHADE, REPACKAGE, QUARKUS, FAILSAFE, BUNDLE, MODITECT ->
+                Extended.outputs(this, mojo, session, p);
             case COMPILE -> {
                 File baseOut = ConfigNormalizer.evalFile(
                         mojo,

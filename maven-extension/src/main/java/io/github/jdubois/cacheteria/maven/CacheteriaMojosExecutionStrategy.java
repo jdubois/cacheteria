@@ -152,14 +152,15 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     }
                 } else {
                     int waitMillis = rule == Rule.SUREFIRE ? TestLease.waitMillis(session) : 0;
-                    if (module != null && rule == Rule.COMPILE) {
-                        context = prepareModule(module, session, mojos);
+                    ModuleCache group = module != null && module.members().contains(m) ? module : null;
+                    if (group != null && group.members().get(0) == m) {
+                        context = prepareModule(group, session, mojos);
                     }
-                    if (module != null && module.hasHit()) {
+                    if (group != null && group.hasHit()) {
                         try {
                             executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
                             long publishStart = TRACE ? System.nanoTime() : 0;
-                            var hit = module.publish(m);
+                            var hit = group.publish(m);
                             if (TRACE) {
                                 LOG.info(
                                         "[cacheteria-trace] {}: publication {} us",
@@ -169,11 +170,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                             restored(session, m, hit.response(), hit.request().compilerInputs(), goal);
                             continue;
                         } catch (IOException e) {
-                            module.fallback(e);
+                            group.fallback(e);
                             context = null;
                         }
                     }
-                    context = executeCached(m, rule, session, runner, mojos, context, goal, waitMillis, null, module);
+                    context = executeCached(m, rule, session, runner, mojos, context, goal, waitMillis, null, group);
                 }
             } finally {
                 if (analysis != null) {
@@ -225,7 +226,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             List<File> outputs,
             String json,
             CompilerInputs compilerInputs,
-            SpringBootJar replacement,
+            Path checkstyle,
+            ReplacedJar replacement,
             TestAgents coverage,
             TestReports autoReports,
             String dockerImages) {}
@@ -246,7 +248,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
         CompilerInputs compilerInputs = null;
-        SpringBootJar replacement = null;
+        ReplacedJar replacement = null;
         TestAgents coverage = null;
         TestReports autoReports = null;
         String dockerImages = null;
@@ -262,6 +264,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             ModuleCache.checkInputs(m, rule, session, p, outs);
         }
         List<File> sources = rule.sources(m, session, p);
+        Path checkstyle = rule == Rule.CHECKSTYLE ? CheckstyleRules.prepare(m, session, p, sources) : null;
         List<File> outputResources = rule.outputResources(m, session, p);
         List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
         // Maven can leave the descriptor's artifact list empty until the first execution.
@@ -329,15 +332,32 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         components.append(',').append(text("config", ConfigNormalizer.normalize(m, session, p, client)));
         long configEnd = TRACE ? System.nanoTime() : 0;
         if (rule.isCheck()) {
-            components.append(',').append(text("verification", Verification.metadata(rule, m, session, p, client)));
+            components
+                    .append(',')
+                    .append(text("verification", Verification.metadata(rule, m, session, p, client, sources)));
             if (!outs.isEmpty()) {
                 components.append(",{\"kind\":\"local\"}");
             }
         }
         if (rule.extended()) {
-            if (rule == Rule.REPACKAGE && outs.size() == 2) {
-                replacement = SpringBootJar.prepare(Path.of(base), outs.get(0).toPath());
-                components.append(',').append(text("spring-boot-original-v1", replacement.digest()));
+            if (rule == Rule.BUNDLE || rule == Rule.MODITECT) {
+                components
+                        .append(',')
+                        .append(text(
+                                "packaging-runtime-v1",
+                                strings(List.of(
+                                        System.getProperty("java.runtime.version"),
+                                        System.getProperty("java.vendor"),
+                                        session.getSystemProperties().getProperty("maven.version", "")))));
+            }
+            if ((rule == Rule.REPACKAGE && outs.size() == 2) || rule == Rule.MODITECT) {
+                replacement =
+                        ReplacedJar.prepare(rule, Path.of(base), outs.get(0).toPath());
+                String name = rule == Rule.MODITECT ? "moditect-original-v1" : "spring-boot-original-v1";
+                components.append(',').append(text(name, replacement.digest()));
+            }
+            if (rule == Rule.BUNDLE) {
+                components.append(',').append(text("bundle-manifest-v1", BundleManifest.metadata(p)));
             }
             components.append(',').append(text("extended", Extended.metadata(rule, session, p, client, sources, cp)));
             if (rule == Rule.FAILSAFE || rule == Rule.QUARKUS) {
@@ -353,7 +373,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         }
         // The same bytes in different roles (e.g. includesFile vs excludesFile) are not equivalent.
         components
-                .append(",{\"kind\":\"ordered\",\"name\":\"sources\",\"paths\":")
+                .append(",{\"kind\":")
+                .append(q(rule == Rule.BUNDLE ? "tree" : "ordered"))
+                .append(",\"name\":\"sources\",\"paths\":")
                 .append(paths(sources))
                 .append('}');
         if (!outputResources.isEmpty()) {
@@ -408,7 +430,8 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     (configEnd - configStart) / 1000,
                     (ready - configEnd + configStart - classpath) / 1000);
         }
-        return new Prepared(id, outs, json, compilerInputs, replacement, coverage, autoReports, dockerImages);
+        return new Prepared(
+                id, outs, json, compilerInputs, checkstyle, replacement, coverage, autoReports, dockerImages);
     }
 
     private DependencyContext executeCached(
@@ -428,11 +451,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         String base = p.getBasedir().getAbsolutePath();
         List<File> outs;
         CompilerInputs compilerInputs;
-        SpringBootJar replacement;
+        ReplacedJar replacement;
         TestAgents coverage;
         TestReports autoReports;
         String dockerImages;
-        String id;
+        Prepared input;
         Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
         boolean readOnly = "1".equals(System.getenv("CACHETERIA_BENCH_READ_ONLY"));
@@ -442,8 +465,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (context == null) {
                 context = executor.newDependencyContext(session, plan);
             }
-            Prepared input = prepare(m, rule, session, context, false);
-            id = input.id();
+            input = prepare(m, rule, session, context, false);
             outs = input.outputs();
             compilerInputs = input.compilerInputs();
             replacement = input.replacement();
@@ -465,8 +487,18 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
                 if (lookup.hit) {
                     validateState(rule, lookup.state, compilerInputs);
+                    if (input.checkstyle() != null) {
+                        CheckstyleRules.validateOutputs(
+                                input.checkstyle(),
+                                stage.directory.resolve(toModuleRelative(
+                                        Path.of(base), outs.get(0).toPath().getParent())));
+                    }
                     if (replacement != null) {
                         replacement.validateHit(Path.of(base), stage, lookup);
+                    }
+                    if (rule == Rule.BUNDLE) {
+                        BundleManifest.validate(stage.directory.resolve(
+                                toModuleRelative(Path.of(base), outs.get(0).toPath())));
                     }
                     if (autoReports != null) {
                         Path reports = stage.directory.resolve(
@@ -477,7 +509,11 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         coverage.validate(stage.directory);
                     }
                     long publishStart = TRACE ? System.nanoTime() : 0;
-                    stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
+                    if (replacement != null) {
+                        replacement.publish(Path.of(base), stage, outs, lookup.files);
+                    } else {
+                        stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || rule == Rule.BUNDLE);
+                    }
                     if (TRACE) {
                         LOG.info(
                                 "[cacheteria-trace] {}: publication {} us",
@@ -487,7 +523,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 }
             }
             if (lookup.hit) {
-                if (rule.extended() && autoReports == null && replacement == null) {
+                if (rule.extended() && rule != Rule.BUNDLE && autoReports == null && replacement == null) {
                     Extended.validate(rule, p, outs);
                 }
                 restored(session, m, lookup, compilerInputs, goal);
@@ -570,6 +606,10 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             return null;
         }
         try {
+            if (input.checkstyle() != null) {
+                CheckstyleRules.validateOutputs(
+                        input.checkstyle(), outs.get(0).toPath().getParent());
+            }
             if (coverage != null) {
                 coverage.validate(Path.of(base));
             }
@@ -578,7 +618,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (!DockerProbe.images().equals(dockerImages)) {
                     throw new IllegalStateException("Testcontainers auto mode - Docker images changed during tests");
                 }
-            } else if (rule.extended()) {
+            } else if (rule.extended() && rule != Rule.MODITECT) {
                 Extended.validate(rule, p, outs);
             }
             List<String> state =
@@ -602,7 +642,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             if (replacement != null) {
                 replacement.validate(Path.of(base));
                 if (!state.isEmpty() || !outs.get(0).equals(p.getArtifact().getFile())) {
-                    throw new IllegalStateException("Unexpected Spring Boot project state");
+                    throw new IllegalStateException("Unexpected replacement JAR project state");
                 }
                 state.add(replacement.artifactState());
             } else if ((rule == Rule.SHADE || rule == Rule.REPACKAGE)
@@ -618,7 +658,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             CacheteriaClient.Response saved = client.call(
                     "save",
                     "{\"op\":\"save\",\"id\":"
-                            + q(id)
+                            + q(input.id())
                             + ",\"key\":"
                             + q(lookup.key)
                             + ",\"base\":"

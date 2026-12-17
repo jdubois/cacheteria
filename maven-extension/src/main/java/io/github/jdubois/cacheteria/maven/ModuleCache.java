@@ -42,7 +42,7 @@ final class ModuleCache implements AutoCloseable {
 
     static ModuleCache plan(List<MojoExecution> plan, MavenSession session, CacheteriaClient client) {
         if (plan.size() < 5
-                || plan.size() > 7
+                || plan.size() > 9
                 || !"jar".equals(session.getCurrentProject().getPackaging())
                 || !Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.module", "true"))
                 || "1".equals(System.getenv("CACHETERIA_BENCH_READ_ONLY"))
@@ -50,7 +50,17 @@ final class ModuleCache implements AutoCloseable {
             return null;
         }
         int start = isDefault(plan.get(0), "clean", "clean", "clean") ? 1 : 0;
-        List<MojoExecution> build = plan.subList(start, plan.size());
+        int end = plan.size();
+        // Only group a complete Java segment. Checkstyle has checkout-local reports
+        // and ModiTect must see the exact plain JAR, so keep both outside the group.
+        if (Rule.of(plan.get(start)) == Rule.CHECKSTYLE
+                && "validate".equals(plan.get(start).getLifecyclePhase())) {
+            start++;
+        }
+        if (Rule.of(plan.get(end - 1)) == Rule.MODITECT && isDefault(plan.get(end - 2), "jar", "jar", "package")) {
+            end--;
+        }
+        List<MojoExecution> build = plan.subList(start, end);
         if (build.size() < 5
                 || build.size() > 6
                 || !isResource(build.get(0), "resources", "resources")
@@ -119,6 +129,7 @@ final class ModuleCache implements AutoCloseable {
                 || !new File(target, "test-classes").equals(new File(build.getTestOutputDirectory()))
                 || Files.isSymbolicLink(target.toPath())
                 || Files.isSymbolicLink(Path.of(build.getOutputDirectory()))
+                || Files.isSymbolicLink(Path.of(build.getTestOutputDirectory()))
                 || outputs.stream().skip(rule == Rule.COMPILE ? 1 : 0).anyMatch(f -> !missing(f.toPath()))) {
             throw new IllegalStateException("requires fresh standard outputs");
         }

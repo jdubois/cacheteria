@@ -43,6 +43,12 @@ final class Extended {
         return switch (rule) {
             case KOTLIN -> List.of(new File(build.getOutputDirectory()));
             case KOTLIN_TEST -> List.of(new File(build.getTestOutputDirectory()));
+            case BUNDLE -> List.of(new File(build.getOutputDirectory(), "META-INF/MANIFEST.MF"));
+            case MODITECT -> {
+                String name = build.getFinalName() + ".jar";
+                yield List.of(
+                        new File(target, name), new File(target, "modules/" + name), new File(target, "moditect"));
+            }
             case FAILSAFE -> List.of(new File(target, "failsafe-reports"));
             case QUARKUS ->
                 List.of(
@@ -76,6 +82,31 @@ final class Extended {
                 "skipped execution or custom plugin dependencies");
         List<File> outputs = outputs(rule, m, session, p);
         File primary = outputs.get(0);
+        if (rule == Rule.BUNDLE) {
+            absent(
+                    m,
+                    session,
+                    "instructions",
+                    "archive",
+                    "classifier",
+                    "supportedProjectTypes",
+                    "packaging",
+                    "excludeDependencies",
+                    "dumpClasspath",
+                    "dumpInstructions");
+            for (String option : List.of(
+                    "rebuildBundle",
+                    "supportIncrementalBuild",
+                    "unpackBundle",
+                    "exportScr",
+                    "createDependencyReducedPom")) {
+                require(
+                        !ConfigNormalizer.evalBoolean(m, session, option, false),
+                        "unsupported bundle option: " + option);
+            }
+            BundleManifest.check(m, session, p, primary);
+            return;
+        }
         if (rule.isKotlin()) {
             boolean test = rule == Rule.KOTLIN_TEST;
             require(
@@ -103,7 +134,7 @@ final class Extended {
             }
             return;
         }
-        if (rule != Rule.REPACKAGE || outputs.size() == 1) {
+        if (rule != Rule.MODITECT && (rule != Rule.REPACKAGE || outputs.size() == 1)) {
             for (File output : outputs) {
                 require(Files.notExists(output.toPath()), "pre-existing output: " + output);
             }
@@ -115,6 +146,34 @@ final class Extended {
                 "requires a packaged main JAR");
         File target = new File(p.getBuild().getDirectory());
         switch (rule) {
+            case MODITECT -> {
+                absent(m, session, "modules", "exclusions", "jvmVersion");
+                var module = m.getConfiguration().getChild("module");
+                var args = ConfigNormalizer.evalStringList(m, session, "jdepsExtraArgs");
+                require(
+                        module != null
+                                && module.getChildCount() == 1
+                                && module.getChild("moduleInfo") != null
+                                && (args.isEmpty()
+                                        || (args.size() == 1 && args.get(0).matches("--multi-release=[0-9]+")))
+                                && ConfigNormalizer.evalBoolean(m, session, "failOnWarning", true)
+                                && primary.equals(p.getArtifact().getFile())
+                                && primary.getParentFile().equals(target)
+                                && outputs.get(1)
+                                        .getParentFile()
+                                        .equals(ConfigNormalizer.evalFile(m, session, p, "outputDirectory", null))
+                                && outputs.get(2)
+                                        .equals(ConfigNormalizer.evalFile(m, session, p, "workingDirectory", null))
+                                && Files.notExists(
+                                        outputs.get(1).getParentFile().toPath())
+                                && Files.notExists(outputs.get(2).toPath()),
+                        "requires fresh ModiTect main JAR generation with standard outputs");
+                for (var child : module.getChild("moduleInfo").getChildren()) {
+                    require(
+                            Set.of("exports", "addServiceUses").contains(child.getName()) && child.getChildCount() == 0,
+                            "unsupported ModiTect module configuration");
+                }
+            }
             case FAILSAFE -> {
                 File summary = new File(primary, "failsafe-summary.xml");
                 require(
@@ -201,7 +260,11 @@ final class Extended {
                 files.add(parent.getFile());
             }
         }
-        if (rule.isKotlin()) {
+        if (rule == Rule.BUNDLE) {
+            files.add(new File(p.getBuild().getOutputDirectory()));
+            p.getCompileSourceRoots().forEach(r -> files.add(new File(r)));
+            p.getResources().forEach(r -> files.add(new File(r.getDirectory())));
+        } else if (rule.isKotlin()) {
             boolean test = rule == Rule.KOTLIN_TEST;
             files.add(new File(p.getBasedir(), test ? "src/test/kotlin" : "src/main/kotlin"));
             for (String root : test ? p.getTestCompileSourceRoots() : p.getCompileSourceRoots()) {
@@ -210,9 +273,8 @@ final class Extended {
             for (String root : ConfigNormalizer.evalStringList(m, session, "sourceDirs")) {
                 files.add(ConfigNormalizer.alignToBase(new File(root), p.getBasedir()));
             }
-        } else {
-            // The main JAR is replaced in place. SpringBootJar keys the original bytes
-            // and verifies them against the backup instead of re-hashing the output.
+        } else if (rule != Rule.MODITECT) {
+            // In-place packagers key the original bytes before the main JAR is overwritten.
             if (rule != Rule.REPACKAGE || outputs(rule, m, session, p).size() == 1) {
                 files.add(p.getArtifact().getFile());
             }
@@ -293,7 +355,9 @@ final class Extended {
 
     static void validate(Rule rule, MavenProject p, List<File> outputs) throws Exception {
         File primary = outputs.get(0);
-        if (rule.isKotlin()) {
+        if (rule == Rule.BUNDLE) {
+            BundleManifest.validate(primary.toPath());
+        } else if (rule.isKotlin()) {
             require(primary.isDirectory(), "no Kotlin output");
             p.setContextValue(KOTLIN_OUTPUT + primary.toPath().normalize(), classes(primary.toPath()));
         } else if (rule == Rule.FAILSAFE) {

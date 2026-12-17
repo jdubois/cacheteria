@@ -54,7 +54,8 @@ analysis enabled. The hit rate uses only hits and misses; the reuse fraction
 also includes unsupported, disabled, bypassed and failed executions in its total.
 
 Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
-attached Shade JARs, Spring Boot repackaging and selected verification
+Felix manifest generation, ModiTect module descriptors, attached Shade JARs,
+Spring Boot repackaging and selected verification
 checks. `-Dcacheteria.extended=true` enables Quarkus and Failsafe.
 An explicit `cacheteria.failsafe` setting overrides that default for
 Failsafe alone.
@@ -144,10 +145,13 @@ Like Apache's [Maven Build Cache strategy](https://github.com/apache/maven-build
 Cacheteria lets Maven clean first and checks the requested lifecycle plan
 before restoring a module. Unlike a module-only cache, it indexes a sequence
 of successful goal actions rather than storing another set of outputs.
-`ModuleCache` recognizes only the default Java JAR plan: resources, compile,
-test resources, test compile, Surefire and optionally JAR. Shorter or custom
-plans use ordinary goal lookups. The optimization targets three or four
-lookups and repeated reads of newly restored classes, not Maven startup.
+`ModuleCache` groups the default Java JAR segment: resources, compile,
+test resources, test compile, Surefire and optionally JAR. An initial
+Checkstyle check and a final ModiTect rewrite are handled independently,
+including their normal Maven fallbacks. Interleaved custom goals such as
+Felix manifest generation keep the plan on individual lookups. The
+optimization targets three or four lookups and repeated reads of newly
+restored classes, not Maven startup.
 
 After main resources run, Java prepares the ordinary requests with the same
 dependency, plugin, configuration and policy checks. The JAR's classes
@@ -593,9 +597,32 @@ for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
 
+`checkstyle-v2` keys the declared source and resource roots, parent licenses
+and the resolved rules file. For local configuration, Java accepts only
+known self-contained checks and literal properties, without fetching DTDs.
+The staged or freshly generated `checkstyle-checker.xml` must match the
+rules file byte for byte and `checkstyle-result.xml` must be present and
+nonempty. Checkstyle actions remain checkout-local.
+
+Felix uses `tree` (`name`, `paths`), an ordered raw-content component with
+a `tree-v1` digest prefix. It excludes nested declared outputs on lookup
+and save so writing `META-INF/MANIFEST.MF` does not invalidate its own
+classes tree. Other resources, class bytes, source roots, POMs, effective
+bundle headers and ordered binary dependencies remain inputs. Java requires
+a fresh destination and checks for the symbolic name and version before
+publishing. Other rules retain their existing component semantics.
+
+ModiTect keys the exact pre-rewrite JAR using `moditect-original-v1` and
+includes dependency bytes, coordinates, optional flags, configuration
+and the Maven JVM running `jdeps`. Before saving and again in staging,
+the main JAR must be modular, match the copy under `modules/` and have
+generated descriptor source under `moditect/`. A hit rechecks the live
+plain JAR digest, publishes the working files and copy before replacing
+the main artifact, and replays `artifact_file`.
+
 The extension sends `ordered` components (`name`, `paths`) for source inputs,
-compiler output resources and the binary inputs of Kotlin, Shade, Spring Boot,
-Quarkus and Failsafe. Unlike `files`, positions including missing roots
+compiler output resources and the binary inputs of Kotlin, Shade, Felix,
+ModiTect, Spring Boot, Quarkus and Failsafe. Unlike `files`, positions including missing roots
 are significant; unlike `classpath`, archives are not normalized. This covers
 Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
 records the produced class paths in project context; only a matching set can

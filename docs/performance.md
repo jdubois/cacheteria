@@ -407,6 +407,32 @@ python3 -m scripts.benchmark_workflows --project synthetic --scenario warm \
   --trials 3 --ab 4dfc206 --apache --output /tmp/module-warm.json
 ```
 
+### Plugin-heavy builds
+
+The synthetic result does not predict the cost of running extra plugins.
+On the pinned OpenFeign and Druid workloads, extending **individual goal**
+coverage saved more time than grouping lookups. Neither project used the
+module shortcut in these measurements.
+
+| Warm `clean package` | Before (`3edcbc5`) | With plugin rules | Apache 1.3.0 |
+|---|---:|---:|---:|
+| OpenFeign, selected modules (JDK 25) | 5.420 s | 3.711 s | 3.109 s |
+| Druid core, selected tests (JDK 21) | 25.600 s | 8.585 s | 7.080 s |
+
+These are medians of three rotated warm runs in the same checkout per
+mode, after one fill, with Maven 3.10.3 on macOS arm64. Classes, normalized
+JARs and Surefire outcomes matched plain Maven. OpenFeign reused 46 of 97
+goals instead of 32, including seven Felix manifests and seven ModiTect
+rewrites. Its loose manifests and generated module sources also matched.
+Grouping just test compilation, Surefire and JAR after manifest generation
+was slower in a separate experiment, so that partial group is not enabled.
+
+Druid reused five of nine goals instead of four. Cacheteria restored all
+four Checkstyle files byte for byte from its fill. The Apache control
+skipped Checkstyle without restoring `checkstyle-result.xml`; the report
+outputs are **not** equivalent. The Checkstyle gain applies to repeat
+builds in the same checkout, not fresh worktrees.
+
 ### Other reproducible benchmarks
 
 The [seven-project benchmark](#clean-builds-across-seven-projects) uses
