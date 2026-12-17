@@ -320,10 +320,14 @@ execution ID. BLAKE3 (`cacheteria-v5`) hashes that identity and named components
   (`Automatic-Module-Name`, `Class-Path`, `Multi-Release`), preventing build-time
   resource timestamps from invalidating downstream compilation.
 
-Rust memoizes file and archive hashes in-process by path and metadata stamp
-(parallelizing cold file and archive hashing), shares non-racy (>2s old) digests
-in memory across connections in `start`, and caches content-addressed (`jar/`)
-and Unix stat-stamped (`stat/`) digests on disk across Maven invocations.
+Rust memoizes file and archive hashes by path and metadata stamp within a
+connection. A raw file digest is eligible for the shared daemon memo and
+the Unix `stat/` index only if the file passes the two-second stability
+check both when the connection opens and when it is hashed. This keeps
+newly restored outputs out of both indexes even during slow builds. A
+later connection can index the files if they remain unchanged. Archive
+summaries retain their lookup-time stability check and content-addressed
+`jar/` index. The cutoff does not affect key contents.
 Checkout path and git branch names are not inputs; source changes still are.
 For eligible javac classpaths the v4 archive/stat summaries and directory
 digests use a conservative class ABI: resolve constant-pool references and

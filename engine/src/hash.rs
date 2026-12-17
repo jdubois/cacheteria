@@ -101,14 +101,28 @@ impl SharedMemo {
 
 /// Memoizes file and archive hashes by metadata stamp within a build session, backed by an
 /// optional shared daemon memo and persistent store indices across invocations.
-#[derive(Default)]
 pub struct Hasher {
+    started_at: SystemTime,
     file_memo: HashMap<PathBuf, (FileStamp, String)>,
     classpath_file_memo: HashMap<PathBuf, (FileStamp, String)>,
     compile_file_memo: HashMap<PathBuf, (FileStamp, String)>,
     archive_memo: HashMap<PathBuf, (FileStamp, ArchiveSummary)>,
     store: Option<Store>,
     shared: Option<Arc<SharedMemo>>,
+}
+
+impl Default for Hasher {
+    fn default() -> Self {
+        Self {
+            started_at: SystemTime::now(),
+            file_memo: HashMap::new(),
+            classpath_file_memo: HashMap::new(),
+            compile_file_memo: HashMap::new(),
+            archive_memo: HashMap::new(),
+            store: None,
+            shared: None,
+        }
+    }
 }
 
 impl Hasher {
@@ -144,16 +158,47 @@ impl Hasher {
         {
             return Ok(h.clone());
         }
-        let now = SystemTime::now();
-        let hex = compute_raw_file_hash(
-            path,
-            &stamp,
-            now,
-            self.store.as_ref(),
-            self.shared.as_deref(),
-        )?;
+        let hex = self.raw_file_hash(path, &stamp, SystemTime::now())?;
         self.file_memo
             .insert(path.to_path_buf(), (stamp, hex.clone()));
+        Ok(hex)
+    }
+
+    fn raw_file_hash(&self, path: &Path, stamp: &FileStamp, now: SystemTime) -> Result<String> {
+        // Restored outputs can age past the guard during a slow build, then disappear on clean.
+        let non_racy = stamp.is_non_racy(self.started_at.min(now));
+        if non_racy {
+            if let Some(sh) = &self.shared
+                && let Some(cached) = sh.get_file(path, stamp)
+            {
+                return Ok(cached);
+            }
+            #[cfg(unix)]
+            if let Some(store) = &self.store {
+                let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
+                if let Some(cached) = store.get_stat_value(&sk)
+                    && cached.len() == 64
+                    && cached.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    if let Some(sh) = &self.shared {
+                        sh.put_file(path.to_path_buf(), *stamp, cached.clone());
+                    }
+                    return Ok(cached);
+                }
+            }
+        }
+        let data = fs::read(path)?;
+        let hex = blake3::hash(&data).to_hex().to_string();
+        if non_racy {
+            #[cfg(unix)]
+            if let Some(store) = &self.store {
+                let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
+                store.put_stat_value(&sk, &hex).ok();
+            }
+            if let Some(sh) = &self.shared {
+                sh.put_file(path.to_path_buf(), *stamp, hex.clone());
+            }
+        }
         Ok(hex)
     }
 
@@ -206,8 +251,6 @@ impl Hasher {
                 }
             }
             if !to_hash.is_empty() {
-                let store = self.store.as_ref();
-                let shared = self.shared.as_deref();
                 let computed = par_map(&to_hash, |(path, rel, stamp)| {
                     if classpath_mode
                         && (rel.ends_with(".class") || needs_classpath_meta_normalization(rel))
@@ -220,7 +263,7 @@ impl Hasher {
                         };
                         Ok(blake3::hash(&bytes).to_hex().to_string())
                     } else {
-                        compute_raw_file_hash(path, stamp, now, store, shared)
+                        self.raw_file_hash(path, stamp, now)
                     }
                 })?;
                 let memo_mut = if classpath_mode {
@@ -317,8 +360,6 @@ impl Hasher {
         }
 
         if !to_hash.is_empty() {
-            let store = self.store.as_ref();
-            let shared = self.shared.as_deref();
             let computed = par_map(&to_hash, |(path, rel, stamp)| {
                 if rel.ends_with(".class") {
                     let data = fs::read(path)?;
@@ -337,7 +378,7 @@ impl Hasher {
                     let full_h = blake3::hash(&full_norm).to_hex().to_string();
                     Ok((full_h.clone(), full_h))
                 } else {
-                    let h = compute_raw_file_hash(path, stamp, now, store, shared)?;
+                    let h = self.raw_file_hash(path, stamp, now)?;
                     Ok((h.clone(), h))
                 }
             })?;
@@ -581,49 +622,6 @@ impl Hasher {
         parts.extend(tops);
         Ok((h.finalize().to_hex().to_string(), parts))
     }
-}
-
-fn compute_raw_file_hash(
-    path: &Path,
-    stamp: &FileStamp,
-    now: SystemTime,
-    #[cfg_attr(not(unix), allow(unused_variables))] store: Option<&Store>,
-    shared: Option<&SharedMemo>,
-) -> Result<String> {
-    let non_racy = stamp.is_non_racy(now);
-    if non_racy {
-        if let Some(sh) = shared
-            && let Some(cached) = sh.get_file(path, stamp)
-        {
-            return Ok(cached);
-        }
-        #[cfg(unix)]
-        if let Some(s) = store {
-            let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
-            if let Some(cached) = s.get_stat_value(&sk)
-                && cached.len() == 64
-                && cached.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                if let Some(sh) = shared {
-                    sh.put_file(path.to_path_buf(), *stamp, cached.clone());
-                }
-                return Ok(cached);
-            }
-        }
-    }
-    let data = fs::read(path)?;
-    let hex = blake3::hash(&data).to_hex().to_string();
-    if non_racy {
-        #[cfg(unix)]
-        if let Some(s) = store {
-            let sk = stamp.stat_key(STAT_FILE_NAMESPACE, path);
-            s.put_stat_value(&sk, &hex).ok();
-        }
-        if let Some(sh) = shared {
-            sh.put_file(path.to_path_buf(), *stamp, hex.clone());
-        }
-    }
-    Ok(hex)
 }
 
 struct ReleaseIndex {
@@ -1050,6 +1048,54 @@ mod tests {
         w.start_file("demo/A.class", opts).unwrap();
         w.write_all(content).unwrap();
         w.finish().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raw_hashes_wait_for_a_later_connection_before_entering_shared_indexes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().join("cache")).unwrap();
+        let shared = Arc::new(SharedMemo::default());
+        let mut first = Hasher::with_store_and_shared(store.clone(), shared.clone());
+        let path = tmp.path().join("Generated.class");
+        fs::write(&path, b"v1").unwrap();
+        let stamp = FileStamp::from_meta(&path.metadata().unwrap());
+        let key = stamp.stat_key(STAT_FILE_NAMESPACE, &path);
+        let later = SystemTime::now() + std::time::Duration::from_secs(10);
+        let digest = blake3::hash(b"v1").to_hex().to_string();
+
+        assert_eq!(first.raw_file_hash(&path, &stamp, later).unwrap(), digest);
+        assert_eq!(store.get_stat_value(&key), None);
+        assert_eq!(shared.get_file(&path, &stamp), None);
+
+        let next = Hasher {
+            started_at: later,
+            ..Hasher::with_store_and_shared(store.clone(), shared.clone())
+        };
+        // A clock rollback must not make a recent file eligible.
+        assert_eq!(
+            next.raw_file_hash(&path, &stamp, stamp.mtime).unwrap(),
+            digest
+        );
+        assert_eq!(store.get_stat_value(&key), None);
+        assert_eq!(shared.get_file(&path, &stamp), None);
+
+        assert_eq!(next.raw_file_hash(&path, &stamp, later).unwrap(), digest);
+        assert_eq!(store.get_stat_value(&key).as_ref(), Some(&digest));
+        assert_eq!(shared.get_file(&path, &stamp).as_ref(), Some(&digest));
+
+        // An older connection must still read current bytes, even if mtime and size match.
+        fs::write(&path, b"v2").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp.mtime)
+            .unwrap();
+        assert_eq!(
+            first.file(&path).unwrap(),
+            blake3::hash(b"v2").to_hex().to_string()
+        );
     }
 
     #[test]
