@@ -1,0 +1,86 @@
+name: BootUI coverage comparison
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [jdubois-bootui-build-performance]
+    paths: [.github/workflows/bootui-coverage.yml, scripts/bootui_coverage.py]
+
+permissions:
+  contents: read
+
+env:
+  CACHE_KEY: bootui-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+  STORE: ${{ github.workspace }}/pilot-store
+
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      evidence: ${{ steps.benchmark.outputs.evidence }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &bootui
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jdubois/boot-ui
+          ref: 48397ea9713e7378088cbbf0a1ee32585cd0fde3
+          path: bootui
+          persist-credentials: false
+      - &jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - &build
+        name: Build candidate and remove BootUI's release extension
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --locked --release --manifest-path engine/Cargo.toml
+          mvn -B -ntp -f maven-extension/pom.xml package -DskipTests -Dspotless.check.skip=true
+          rm bootui/.mvn/extensions.xml
+      - name: Run full engine and bridge coverage and record evidence
+        id: benchmark
+        run: python3 scripts/bootui_coverage.py seed bootui "$STORE"
+      - name: Save only the run-specific output snapshot
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            pilot-store/ac
+            pilot-store/cas
+            pilot-store/idx
+            pilot-store/jar
+          key: ${{ env.CACHE_KEY }}
+
+  compare:
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [fresh, restore]
+    steps:
+      - *checkout
+      - *bootui
+      - *jdk
+      - *build
+      - name: Restore the exact same output snapshot in both jobs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            pilot-store/ac
+            pilot-store/cas
+            pilot-store/idx
+            pilot-store/jar
+          key: ${{ env.CACHE_KEY }}
+          fail-on-cache-miss: true
+      - name: Verify test outcomes, coverage and quality gates
+        env:
+          SEED_EVIDENCE: ${{ needs.seed.outputs.evidence }}
+          MODE: ${{ matrix.mode }}
+        run: python3 scripts/bootui_coverage.py "$MODE" bootui "$STORE"
