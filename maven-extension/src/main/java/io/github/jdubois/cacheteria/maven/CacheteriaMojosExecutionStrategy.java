@@ -199,12 +199,18 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         CacheteriaClient.Response lookup;
         boolean readOnly = "1".equals(System.getenv("CACHETERIA_BENCH_READ_ONLY"));
         boolean probe = waitMillis > 0 && !readOnly;
+        CompilerPolicy policy = CompilerPolicy.OFF;
+        long lookupStart = TRACE || rule.isCompiler() ? System.nanoTime() : 0;
         long snapshot;
         try {
-            long start = TRACE ? System.nanoTime() : 0;
-            boolean verifyCompiler = rule.isCompiler()
-                    && Boolean.parseBoolean(CacheteriaClient.prop(session, "cacheteria.verifyCompilers", "false"))
-                    && Files.isDirectory(Rule.compilerStatus(m, p));
+            if (rule.isCompiler() && Files.isDirectory(Rule.compilerStatus(m, p))) {
+                policy = CompilerPolicy.select(
+                        CacheteriaClient.prop(session, "cacheteria.verifyCompilers", "auto"),
+                        CacheteriaClient.runDirectory(session.getUserProperties(), session.getSystemProperties()),
+                        strings(List.of(base, id, m.getVersion())),
+                        readOnly);
+            }
+            boolean verifyCompiler = policy.verify();
             rule.checkCacheable(m, session, p, verifyCompiler);
             if (context == null) {
                 context = executor.newDependencyContext(session, plan);
@@ -359,7 +365,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 LOG.info(
                         "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
                         label,
-                        (resolved - start) / 1000,
+                        (resolved - lookupStart) / 1000,
                         (ready - resolved) / 1000);
                 LOG.info(
                         "[cacheteria-trace] plugin {} prepare_us={} realm_us={} artifacts_us={} classpath_us={} config_us={} request_us={}",
@@ -430,6 +436,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
                 client.hits.incrementAndGet();
                 if (verifyCompiler) {
+                    policy.verified(System.nanoTime() - lookupStart);
                     LOG.info("[cacheteria] HIT  {} (verified in place)", label);
                     if (goal != null) {
                         goal.result("hit", "Compiler outputs verified in place");
@@ -456,7 +463,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             client.bypassed.incrementAndGet();
             LOG.warn("[cacheteria] cache bypassed for {}: {}", label, e.getMessage());
             LOG.debug("[cacheteria] bypass cause", e);
+            long mavenStart = System.nanoTime();
             runner.run(m);
+            policy.ranMaven(System.nanoTime() - mavenStart);
             if (goal != null) {
                 goal.result(
                         "bypass",

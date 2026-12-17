@@ -100,8 +100,24 @@ because Maven compares filenames without canonicalizing them. The record
 is never an output. Inputs
 outside the checkout or missing compiler tracking files prevent reuse.
 
-With `cacheteria.verifyCompilers=true`, existing javac status selects a
-read-only `verify_outputs` lookup instead of the default bypass. `createdFiles.lst`
+For an existing javac status directory, `cacheteria.verifyCompilers=auto`
+(default) decides whether to attempt a read-only `verify_outputs` lookup.
+Two successive successful Maven executions of at least one second qualify
+that compiler goal. The faster of the two durations is the initial estimate.
+Successful verification keeps the estimate unchanged unless it costs at
+least as much as Maven, in which case learning resets. A natural fallback
+refreshes the estimate with Maven time alone, excluding the failed lookup.
+A sub-second Maven execution resets learning. There is no periodic sampling
+build, and neither clean runs nor failures contribute timings.
+
+`run/compiler-timings-v1/` holds an advisory count and duration per hashed
+checkout module path, mojo identity and plugin version. Atomic replacement
+allows concurrent observations; the last writer wins. Timings are not key
+material or evidence of correctness. Invalid history falls back to Maven.
+Explicit `true` and `false` force or disable the attempt without updating
+history. Benchmark read-only mode suppresses automatic learning and selection.
+
+When verification is selected, `createdFiles.lst`
 only proposes the set of class outputs to omit from the input fingerprint.
 All other existing files, including Kotlin classes, remain keyed. The
 clean manifest must contain exactly the proposed classes and the creation

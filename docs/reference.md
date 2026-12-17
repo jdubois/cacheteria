@@ -52,8 +52,9 @@ indexes containing local paths are only reused within the same checkout.
   files and side effects aren't automatically tracked. This includes inputs
   read by annotation processors and test fixtures. A checksum cannot establish
   that the producer was trustworthy or tests would pass now.
-- **Compilation:** existing classes or execution status generally cause a
-  bypass. A clean versioned `META-INF/versions/<N>` output can still qualify.
+- **Compilation:** existing classes or execution status prevent a normal
+  restore. [In-place verification](#verify-existing-java-classes-experimental)
+  can still qualify, as can a clean versioned `META-INF/versions/<N>` output.
   Non-`javac` compilers, custom executables, `failOnError=false` and flags
   that redirect paths are unsupported. Standard JDK toolchains and resolved
   `annotationProcessorPaths` are fingerprinted.
@@ -75,13 +76,23 @@ For fully uncached verification run `mvn -Dcacheteria.enabled=false clean verify
 
 ### Verify existing Java classes (experimental)
 
-For a project where Maven recompiles unchanged Java sources, try
-`mvn -Dcacheteria.verifyCompilers=true test` after a cached `clean test`.
-This is off by default. A `verified in place` hit means Cacheteria checked
-the existing Java classes and Maven tracking files against a matching clean
-build. The engine hashes the files directly without unpacking a second copy
-or replacing the checkout's files. Checking them can cost more than Maven's
-own up-to-date check. Use matching engine and extension versions.
+`cacheteria.verifyCompilers` defaults to `auto`. After a cached `clean test`,
+run `mvn test` normally. If the same Java compiler execution takes at least
+one second on two consecutive successful non-clean Maven runs, Cacheteria
+tries verification on the next run. It learns separately for main and test
+compilation in each module and checkout. Fast Maven checks need no setup.
+
+A `verified in place` hit means Cacheteria checked the existing classes and
+Maven tracking files against a matching clean build. Timing alone can never
+skip compilation. The engine hashes files directly without unpacking a second
+copy or replacing the checkout's files. Use matching engine and extension versions.
+
+Auto never schedules a periodic recompile. When Maven has to run anyway,
+its execution time refreshes the estimate. A Maven run under one second
+or verification that costs as much as compilation resets learning.
+`-Dcacheteria.verifyCompilers=true` tries verification immediately, and
+`false` always leaves non-clean compilation to Maven. Neither override
+changes the learned timings or disables clean-build restores.
 
 Only `javac` executions with complete tracking, class-only outputs and
 no generated files qualify. Kotlin compilation still runs on non-clean
@@ -319,6 +330,7 @@ its absolute path for Maven and run `"$CACHETERIA_BIN"` instead of
 |---|---|---|
 | `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
 | `-Dcacheteria.analyze=true` | `false` | Write [local goal timings and cache decisions](performance.md#analyze-a-local-build) to `cacheteria-analysis.json` in the top-level project's build directory. |
+| `-Dcacheteria.verifyCompilers` | `auto` | [Verify existing Java classes](#verify-existing-java-classes-experimental) selectively, on every eligible run (`true`), or never (`false`). |
 | `CACHETERIA_CAPTURE_INPUTS=1` | Unset | Include diagnostic fingerprints in local analysis for [comparing two reports](performance.md#compare-two-builds). Requires analysis recording. |
 | `-Dcacheteria.testWaitMillis` | `0` | Experimental [coordination across worktrees](worktrees.md#avoiding-duplicate-test-work). Maximum wait per eligible Surefire miss in milliseconds; zero disables it. |
 | `-Dcacheteria.bin` / `CACHETERIA_BIN` | `cacheteria` on `PATH` | Executable for a private engine. |
