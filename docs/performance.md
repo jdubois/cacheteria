@@ -382,6 +382,31 @@ producer option, manifest exclusion or new cache rule is applied to users'
 builds. Read-only misses also reran tests that ordinary writes could reuse
 on the next build, so the default write policy is unchanged.
 
+### Module fast path
+
+The [module fast path](reference.md#module-fast-path) cut 32 goal lookups
+to eight module lookups in the synthetic Java reactor. In three rotating
+trials of `clean package` on macOS arm64 (Maven 3.10.3, OpenJDK 27), the
+median warm build took **5.3% less time** than goal-only Cacheteria. The
+median in a second worktree fell **9.2%**.
+
+| Median wall time | Goal-only (`4dfc206`) | Module fast path | Apache 1.3.0 |
+|---|---:|---:|---:|
+| Empty build cache | 6.226 s | 6.238 s | 5.828 s |
+| Warm, same worktree | 1.931 s | 1.828 s | 1.824 s |
+| Warm, second worktree | 1.853 s | 1.683 s | 1.734 s |
+
+All three matched uncached Maven for class files, normalized JAR contents,
+test outcomes and the sampled loose resource. The two module approaches
+were close on warm builds; this small fixture does not establish a general
+winner. Indexing adds work on a miss, and the warm wall-time improvement
+did not consistently reduce CPU time.
+
+```sh
+python3 -m scripts.benchmark_workflows --project synthetic --scenario warm \
+  --trials 3 --ab 4dfc206 --apache --output /tmp/module-warm.json
+```
+
 ### Other reproducible benchmarks
 
 The [seven-project benchmark](#clean-builds-across-seven-projects) uses

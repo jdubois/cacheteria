@@ -138,6 +138,44 @@ manifest and project metadata, not unrelated dependency files. Class-Path,
 extension-list and index generation retain runtime coordinates and files.
 Maven's own dependency preparation still runs for the complete plan.
 
+### Module fast path
+
+Like Apache's [Maven Build Cache strategy](https://github.com/apache/maven-build-cache-extension/blob/maven-build-cache-extension-1.3.0/src/main/java/org/apache/maven/buildcache/BuildCacheMojosExecutionStrategy.java),
+Cacheteria lets Maven clean first and checks the requested lifecycle plan
+before restoring a module. Unlike a module-only cache, it indexes a sequence
+of successful goal actions rather than storing another set of outputs.
+`ModuleCache` recognizes only the default Java JAR plan: resources, compile,
+test resources, test compile, Surefire and optionally JAR. Shorter or custom
+plans use ordinary goal lookups. The optimization targets three or four
+lookups and repeated reads of newly restored classes, not Maven startup.
+
+After main resources run, Java prepares the ordinary requests with the same
+dependency, plugin, configuration and policy checks. The JAR's classes
+directory can still be absent at this point. The `cacheteria-module-v1` key
+hashes the ordered goal identities, inputs, module-relative outputs and
+producer edges. External classpaths use full runtime hashes. Only an exact
+leading match for the specified producer outputs is replaced by an edge:
+main classes for test compilation and packaging, test then main classes for
+Surefire. Main resource paths and bytes remain inputs. Test resources still
+run between the two compilations; an unexpected test output abandons the
+remaining staged hits.
+
+On a miss, the ordinary goal loop runs. Only after all members were
+successfully restored or stored does Java request indexing. Rust requires
+the actual requests to agree with the plan, rechecks external inputs and
+compares intermediate files with the compiler manifests and pre-existing
+resources. The local `idx/*.module` index (sharded by identity) pins one
+sequence of action keys and manifest digests per module and plan length.
+Concurrent replacement, eviction or a missing blob costs a miss, not a
+partial module hit. No new CAS objects, remote dependencies or changes to
+individual action keys are needed.
+
+On a hit Rust verifies and stages the entire group in one batch. Java
+validates each member before publishing any files, then publishes each at
+its original lifecycle position and replays its state and events. Per-goal
+counts and original execution times are preserved; the first goal bears the
+shared lookup time. Speculative misses are not additional goal misses.
+
 ## Local analysis
 
 With `-Dcacheteria.analyze=true`, the extension records each intercepted
@@ -270,7 +308,7 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 |---|---|
 | `cas/` | Sharded BLAKE3-addressed output blobs (`.zst` compressed or `.raw` archives for OS CoW) |
 | `ac/` | Action manifests: identity, key, components, file metadata and replayed Maven state |
-| `idx/` | Last key/components per identity, for miss explanations |
+| `idx/` | Last key/components per identity for miss explanations, and optional local module indexes |
 | `jar/` | Content-addressed raw-archive to normalized/compile-only digest summaries |
 | `stat/` | Non-racy Unix stat-stamp fast-path index for unchanged files and archives |
 | `m2/` | Shared read-only third-party release pool (flat Maven layout, dual 1.x/2.x tracking keys) |
@@ -515,10 +553,20 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `lookup` | `id`, absolute module `base`, `components`, optional `outputs`, `timing`, `diagnostics`, `read_only`, `expected_key` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss; optional `fingerprints` |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
+| `lookup_module` | `id`, absolute `base`, fresh private `stage`, ordered `goals` | module `key`, total `files`, `results` (empty on miss, otherwise one encoded lookup hit string per goal) |
+| `save_module` | `base`, module `key` from the pending miss on this connection | `stored` member count |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
+
+Each module goal supplies a `lookup` object, an `input` component name
+and optional `edges` (zero-based indexes of earlier producers, in order).
+Each producer's first output must match the corresponding leading input.
+Files share one private stage with disjoint output roots. The flat response reader
+validates each nested hit with the ordinary lookup schema. A module miss
+reserves no goal saves; subsequent ordinary lookups and saves on the same
+connection supply the actual member manifests.
 
 `diagnostics: true` requests component digests plus classpath and source
 entry details (alternating strings; `[truncated]` marks omitted details).
@@ -570,7 +618,8 @@ for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The extension uses only `lookup_staged`, so an older engine rejects the request
+The extension uses only `lookup_staged` and `lookup_module` for restores,
+so an older engine rejects an unknown request
 instead of writing directly to a live output directory. Each connection and
 exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
 client disables caching for the session, interrupts the socket operation or

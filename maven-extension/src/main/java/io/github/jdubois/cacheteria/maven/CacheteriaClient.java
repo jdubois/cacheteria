@@ -528,6 +528,7 @@ public class CacheteriaClient {
         final List<String> changed;
         final List<String> fingerprints;
         final List<String> state;
+        final List<Response> results;
         final long snapshot;
         final long executionNanos;
 
@@ -537,15 +538,17 @@ public class CacheteriaClient {
                 throw new IOException("engine rejected build handshake");
             }
             boolean lookup = operation.equals("lookup");
+            boolean module = operation.equals("lookup_module");
             boolean repo = operation.equals("repo_open");
             boolean promotion = operation.equals("repo_promote");
             hit = lookup && reader.take("hit", Boolean.class);
             first = lookup && !hit && reader.take("first", Boolean.class);
-            key = lookup ? reader.take("key", String.class) : null;
-            if (lookup && !key.matches("[0-9a-f]{64}")) {
+            key = lookup || module ? reader.take("key", String.class) : null;
+            if (key != null && !key.matches("[0-9a-f]{64}")) {
                 throw new IOException("invalid cache key");
             }
-            files = hit ? reader.count("files") : 0;
+            files = hit || module ? reader.count("files") : 0;
+            results = module ? moduleHits(reader.take("results", String[].class), files) : List.of();
             executionNanos = hit ? reader.optionalTiming() : 0;
             state = hit ? List.of(reader.take("state", String[].class)) : List.of();
             changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();
@@ -564,12 +567,29 @@ public class CacheteriaClient {
                 reader.take("promoted_bytes", Long.class);
                 reader.take("reclaimed", Long.class);
             }
-            stored = operation.equals("save") ? reader.count("stored") : 0;
+            stored = operation.equals("save") || operation.equals("save_module") ? reader.count("stored") : 0;
             snapshot = operation.equals("snapshot") ? reader.take("snapshot", Long.class) : 0;
             if (operation.equals("snapshot") && snapshot == 0) {
                 throw new IOException("invalid snapshot handle");
             }
             reader.finish();
+        }
+
+        private static List<Response> moduleHits(String[] encoded, int files) throws IOException {
+            List<Response> hits = new ArrayList<>(encoded.length);
+            long total = 0;
+            for (String json : encoded) {
+                Response member = new Response("lookup", json);
+                if (!member.hit) {
+                    throw new IOException("incomplete module hit");
+                }
+                total += member.files;
+                hits.add(member);
+            }
+            if (total != files) {
+                throw new IOException("incorrect module file count");
+            }
+            return hits;
         }
     }
 

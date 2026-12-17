@@ -142,6 +142,14 @@ class BenchmarkTest(unittest.TestCase):
         self.assertIsNone(row["restore_ms"])
         self.assertEqual("—", benchmark.timing(row, "restore_ms"))
 
+    def test_module_probe_and_fallback_costs_are_both_counted(self):
+        row = benchmark.trace_timings(
+            "[cacheteria-trace] lookup_module: 2 calls, 5ms\n"
+            "[cacheteria-trace] lookup_staged: 4 calls, 2ms\n"
+            "[cacheteria-trace] save_module: 1 calls, 500us\n"
+        )
+        self.assertEqual((7, 0.5), (row["lookup_ms"], row["save_ms"]))
+
     def test_first_bad_trial_cannot_be_hidden_by_a_later_good_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

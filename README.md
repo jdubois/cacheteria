@@ -15,8 +15,10 @@
 **Fast, isolated Maven builds for developers and AI coding agents.**
 
 Change one application without recompiling and retesting every unchanged
-library. Cacheteria reuses classes, test results and JARs **one Maven goal at
-a time**, even after `clean`, on another branch or in a fresh Git worktree.
+library. Cacheteria reuses classes, test results and JARs **by Maven goal**,
+even after `clean`, on another branch or in a fresh Git worktree. For
+[unchanged Java modules](docs/reference.md#module-fast-path), it can restore
+those goals together in one lookup.
 It runs locally, without changes to your POM.
 
 Working in parallel? Two branches can `mvn install` different JARs under the

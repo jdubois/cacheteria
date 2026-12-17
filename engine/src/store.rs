@@ -266,6 +266,11 @@ impl Store {
         let h = blake3::hash(id.as_bytes()).to_hex().to_string();
         shard(&self.root.join("idx"), &h, ".json")
     }
+
+    pub(crate) fn module_path(&self, id: &str) -> Result<PathBuf> {
+        let h = blake3::hash(id.as_bytes()).to_hex().to_string();
+        shard(&self.root.join("idx"), &h, ".module")
+    }
     pub(crate) fn jar_index_path(&self, raw_key: &str) -> Result<PathBuf> {
         shard(&self.root.join("jar"), raw_key, ".hex")
     }
@@ -435,14 +440,22 @@ impl Store {
     }
 
     pub(crate) fn restore_to(&self, m: &Manifest, base: &Path, staged: bool) -> Result<bool> {
+        self.restore_files(&m.files, base, staged)
+    }
+
+    pub(crate) fn restore_files(
+        &self,
+        entries: &[FileEntry],
+        base: &Path,
+        staged: bool,
+    ) -> Result<bool> {
         let start = crate::trace::start();
         let decode_ns = AtomicU64::new(0);
-        for f in &m.files {
+        for f in entries {
             validate_rel_path(&f.path)?;
         }
 
-        let raw_entries: Vec<&FileEntry> = m
-            .files
+        let raw_entries: Vec<&FileEntry> = entries
             .iter()
             .filter(|f| f.encoding == Encoding::Raw)
             .collect();
@@ -451,8 +464,7 @@ impl Store {
             return Ok(false);
         }
 
-        let zstd_entries: Vec<&FileEntry> = m
-            .files
+        let zstd_entries: Vec<&FileEntry> = entries
             .iter()
             .filter(|f| f.encoding == Encoding::Zstd)
             .collect();
@@ -494,13 +506,11 @@ impl Store {
 
         crate::trace::finish(start, "verify");
         let start = crate::trace::start();
-        let pre_existing: Vec<bool> = m
-            .files
+        let pre_existing: Vec<bool> = entries
             .iter()
             .map(|f| !fresh && base.join(&f.path).exists())
             .collect();
-        let parents: HashSet<PathBuf> = m
-            .files
+        let parents: HashSet<PathBuf> = entries
             .iter()
             .map(|f| base.join(&f.path).parent().unwrap().to_path_buf())
             .collect();
@@ -568,7 +578,7 @@ impl Store {
             .map(|written| written.into_iter().all(|present| present))
         };
         if !matches!(zstd_res, Ok(true)) {
-            for (f, existed) in m.files.iter().zip(&pre_existing) {
+            for (f, existed) in entries.iter().zip(&pre_existing) {
                 if !existed {
                     fs::remove_file(base.join(&f.path)).ok();
                 }
@@ -595,7 +605,7 @@ impl Store {
             res
         });
         if let Err(e) = raw_res {
-            for (f, existed) in m.files.iter().zip(pre_existing) {
+            for (f, existed) in entries.iter().zip(pre_existing) {
                 if !existed {
                     fs::remove_file(base.join(&f.path)).ok();
                 }
@@ -606,8 +616,8 @@ impl Store {
         if start.is_some() {
             eprintln!(
                 "[cacheteria-trace] restore files={} bytes={} rereads={rereads} decode_worker_us={}",
-                m.files.len(),
-                m.files.iter().map(|f| f.size).sum::<u64>(),
+                entries.len(),
+                entries.iter().map(|f| f.size).sum::<u64>(),
                 decode_ns.into_inner() / 1000
             );
         }

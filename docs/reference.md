@@ -31,6 +31,26 @@ rebuilds Maven's input list for the current checkout. Source directories
 outside that checkout, symlinks to sibling source roots and outputs outside
 the module are not supported.
 
+### Module fast path
+
+For an unchanged Java JAR module, `MODULE HIT core (4 goals)` means a single
+lookup staged both compilations, Surefire reports and the JAR. A `test`
+build can group the first three. Maven still runs `clean` and both resource
+goals in their usual order. The summary, analysis and dashboard still count
+individual goals. A restored report does not mean the tests ran again.
+
+Cacheteria tries this automatically for a fresh output tree and the standard
+lifecycle bindings through `test`, `package` or `verify`, with no additional
+goals or test resource directories. Custom outputs, test agents,
+Testcontainers, fresh-test policies, coordinated tests and input diagnostics
+use the usual goal path. A changed input or missing entry also falls back:
+editing a test need not invalidate main classes or the JAR.
+
+The first qualifying build learns the group. The next unchanged build can
+avoid repeated class-directory scans and engine requests. A miss adds work,
+so for frequently changing modules compare your usual build with
+`-Dcacheteria.module=false`. This disables grouping, not the goal cache.
+
 ### Verification checks
 
 Cacheteria caches the following checks by default. Use `-Dcacheteria.checks=false`
@@ -284,6 +304,7 @@ its absolute path for Maven and run `"$CACHETERIA_BIN"` instead of
 | Setting | Default | Effect |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
+| `-Dcacheteria.module=false` | `true` | Disable the [module fast path](#module-fast-path) and look up goals individually. |
 | `-Dcacheteria.analyze=true` | `false` | Write [local goal timings and cache decisions](performance.md#analyze-a-local-build) to `cacheteria-analysis.json` in the top-level project's build directory. |
 | `CACHETERIA_CAPTURE_INPUTS=1` | Unset | Include diagnostic fingerprints in local analysis for [comparing two reports](performance.md#compare-two-builds). Requires analysis recording. |
 | `-Dcacheteria.testWaitMillis` | `0` | Experimental [coordination across worktrees](worktrees.md#avoiding-duplicate-test-work). Maximum wait per eligible Surefire miss in milliseconds; zero disables it. |

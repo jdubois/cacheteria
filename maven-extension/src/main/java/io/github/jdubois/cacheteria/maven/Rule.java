@@ -154,7 +154,7 @@ enum Rule {
                 || archive.getChild("index") != null;
     }
 
-    void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
+    void checkCacheable(MojoExecution mojo, MavenSession session, MavenProject p, boolean module)
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
         if (version == null
@@ -169,7 +169,7 @@ enum Rule {
             }
         }
         if (isJar()) {
-            checkJarCacheable(mojo, session, p);
+            checkJarCacheable(mojo, session, p, module);
             return;
         }
         if (isCheck()) {
@@ -190,7 +190,7 @@ enum Rule {
         checkSurefireCacheable(mojo, session, p);
     }
 
-    private void checkJarCacheable(MojoExecution mojo, MavenSession session, MavenProject p)
+    private void checkJarCacheable(MojoExecution mojo, MavenSession session, MavenProject p, boolean module)
             throws ExpressionEvaluationException {
         if ("pom".equals(p.getPackaging())) {
             throw new IllegalStateException("pom packaging skipped for jar cache");
@@ -225,7 +225,7 @@ enum Rule {
             throw new IllegalStateException("project main artifact file is already set");
         }
         File classesDir = jarClassesDir(mojo, session, p);
-        if (!classesDir.isDirectory()) {
+        if (!module && !classesDir.isDirectory()) {
             throw new IllegalStateException("classes directory does not exist: " + classesDir);
         }
     }

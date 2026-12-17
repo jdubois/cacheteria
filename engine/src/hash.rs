@@ -22,7 +22,7 @@ const STAT_FILE_NAMESPACE: &[u8] = b"cacheteria-stat-file-v3\0";
 const MAX_SHARED_MEMO_ENTRIES: usize = 32_768;
 
 /// A named part of a cache key, sent by the Maven extension.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Component {
     /// Restrict reports embedding absolute filenames to the producing checkout.

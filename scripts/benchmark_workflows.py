@@ -328,7 +328,7 @@ def run_batch(runner, roots, args, store, mode, diagnostics, isolated, shared):
         row["agents"].append({"wall_s": round(t1 - t0, 3), **bench.goal_counts(log),
                               "store_disabled": log.count("executed, store disabled (benchmark)"),
                               "write_failures": log.count("could not store") + log.count("Failed to save project"),
-                              "module_restores": log.count("Found cached build, restoring"),
+                              "module_restores": log.count("Found cached build, restoring") + log.count("[cacheteria] MODULE HIT "),
                               "executed_tests": sum(int(n.replace(",", "")) - int(s.replace(",", "")) for n, s in suites)})
         if diagnostics and mode not in ("plain", "clean", "apache"):
             row["agents"][-1].update(trace_details(log))

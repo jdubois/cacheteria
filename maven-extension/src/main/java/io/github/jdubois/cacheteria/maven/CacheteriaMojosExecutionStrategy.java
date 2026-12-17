@@ -84,6 +84,17 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
     @Override
     public void execute(List<MojoExecution> mojos, MavenSession session, MojoExecutionRunner runner)
             throws LifecycleExecutionException {
+        try (ModuleCache module = ModuleCache.plan(mojos, session, client)) {
+            executePlan(mojos, session, runner, module);
+            if (module != null) {
+                module.finish();
+            }
+        }
+    }
+
+    private void executePlan(
+            List<MojoExecution> mojos, MavenSession session, MojoExecutionRunner runner, ModuleCache module)
+            throws LifecycleExecutionException {
         DependencyContext context = null;
         BuildAnalysis analysis = client.analysis;
         Map<MojoExecution, String> conflicts = null;
@@ -104,6 +115,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                                     reason));
                 }
                 String conflict = conflicts == null ? null : conflicts.get(m);
+                if (module != null && (fresh != null || conflict != null)) {
+                    module.discard();
+                }
                 if (fresh != null) {
                     client.disabled.incrementAndGet();
                     LOG.info("[cacheteria] {}:{} ({}): {}", m.getArtifactId(), m.getGoal(), m.getExecutionId(), fresh);
@@ -138,13 +152,49 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     }
                 } else {
                     int waitMillis = rule == Rule.SUREFIRE ? TestLease.waitMillis(session) : 0;
-                    context = executeCached(m, rule, session, runner, mojos, context, goal, waitMillis, null);
+                    if (module != null && rule == Rule.COMPILE) {
+                        context = prepareModule(module, session, mojos);
+                    }
+                    if (module != null && module.hasHit()) {
+                        try {
+                            executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
+                            long publishStart = TRACE ? System.nanoTime() : 0;
+                            var hit = module.publish(m);
+                            if (TRACE) {
+                                LOG.info(
+                                        "[cacheteria-trace] {}: publication {} us",
+                                        label(session.getCurrentProject(), m),
+                                        (System.nanoTime() - publishStart) / 1000);
+                            }
+                            restored(session, m, hit.response(), hit.request().compilerInputs(), goal);
+                            continue;
+                        } catch (IOException e) {
+                            module.fallback(e);
+                            context = null;
+                        }
+                    }
+                    context = executeCached(m, rule, session, runner, mojos, context, goal, waitMillis, null, module);
                 }
             } finally {
                 if (analysis != null) {
                     analysis.record(goal);
                 }
             }
+        }
+    }
+
+    private DependencyContext prepareModule(ModuleCache module, MavenSession session, List<MojoExecution> plan) {
+        try {
+            DependencyContext dependencies = executor.newDependencyContext(session, plan);
+            List<Prepared> requests = new ArrayList<>();
+            for (MojoExecution member : module.members()) {
+                requests.add(prepare(member, Rule.of(member), session, dependencies, true));
+            }
+            module.lookup(requests);
+            return dependencies;
+        } catch (Exception e) {
+            module.fallback(e);
+            return null;
         }
     }
 
@@ -162,23 +212,28 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         return "org.apache.maven.plugins".equals(m.getGroupId()) && "maven-resources-plugin".equals(m.getArtifactId());
     }
 
-    private DependencyContext executeCached(
-            MojoExecution m,
-            Rule rule,
-            MavenSession session,
-            MojoExecutionRunner runner,
-            List<MojoExecution> plan,
-            DependencyContext context,
-            BuildAnalysis.Goal goal,
-            int waitMillis,
-            String expectedKey)
-            throws LifecycleExecutionException {
-        MavenProject p = session.getCurrentProject();
-        String label = p.getArtifactId()
+    private static String label(MavenProject p, MojoExecution m) {
+        return p.getArtifactId()
                 + " "
                 + m.getArtifactId().replace("maven-", "").replace("-plugin", "")
                 + ":"
                 + m.getGoal();
+    }
+
+    record Prepared(
+            String id,
+            List<File> outputs,
+            String json,
+            CompilerInputs compilerInputs,
+            SpringBootJar replacement,
+            TestAgents coverage,
+            TestReports autoReports,
+            String dockerImages) {}
+
+    private Prepared prepare(
+            MojoExecution m, Rule rule, MavenSession session, DependencyContext context, boolean module)
+            throws Exception {
+        MavenProject p = session.getCurrentProject();
         String id = p.getGroupId()
                 + ":"
                 + p.getArtifactId()
@@ -195,177 +250,211 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         TestAgents coverage = null;
         TestReports autoReports = null;
         String dockerImages = null;
+        long start = TRACE ? System.nanoTime() : 0;
+        rule.checkCacheable(m, session, p, module);
+        executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
+        rule.checkDependenciesResolved(m, session, p, client);
+        long resolved = TRACE ? System.nanoTime() : 0;
+        String jvm = rule.jvmDescription(m, session, p, toolchainManager, mojoScope);
+        String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
+        outs = rule.outputs(m, session, p);
+        if (module) {
+            ModuleCache.checkInputs(m, rule, session, p, outs);
+        }
+        List<File> sources = rule.sources(m, session, p);
+        List<File> outputResources = rule.outputResources(m, session, p);
+        List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
+        // Maven can leave the descriptor's artifact list empty until the first execution.
+        long prepared = TRACE ? System.nanoTime() : 0;
+        plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
+        long realm = TRACE ? System.nanoTime() : 0;
+        List<File> pluginCp = rule.pluginClasspath(m);
+        long artifacts = TRACE ? System.nanoTime() : 0;
+        List<File> cp = rule.classpath(m, session, p);
+        boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
+        long classpath = TRACE ? System.nanoTime() : 0;
+
+        StringBuilder components = new StringBuilder("[");
+        components.append(text("resolution", "maven-plan-v3"));
+        if (rule.isTestExecution()) {
+            autoReports = TestPolicy.appendInputs(components, session, m);
+            if (autoReports != null) {
+                dockerImages = DockerProbe.images();
+                components.append(',').append(text("docker-images-v1", dockerImages));
+            }
+            TestAgents agents = TestAgents.resolve(m, session, p);
+            if (module && (autoReports != null || !agents.jars().isEmpty())) {
+                throw new IllegalStateException("test policy requires individual lookup");
+            }
+            if (agents.coverage() != null) {
+                coverage = agents;
+                File data = Path.of(base).resolve(coverage.coverage()).toFile();
+                Path reports = outs.get(0).toPath().normalize();
+                if (data.toPath().startsWith(reports)
+                        || reports.startsWith(data.toPath())
+                        || !Files.notExists(reports)) {
+                    throw new IllegalStateException("JaCoCo requires a separate, fresh reports directory");
+                }
+                outs = List.of(outs.get(0), data);
+                components
+                        .append(',')
+                        .append(text(
+                                "jacoco-v1", strings(List.of(coverage.coverage().toString(), coverage.options()))))
+                        .append(",{\"kind\":\"ordered\",\"name\":\"jacoco-agent\",\"paths\":")
+                        .append(paths(coverage.jars()))
+                        .append('}');
+            } else if (!agents.jars().isEmpty()) {
+                cp = new ArrayList<>(cp);
+                cp.addAll(agents.jars());
+            }
+        }
+        if (rule.isCompiler()) {
+            compilerInputs = CompilerInputs.resolve(
+                    Path.of(ConfigNormalizer.rootDir(session)), Path.of(base), sources, components);
+            components
+                    .append(',')
+                    .append(text(
+                            "compiler-status", toModuleRelative(p.getBasedir().toPath(), Rule.compilerStatus(m, p))));
+        }
+        components.append(',').append(text("plugin", plugin));
+        components
+                .append(",{\"kind\":\"classpath\",\"name\":\"plugin-classpath\",\"entries\":")
+                .append(paths(pluginCp))
+                .append('}');
+        components.append(',').append(text("jvm", jvm));
+        if (rule.hasModuleInfo(sources)) {
+            components.append(',').append(text("project-version", String.valueOf(p.getVersion())));
+        }
+        long configStart = TRACE ? System.nanoTime() : 0;
+        components.append(',').append(text("config", ConfigNormalizer.normalize(m, session, p, client)));
+        long configEnd = TRACE ? System.nanoTime() : 0;
+        if (rule.isCheck()) {
+            components.append(',').append(text("verification", Verification.metadata(rule, m, session, p, client)));
+            if (!outs.isEmpty()) {
+                components.append(",{\"kind\":\"local\"}");
+            }
+        }
+        if (rule.extended()) {
+            if (rule == Rule.REPACKAGE && outs.size() == 2) {
+                replacement = SpringBootJar.prepare(Path.of(base), outs.get(0).toPath());
+                components.append(',').append(text("spring-boot-original-v1", replacement.digest()));
+            }
+            components.append(',').append(text("extended", Extended.metadata(rule, session, p, client, sources, cp)));
+            if (rule == Rule.FAILSAFE || rule == Rule.QUARKUS) {
+                components.append(",{\"kind\":\"local\"}");
+            }
+        }
+        if (rule == Rule.SUREFIRE || rule.isCheck() || rule.extended()) {
+            components
+                    .append(',')
+                    .append(text("user-properties-v3", ConfigNormalizer.normalizeUserProperties(session, p, client)));
+        } else if (rule.isJar()) {
+            components.append(',').append(text("jar-metadata-v2", rule.jarMetadata(m, session, p)));
+        }
+        // The same bytes in different roles (e.g. includesFile vs excludesFile) are not equivalent.
+        components
+                .append(",{\"kind\":\"ordered\",\"name\":\"sources\",\"paths\":")
+                .append(paths(sources))
+                .append('}');
+        if (!outputResources.isEmpty()) {
+            List<String> resourcePaths = outputResources.stream()
+                    .map(file -> toModuleRelative(p.getBasedir().toPath(), file.toPath()))
+                    .toList();
+            components
+                    .append(',')
+                    .append(text("output-resource-paths", strings(resourcePaths)))
+                    .append(",{\"kind\":\"ordered\",\"name\":\"output-resources\",\"paths\":")
+                    .append(paths(outputResources))
+                    .append('}');
+        }
+        if (!processors.isEmpty()) {
+            components
+                    .append(",{\"kind\":\"classpath\",\"name\":\"processors\",\"entries\":")
+                    .append(paths(processors))
+                    .append('}');
+        }
+        if (rule.extended()) {
+            components.append(",{\"kind\":\"ordered\",\"name\":\"binary-inputs\",\"paths\":");
+        } else {
+            components
+                    .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"compile_only\":")
+                    .append(compileOnlyCp)
+                    .append(",\"entries\":");
+        }
+        components.append(paths(cp)).append("}]");
+
+        String json = "\"id\":"
+                + q(id)
+                + ",\"base\":"
+                + q(base)
+                + ",\"outputs\":"
+                + paths(outs)
+                + ",\"components\":"
+                + components;
+        if (TRACE) {
+            long ready = System.nanoTime();
+            LOG.info(
+                    "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
+                    label(p, m),
+                    (resolved - start) / 1000,
+                    (ready - resolved) / 1000);
+            LOG.info(
+                    "[cacheteria-trace] plugin {} prepare_us={} realm_us={} artifacts_us={} classpath_us={} config_us={} request_us={}",
+                    plugin,
+                    (prepared - resolved) / 1000,
+                    (realm - prepared) / 1000,
+                    (artifacts - realm) / 1000,
+                    (classpath - artifacts) / 1000,
+                    (configEnd - configStart) / 1000,
+                    (ready - configEnd + configStart - classpath) / 1000);
+        }
+        return new Prepared(id, outs, json, compilerInputs, replacement, coverage, autoReports, dockerImages);
+    }
+
+    private DependencyContext executeCached(
+            MojoExecution m,
+            Rule rule,
+            MavenSession session,
+            MojoExecutionRunner runner,
+            List<MojoExecution> plan,
+            DependencyContext context,
+            BuildAnalysis.Goal goal,
+            int waitMillis,
+            String expectedKey,
+            ModuleCache module)
+            throws LifecycleExecutionException {
+        MavenProject p = session.getCurrentProject();
+        String label = label(p, m);
+        String base = p.getBasedir().getAbsolutePath();
+        List<File> outs;
+        CompilerInputs compilerInputs;
+        SpringBootJar replacement;
+        TestAgents coverage;
+        TestReports autoReports;
+        String dockerImages;
+        String id;
         Map<Path, FileTime> previousReports = Map.of();
         CacheteriaClient.Response lookup;
         boolean readOnly = "1".equals(System.getenv("CACHETERIA_BENCH_READ_ONLY"));
         boolean probe = waitMillis > 0 && !readOnly;
         long snapshot;
         try {
-            long start = TRACE ? System.nanoTime() : 0;
-            rule.checkCacheable(m, session, p);
             if (context == null) {
                 context = executor.newDependencyContext(session, plan);
             }
-            executor.ensureDependenciesAreResolved(m.getMojoDescriptor(), session, context);
-            rule.checkDependenciesResolved(m, session, p, client);
-            long resolved = TRACE ? System.nanoTime() : 0;
-            String jvm = rule.jvmDescription(m, session, p, toolchainManager, mojoScope);
-            String plugin = m.getGroupId() + ":" + m.getArtifactId() + ":" + m.getVersion() + ":" + m.getGoal();
-            outs = rule.outputs(m, session, p);
-            List<File> sources = rule.sources(m, session, p);
-            List<File> outputResources = rule.outputResources(m, session, p);
-            List<File> processors = rule.processorClasspath(m, session, p, repoSystem);
-            // Maven can leave the descriptor's artifact list empty until the first execution.
-            long prepared = TRACE ? System.nanoTime() : 0;
-            plugins.getPluginRealm(session, m.getMojoDescriptor().getPluginDescriptor());
-            long realm = TRACE ? System.nanoTime() : 0;
-            List<File> pluginCp = rule.pluginClasspath(m);
-            long artifacts = TRACE ? System.nanoTime() : 0;
-            List<File> cp = rule.classpath(m, session, p);
-            boolean compileOnlyCp = rule.isCompileOnlyClasspathSafe(m, session);
-            long classpath = TRACE ? System.nanoTime() : 0;
-
-            StringBuilder components = new StringBuilder("[");
-            components.append(text("resolution", "maven-plan-v3"));
-            if (rule.isTestExecution()) {
-                autoReports = TestPolicy.appendInputs(components, session, m);
-                if (autoReports != null) {
-                    dockerImages = DockerProbe.images();
-                    components.append(',').append(text("docker-images-v1", dockerImages));
-                }
-                TestAgents agents = TestAgents.resolve(m, session, p);
-                if (agents.coverage() != null) {
-                    coverage = agents;
-                    File data = Path.of(base).resolve(coverage.coverage()).toFile();
-                    Path reports = outs.get(0).toPath().normalize();
-                    if (data.toPath().startsWith(reports)
-                            || reports.startsWith(data.toPath())
-                            || !Files.notExists(reports)) {
-                        throw new IllegalStateException("JaCoCo requires a separate, fresh reports directory");
-                    }
-                    outs = List.of(outs.get(0), data);
-                    components
-                            .append(',')
-                            .append(text(
-                                    "jacoco-v1",
-                                    strings(List.of(coverage.coverage().toString(), coverage.options()))))
-                            .append(",{\"kind\":\"ordered\",\"name\":\"jacoco-agent\",\"paths\":")
-                            .append(paths(coverage.jars()))
-                            .append('}');
-                } else if (!agents.jars().isEmpty()) {
-                    cp = new ArrayList<>(cp);
-                    cp.addAll(agents.jars());
-                }
-            }
-            if (rule.isCompiler()) {
-                compilerInputs = CompilerInputs.resolve(
-                        Path.of(ConfigNormalizer.rootDir(session)), Path.of(base), sources, components);
-                components
-                        .append(',')
-                        .append(text(
-                                "compiler-status",
-                                toModuleRelative(p.getBasedir().toPath(), Rule.compilerStatus(m, p))));
-            }
-            components.append(',').append(text("plugin", plugin));
-            components
-                    .append(",{\"kind\":\"classpath\",\"name\":\"plugin-classpath\",\"entries\":")
-                    .append(paths(pluginCp))
-                    .append('}');
-            components.append(',').append(text("jvm", jvm));
-            if (rule.hasModuleInfo(sources)) {
-                components.append(',').append(text("project-version", String.valueOf(p.getVersion())));
-            }
-            long configStart = TRACE ? System.nanoTime() : 0;
-            components.append(',').append(text("config", ConfigNormalizer.normalize(m, session, p, client)));
-            long configEnd = TRACE ? System.nanoTime() : 0;
-            if (rule.isCheck()) {
-                components.append(',').append(text("verification", Verification.metadata(rule, m, session, p, client)));
-                if (!outs.isEmpty()) {
-                    components.append(",{\"kind\":\"local\"}");
-                }
-            }
-            if (rule.extended()) {
-                if (rule == Rule.REPACKAGE && outs.size() == 2) {
-                    replacement =
-                            SpringBootJar.prepare(Path.of(base), outs.get(0).toPath());
-                    components.append(',').append(text("spring-boot-original-v1", replacement.digest()));
-                }
-                components
-                        .append(',')
-                        .append(text("extended", Extended.metadata(rule, session, p, client, sources, cp)));
-                if (rule == Rule.FAILSAFE || rule == Rule.QUARKUS) {
-                    components.append(",{\"kind\":\"local\"}");
-                }
-            }
-            if (rule == Rule.SUREFIRE || rule.isCheck() || rule.extended()) {
-                components
-                        .append(',')
-                        .append(text(
-                                "user-properties-v3", ConfigNormalizer.normalizeUserProperties(session, p, client)));
-            } else if (rule.isJar()) {
-                components.append(',').append(text("jar-metadata-v2", rule.jarMetadata(m, session, p)));
-            }
-            // The same bytes in different roles (e.g. includesFile vs excludesFile) are not equivalent.
-            components
-                    .append(",{\"kind\":\"ordered\",\"name\":\"sources\",\"paths\":")
-                    .append(paths(sources))
-                    .append('}');
-            if (!outputResources.isEmpty()) {
-                List<String> resourcePaths = outputResources.stream()
-                        .map(file -> toModuleRelative(p.getBasedir().toPath(), file.toPath()))
-                        .toList();
-                components
-                        .append(',')
-                        .append(text("output-resource-paths", strings(resourcePaths)))
-                        .append(",{\"kind\":\"ordered\",\"name\":\"output-resources\",\"paths\":")
-                        .append(paths(outputResources))
-                        .append('}');
-            }
-            if (!processors.isEmpty()) {
-                components
-                        .append(",{\"kind\":\"classpath\",\"name\":\"processors\",\"entries\":")
-                        .append(paths(processors))
-                        .append('}');
-            }
-            if (rule.extended()) {
-                components.append(",{\"kind\":\"ordered\",\"name\":\"binary-inputs\",\"paths\":");
-            } else {
-                components
-                        .append(",{\"kind\":\"classpath\",\"name\":\"classpath\",\"compile_only\":")
-                        .append(compileOnlyCp)
-                        .append(",\"entries\":");
-            }
-            components.append(paths(cp)).append("}]");
-
-            String json = "{\"op\":\"lookup_staged\",\"id\":"
-                    + q(id)
-                    + ",\"base\":"
-                    + q(base)
-                    + ",\"outputs\":"
-                    + paths(outs)
+            Prepared input = prepare(m, rule, session, context, false);
+            id = input.id();
+            outs = input.outputs();
+            compilerInputs = input.compilerInputs();
+            replacement = input.replacement();
+            coverage = input.coverage();
+            autoReports = input.autoReports();
+            dockerImages = input.dockerImages();
+            String json = "{\"op\":\"lookup_staged\"," + input.json()
                     + (goal == null ? "" : ",\"timing\":true")
                     + (goal != null && goal.captureInputs() ? ",\"diagnostics\":true" : "")
                     + (readOnly || probe ? ",\"read_only\":true" : "")
-                    + (expectedKey == null ? "" : ",\"expected_key\":" + q(expectedKey))
-                    + ",\"components\":"
-                    + components;
-            if (TRACE) {
-                long ready = System.nanoTime();
-                LOG.info(
-                        "[cacheteria-trace] {}: dependency preparation {} us, lookup inputs {} us",
-                        label,
-                        (resolved - start) / 1000,
-                        (ready - resolved) / 1000);
-                LOG.info(
-                        "[cacheteria-trace] plugin {} prepare_us={} realm_us={} artifacts_us={} classpath_us={} config_us={} request_us={}",
-                        plugin,
-                        (prepared - resolved) / 1000,
-                        (realm - prepared) / 1000,
-                        (artifacts - realm) / 1000,
-                        (classpath - artifacts) / 1000,
-                        (configEnd - configStart) / 1000,
-                        (ready - configEnd + configStart - classpath) / 1000);
-            }
+                    + (expectedKey == null ? "" : ",\"expected_key\":" + q(expectedKey));
             try (RestoreStage stage = new RestoreStage()) {
                 lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
                 if (expectedKey != null && !expectedKey.equals(lookup.key)) {
@@ -375,16 +464,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                     goal.lookup(lookup);
                 }
                 if (lookup.hit) {
-                    validateState(rule, lookup.state);
+                    validateState(rule, lookup.state, compilerInputs);
                     if (replacement != null) {
                         replacement.validateHit(Path.of(base), stage, lookup);
-                    }
-                    if (compilerInputs != null) {
-                        for (String entry : lookup.state) {
-                            if (entry.startsWith("compiler_sibling:")) {
-                                compilerInputs.replay(entry.substring("compiler_sibling:".length()));
-                            }
-                        }
                     }
                     if (autoReports != null) {
                         Path reports = stage.directory.resolve(
@@ -408,14 +490,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 if (rule.extended() && autoReports == null && replacement == null) {
                     Extended.validate(rule, p, outs);
                 }
-                catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
-                replayProjectState(p, m, lookup.state, projectHelper, compilerInputs);
-                catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
-                client.hits.incrementAndGet();
-                client.restoredFiles.addAndGet(lookup.files);
-                LOG.info("[cacheteria] HIT  {} ({} files restored)", label, lookup.files);
-                if (goal != null) {
-                    goal.restored(lookup.files, lookup.executionNanos);
+                restored(session, m, lookup, compilerInputs, goal);
+                if (module != null) {
+                    module.completed();
                 }
                 return context;
             }
@@ -464,7 +541,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 return null;
             }
             try (lease) {
-                return executeCached(m, rule, session, runner, plan, null, goal, 0, lookup.key);
+                return executeCached(m, rule, session, runner, plan, null, goal, 0, lookup.key, null);
             }
         }
         if (readOnly) {
@@ -558,6 +635,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                 goal.stored(why, execution);
             }
             LOG.info("[cacheteria] MISS {} ({}) -> stored {} files", label, why, saved.stored);
+            if (module != null) {
+                module.completed();
+            }
         } catch (Exception e) {
             if (goal != null
                     && e instanceof IllegalStateException
@@ -568,6 +648,25 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             LOG.warn("[cacheteria] could not store {}: {}", label, e.getMessage());
         }
         return null;
+    }
+
+    private void restored(
+            MavenSession session,
+            MojoExecution m,
+            CacheteriaClient.Response lookup,
+            CompilerInputs compilerInputs,
+            BuildAnalysis.Goal goal)
+            throws IOException {
+        MavenProject p = session.getCurrentProject();
+        catapult.fire(ExecutionEvent.Type.MojoStarted, session, m);
+        replayProjectState(p, m, lookup.state, projectHelper, compilerInputs);
+        catapult.fire(ExecutionEvent.Type.MojoSucceeded, session, m);
+        client.hits.incrementAndGet();
+        client.restoredFiles.addAndGet(lookup.files);
+        LOG.info("[cacheteria] HIT  {} ({} files restored)", label(p, m), lookup.files);
+        if (goal != null) {
+            goal.restored(lookup.files, lookup.executionNanos);
+        }
     }
 
     private static List<String> captureProjectState(
@@ -622,7 +721,7 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
         return basedir.relativize(norm).toString().replace('\\', '/');
     }
 
-    static void validateState(Rule rule, List<String> state) throws IOException {
+    static void validateState(Rule rule, List<String> state, CompilerInputs compilerInputs) throws IOException {
         for (String entry : state) {
             int sep = entry.indexOf(':');
             if (sep <= 0 || sep == entry.length() - 1) {
@@ -641,6 +740,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                             || (rule.isCompiler()
                                     && (kind.equals("compiler_input") || kind.equals("compiler_sibling"))))) {
                 throw new IOException("unsupported Maven state entry");
+            }
+            if (kind.equals("compiler_sibling")) {
+                compilerInputs.replay(entry.substring(sep + 1));
             }
         }
     }
