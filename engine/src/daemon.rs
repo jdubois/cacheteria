@@ -485,14 +485,17 @@ fn record(
     let c = &shared.counters;
     let op = req["op"].as_str().unwrap_or("?");
     if resp["error"].is_null()
-        && !matches!(op, "lookup" | "lookup_staged" | "save" | "repo_promote")
+        && !matches!(
+            op,
+            "lookup" | "lookup_staged" | "verify_outputs" | "save" | "repo_promote"
+        )
     {
         return;
     }
     let action = req["id"].as_str().unwrap_or("-");
     let mut console = shared.console.lock().unwrap();
     // Older clients have no build ID. Only cache work, never a status probe, starts a summary.
-    if build.is_none() && matches!(op, "lookup" | "lookup_staged" | "save") {
+    if build.is_none() && matches!(op, "lookup" | "lookup_staged" | "verify_outputs" | "save") {
         let key = format!("client:{id}");
         console.join(&key, &format!("client #{id}"));
         *build = Some(key);
@@ -516,7 +519,7 @@ fn record(
     };
     let build = build.as_ref().and_then(|k| console.builds.get_mut(k));
     match op {
-        "lookup" | "lookup_staged" if resp["hit"] == true => {
+        "lookup" | "lookup_staged" | "verify_outputs" if resp["hit"] == true => {
             let files = resp["files"].as_u64().unwrap_or(0);
             c.hits.fetch_add(1, Relaxed);
             c.files_restored.fetch_add(files, Relaxed);
@@ -525,14 +528,18 @@ fn record(
                 build.hit_time += took;
             }
             if shared.verbose {
+                let detail = match resp["verified"].as_u64() {
+                    Some(count) => format!("{count} files verified in place"),
+                    None => format!("{files} files restored"),
+                };
                 console.emit(&format!(
-                    "#{id} HIT  {} key={} {files} files restored ({ms:.0}ms)",
+                    "#{id} HIT  {} key={} {detail} ({ms:.0}ms)",
                     clean(action),
                     key()
                 ));
             }
         }
-        "lookup" | "lookup_staged" => {
+        "lookup" | "lookup_staged" | "verify_outputs" => {
             c.misses.fetch_add(1, Relaxed);
             if let Some(build) = build {
                 build.miss(action, resp);

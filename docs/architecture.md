@@ -98,8 +98,38 @@ declared sibling before staged publication. Root checks and ancestor
 literal module path and declared sibling root, including `../` when present,
 because Maven compares filenames without canonicalizing them. The record
 is never an output. Inputs
-outside the checkout, pre-existing execution status or missing compiler
-tracking files prevent reuse.
+outside the checkout or missing compiler tracking files prevent reuse.
+
+For an existing javac status directory, `cacheteria.verifyCompilers=auto`
+(default) decides whether to attempt a read-only `verify_outputs` lookup.
+Two successive successful Maven executions of at least one second qualify
+that compiler goal. The faster of the two durations is the initial estimate.
+Successful verification keeps the estimate unchanged unless it costs at
+least as much as Maven, in which case learning resets. A natural fallback
+refreshes the estimate with Maven time alone, excluding the failed lookup.
+A sub-second Maven execution resets learning. There is no periodic sampling
+build, and neither clean runs nor failures contribute timings.
+
+`run/compiler-timings-v1/` holds an advisory count and duration per hashed
+checkout module path, mojo identity and plugin version. Atomic replacement
+allows concurrent observations; the last writer wins. Timings are not key
+material or evidence of correctness. Invalid history falls back to Maven.
+Explicit `true` and `false` force or disable the attempt without updating
+history. Benchmark read-only mode suppresses automatic learning and selection.
+
+When verification is selected, `createdFiles.lst`
+only proposes the set of class outputs to omit from the input fingerprint.
+All other existing files, including Kotlin classes, remain keyed. The
+clean manifest must contain exactly the proposed classes and the creation
+list, with no duplicates. Rust checks regular files, rejects symlinks and
+compares size, Unix executability and freshly computed BLAKE3 digests in
+parallel. This needs no restore stage or output blobs, even when the
+manifest comes from a pinned read-only remote. Reconstructed
+input names must match `inputFiles.lst`. A hit replays Maven state without
+publishing files or rewriting the input list. A mismatch, extra generated
+files or an unavailable clean result runs Maven without saving. This path
+uses existing clean keys and never promotes incremental outputs to clean ones.
+
 JAR goals bypass caching if path normalization would change an evaluated
 `archive` setting: the archiver can write that value literally into the manifest.
 `manifestFile` is a location only; its contents are fingerprinted separately.
@@ -132,6 +162,15 @@ the exact `.exec` file must both be absent before lookup, so a changed-file
 snapshot captures the whole result. The extension checks the execution
 data's file type, size and header before saving and again in staging before
 publication. This is not a full coverage parser. JaCoCo goals run normally.
+
+Opt-in [numbered Surefire coverage](reference.md#jacoco-coverage) uses
+`jacoco-forks-v1` instead. Its key includes the destination template, options,
+fork count and number of possible reactor-wide slots. The ordered agent
+component includes the optional Mockito agent. Only a single Surefire test
+execution with no competing test executions qualifies. Each possible
+numbered path is declared individually, never the whole build directory.
+The extension rejects pre-existing data, unexpected names and incomplete
+fork sets. Maven still merges the original per-fork files and runs its checks.
 
 Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
 manifest and project metadata, not unrelated dependency files. Class-Path,
@@ -352,6 +391,9 @@ verified import from an existing local repository. Both import paths parallelize
 across version directories (up to eight workers) under the pool writer lock.
 All classifiers and tracking records for one version stay on the same worker.
 
+`gc --verbose` reports actual manifest evictions, the recorded producer
+duration and the additional blob cost at that point in the LRU traversal.
+It does not change retention order or the grace period.
 `gc` prunes overlays of deleted/pruned Git worktrees (checked via `git worktree
 list --porcelain` when no build lease is held), evicts manifests by recency to
 meet the blob budget and sweeps unreferenced blobs and stale temporary files
@@ -515,6 +557,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `lookup` | `id`, absolute module `base`, `components`, optional `outputs`, `timing`, `diagnostics`, `read_only`, `expected_key` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss; optional `fingerprints` |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
+| `verify_outputs` | as `lookup`, with required `outputs` and nonempty `expected` array of module-relative file names with `/` separators | same response except `verified` replaces `files` on hit; no output writes or pending save, even on a miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
@@ -529,7 +572,7 @@ reservation. All three options are independent of the key namespace.
 
 `execution_ns` is the producer's Maven execution duration in nanoseconds,
 measured even without analysis. It is optional manifest metadata, not
-key material or restored state. Both lookup variants return it only with
+key material or restored state. All lookup variants return it only with
 `timing: true` and an available duration that fits a Java `long`. Untimed
 entries remain usable and older clients keep their response shape. Use
 matching versions: older engines may reject requests with new fields.
@@ -570,7 +613,7 @@ for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The extension uses only `lookup_staged`, so an older engine rejects the request
+The extension uses only `lookup_staged` and `verify_outputs`, so an older engine rejects an unknown request
 instead of writing directly to a live output directory. Each connection and
 exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
 client disables caching for the session, interrupts the socket operation or
@@ -584,7 +627,7 @@ publication uses temporary siblings and atomic file renames.
 
 The Java reader accepts only a complete flat object matching the outstanding
 operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative
-`files` count and a `state` string array (even when empty). Missing, duplicate,
+`files` count (`verified` for verification) and a `state` string array (even when empty). Missing, duplicate,
 mistyped or unexpected fields cause bypass, not a successful restore. Protocol
 expansion requires synchronized changes and cross-language coverage. There is
 no independent stable protocol version yet.

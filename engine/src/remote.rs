@@ -2,7 +2,9 @@
 //! action results and JAR summaries are not themselves content-addressed.
 use crate::hash::rel_path;
 use crate::sha::{sha256_bytes, sha256_file};
-use crate::store::{ArchiveSummary, Encoding, Manifest, Store, par_map, validate_rel_path};
+use crate::store::{
+    ArchiveSummary, Encoding, LookupMode, Manifest, Store, par_map, validate_rel_path,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
@@ -300,7 +302,7 @@ impl Store {
         parts: &BTreeMap<String, String>,
         base: &Path,
         outputs: &[PathBuf],
-        restore_root: &Path,
+        mode: &LookupMode,
     ) -> Result<Option<Manifest>> {
         let start = crate::trace::start();
         let local = self.get_manifest(key).filter(|m| {
@@ -310,6 +312,23 @@ impl Store {
                 && (outputs.is_empty() || m.files.iter().all(|f| declared(base, outputs, &f.path)))
         });
         crate::trace::finish(start, "manifest");
+        let restore_root = match mode {
+            LookupMode::Restore => base,
+            LookupMode::Staged(stage) => stage.as_path(),
+            LookupMode::Verify(expected) => {
+                let manifest = match (local, &self.remote) {
+                    (None, Some(remote)) if !parts.contains_key("location > base") => {
+                        self.fetch_manifest(remote, id, key, parts, base, outputs)?
+                    }
+                    (found, _) => found,
+                };
+                let Some(m) = manifest else { return Ok(None) };
+                let start = crate::trace::start();
+                let matched = m.verify_outputs(base, expected)?;
+                crate::trace::finish(start, "verify_outputs");
+                return Ok(matched.then_some(m));
+            }
+        };
         let staged = restore_root != base;
         if let Some(m) = local
             && self.restore_to(&m, restore_root, staged)?
@@ -339,7 +358,7 @@ impl Store {
         Ok(Some(m))
     }
 
-    fn fetch_action(
+    fn fetch_manifest(
         &self,
         remote: &Remote,
         id: &str,
@@ -358,6 +377,21 @@ impl Store {
             "remote action does not match lookup"
         );
         validate_outputs(&m, base, outputs)?;
+        Ok(Some(m))
+    }
+
+    fn fetch_action(
+        &self,
+        remote: &Remote,
+        id: &str,
+        key: &str,
+        parts: &BTreeMap<String, String>,
+        base: &Path,
+        outputs: &[PathBuf],
+    ) -> Result<Option<Manifest>> {
+        let Some(m) = self.fetch_manifest(remote, id, key, parts, base, outputs)? else {
+            return Ok(None);
+        };
         let fetch = |f: &crate::store::FileEntry| -> Result<()> {
             let path = self.blob_path(&f.hash, f.encoding)?;
             if path.try_exists()? {

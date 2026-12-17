@@ -64,7 +64,7 @@ fn lookup(
     backend: &str,
     index: &[u8],
     fault: &str,
-    stage: Option<&Path>,
+    operation: Option<Value>,
 ) -> (Value, Vec<String>) {
     let base = root.join("consumer");
     fs::create_dir_all(&base).unwrap();
@@ -155,9 +155,10 @@ fn lookup(
         .spawn()
         .unwrap();
     let mut req = request(&base);
-    if let Some(stage) = stage {
-        req["op"] = json!("lookup_staged");
-        req["stage"] = json!(stage);
+    if let Some(fields) = operation {
+        req.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
     }
     writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
     let result = child.wait_with_output().unwrap();
@@ -192,6 +193,26 @@ fn read_through_transports_fetch_only_needed_layers_then_work_offline() {
 }
 
 #[test]
+fn verify_remote_outputs_reads_the_pinned_manifest_but_no_output_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, index) = snapshot(root);
+    let target = root.join("consumer/target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("A.class"), b"class").unwrap();
+    fs::write(target.join("app.jar"), b"jar").unwrap();
+    let op = json!({"op":"verify_outputs", "expected":["target/app.jar","target/A.class"]});
+    let (hit, paths) = lookup(root, "http", &index, "", Some(op.clone()));
+    assert_eq!(hit["verified"], 2, "{hit}");
+    assert!(paths.iter().all(|p| !p.contains("/cas/")), "{paths:?}");
+    fs::write(target.join("app.jar"), b"new").unwrap();
+    let (miss, paths) = lookup(root, "http", &index, "", Some(op));
+    assert_eq!(miss["hit"], false);
+    assert!(paths.iter().all(|p| !p.contains("/cas/")), "{paths:?}");
+    assert_eq!(fs::read(target.join("app.jar")).unwrap(), b"new");
+}
+
+#[test]
 fn remote_compiler_hit_checks_inputs_in_checkout_but_restores_only_to_stage() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -205,7 +226,13 @@ fn remote_compiler_hit_checks_inputs_in_checkout_but_restores_only_to_stage() {
     fs::create_dir_all(base.join("src")).unwrap();
     fs::write(base.join("src/A.java"), "class A {}").unwrap();
     let stage = tempfile::tempdir().unwrap();
-    let (response, _) = lookup(root, "http", &index, "", Some(stage.path()));
+    let (response, _) = lookup(
+        root,
+        "http",
+        &index,
+        "",
+        Some(json!({"op":"lookup_staged","stage":stage.path()})),
+    );
     assert_eq!(response["hit"], true, "{response}");
     assert_eq!(response["state"], json!(manifest.state));
     assert_eq!(

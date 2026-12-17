@@ -44,6 +44,11 @@ also be worth reusing, especially in a new checkout with no local classes.
 You don't need worktrees: a single-module project can benefit from repeated
 clean builds, but a code change can invalidate its entire test suite.
 
+On builds without `clean`, Cacheteria [automatically checks existing Java
+classes](docs/reference.md#verify-existing-java-classes-experimental) when a
+compiler goal has been slow twice in a row. Fast up-to-date checks stay
+with Maven. Use `-Dcacheteria.verifyCompilers=false` to opt out.
+
 In our [Spring Boot benchmarks](docs/performance.md#spring-boot-builds),
 Spring Petclinic's `clean verify` took **7.7 seconds instead of 45.5** with a
 warm cache. On BootUI's Spring sample, a repeat `mvn package` took

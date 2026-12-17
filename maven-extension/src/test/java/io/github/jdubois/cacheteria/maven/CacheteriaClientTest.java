@@ -605,6 +605,10 @@ class CacheteriaClientTest {
     void requiresCompleteUnambiguousHits() throws IOException {
         String hit = "{\"hit\":true,\"key\":\"" + "a".repeat(64) + "\",\"files\":0,\"state\":[]}";
         assertTrue(new CacheteriaClient.Response("lookup", hit).hit);
+        String verified = hit.replace("\"files\":0", "\"verified\":42");
+        assertEquals(42, new CacheteriaClient.Response("verify_outputs", verified).files);
+        assertThrows(IOException.class, () -> new CacheteriaClient.Response("verify_outputs", hit));
+        assertThrows(IOException.class, () -> new CacheteriaClient.Response("lookup", verified));
         assertEquals(
                 List.of("sources", "hash"),
                 new CacheteriaClient.Response("lookup", hit.replace("[]", "[],\"fingerprints\":[\"sources\",\"hash\"]"))

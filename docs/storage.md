@@ -255,6 +255,13 @@ within the budget (default `5G`). Unreferenced blobs and new worktrees have
 a grace period (default 600 seconds). Indexes, the pool, live overlays and
 checkout outputs aren't bounded by that budget. Prefer quiet periods for GC.
 
+`cacheteria gc --max-size 2G --verbose` performs the **same cleanup** and
+logs each evicted goal to stderr. `execution` is its original Maven time
+(`unknown` if unavailable), not estimated savings. `additional_bytes` is
+what keeping that entry would have added to the blobs already selected by
+recency. It isn't reclaimed space: later entries can share blobs, and the
+grace period still applies. Use a disposable store copy to compare budgets.
+
 For a single private worktree repository, including one whose checkout still
 exists, use `cacheteria worktrees` to find its exact ID, then
 `cacheteria purge-worktree ID`. The dashboard's **Private worktrees** view
