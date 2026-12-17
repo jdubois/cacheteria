@@ -422,6 +422,17 @@ each trial the harness also restores in a fresh detached Git worktree
 (`relocated`), then changes the CLI response buffer or Petclinic's pet list
 capacity (`leaf_edit`) and checks that the edit actually changed bytecode.
 
+For the [JHipster sample application](https://github.com/jhipster/jhipster-sample-app/tree/cd6f935f6733d51b7051d1f50d418263ebc0dcd2),
+run `python3 scripts/benchmark.py --suite oss --projects jhipster --trials 3`.
+This opt-in workload uses `-P-webapp test-compile` to isolate Java compilation
+without building the frontend or running tests. In addition to clean builds,
+it compares non-clean repeats with compiler verification off (`incremental`)
+and on (`incremental_verify`), alternating their order. Each repeat follows a
+warm clean build with the same settings and a private engine. SHA-256 checks
+include generated main and test sources and Hibernate indexes. Existing
+generated sources cause a conservative bypass, so enabling verification
+doesn't imply that either compiler goal was skipped.
+
 The harness compares SHA-256 fingerprints of classes, normalized JAR entries
 and Surefire outcomes **after each trial**, including `-T 4` and every
 parallel worker. Edits use uncached controls with the same source changes.
