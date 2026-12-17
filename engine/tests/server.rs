@@ -200,6 +200,83 @@ fn waiting_for_a_test_does_not_restore_when_inputs_changed() {
 }
 
 #[test]
+fn verification_checks_the_exact_live_set_without_restoring_or_reserving_a_save() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().into()).unwrap();
+    let mut server = Server::new(store.clone());
+    let first = build(&mut server, wt.path(), "cached");
+    let class = "target/classes/A.class";
+    let path = wt.path().join(class);
+    let mut request = json!({
+        "op":"verify_outputs","base":wt.path(),"id":"g:a:compiler:compile:default",
+        "outputs":[wt.path().join("target/classes")], "expected":[class],
+        "components":[{"kind":"text","name":"config","value":"release=21"},
+                      {"kind":"files","name":"sources","paths":[wt.path().join("src")]}]
+    });
+    // Verification needs the clean manifest, but not the compressed copy of its outputs.
+    let manifest = store.get_manifest(first["key"].as_str().unwrap()).unwrap();
+    let hash = &manifest.files[0].hash;
+    fs::remove_file(
+        store
+            .root
+            .join("cas")
+            .join(&hash[..2])
+            .join(format!("{hash}.zst")),
+    )
+    .unwrap();
+    let hit = call(&mut server, request.clone());
+    assert_eq!(hit["verified"], 1);
+    assert!(hit.get("files").is_none());
+    assert_eq!(hit["key"], first["key"]);
+    request["expected"] = json!(["target/classes/B.class"]);
+    assert_eq!(call(&mut server, request.clone())["hit"], false);
+    request["expected"] = json!([class]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(call(&mut server, request.clone())["hit"], false);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let parent = path.parent().unwrap();
+        let moved = wt.path().join("elsewhere");
+        fs::rename(parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, parent).unwrap();
+        assert_eq!(call(&mut server, request.clone())["hit"], false);
+        fs::remove_file(parent).unwrap();
+        fs::rename(moved, parent).unwrap();
+    }
+    let timestamp = path.metadata().unwrap().modified().unwrap();
+    fs::write(&path, "edited").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(timestamp)
+        .unwrap();
+    assert_eq!(call(&mut server, request.clone())["hit"], false);
+    assert_eq!(fs::read(&path).unwrap(), b"edited");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(call(&mut server, request.clone())["hit"], false);
+    assert!(!path.exists());
+    let snap = call(
+        &mut server,
+        json!({"op":"snapshot","dirs":request["outputs"]}),
+    );
+    let save = server.handle(
+        &json!({"op":"save","id":request["id"],"key":first["key"],
+        "base":wt.path(),"snapshot":snap["snapshot"]})
+        .to_string(),
+    );
+    assert!(
+        save["error"]
+            .as_str()
+            .unwrap()
+            .contains("save without lookup")
+    );
+}
+
+#[test]
 fn staged_hit_never_writes_to_the_build_tree() {
     let cache = tempfile::tempdir().unwrap();
     let wt = tempfile::tempdir().unwrap();

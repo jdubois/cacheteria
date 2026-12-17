@@ -536,7 +536,8 @@ public class CacheteriaClient {
             if (operation.equals("hello") && !reader.take("ok", Boolean.class)) {
                 throw new IOException("engine rejected build handshake");
             }
-            boolean lookup = operation.equals("lookup");
+            boolean verify = operation.equals("verify_outputs");
+            boolean lookup = verify || operation.equals("lookup");
             boolean repo = operation.equals("repo_open");
             boolean promotion = operation.equals("repo_promote");
             hit = lookup && reader.take("hit", Boolean.class);
@@ -545,7 +546,7 @@ public class CacheteriaClient {
             if (lookup && !key.matches("[0-9a-f]{64}")) {
                 throw new IOException("invalid cache key");
             }
-            files = hit ? reader.count("files") : 0;
+            files = hit ? reader.count(verify ? "verified" : "files") : 0;
             executionNanos = hit ? reader.optionalTiming() : 0;
             state = hit ? List.of(reader.take("state", String[].class)) : List.of();
             changed = lookup && !hit ? List.of(reader.take("changed", String[].class)) : List.of();

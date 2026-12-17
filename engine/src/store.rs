@@ -63,6 +63,72 @@ pub struct Manifest {
     pub execution_ns: Option<u64>,
 }
 
+pub(crate) enum LookupMode {
+    Restore,
+    Staged(PathBuf),
+    Verify(Vec<String>),
+}
+
+#[cfg(unix)]
+pub(crate) fn executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+pub(crate) fn executable(_: &fs::Metadata) -> bool {
+    false
+}
+
+fn output_metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    match path.symlink_metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+impl Manifest {
+    /// Match the caller's entire ownership list before reading any manifest-selected file.
+    pub(crate) fn verify_outputs(&self, base: &Path, expected: &[String]) -> Result<bool> {
+        if expected.is_empty() || expected.len() != self.files.len() {
+            return Ok(false);
+        }
+        let mut remaining: HashSet<_> = expected.iter().collect();
+        let mut parents = HashSet::new();
+        for file in &self.files {
+            validate_rel_path(&file.path)?;
+            let rel = Path::new(&file.path);
+            if !remaining.remove(&file.path) || rel_path(Path::new(""), rel) != file.path {
+                return Ok(false);
+            }
+            for dir in rel.ancestors().skip(1) {
+                if dir.as_os_str().is_empty() || !parents.insert(dir) {
+                    break;
+                }
+                if !output_metadata(&base.join(dir))?.is_some_and(|meta| meta.is_dir()) {
+                    return Ok(false);
+                }
+            }
+        }
+        // Do not reuse a timestamp-based digest: these are the live files Maven will consume.
+        let matches = par_map(&self.files, |file| {
+            let path = base.join(&file.path);
+            let Some(meta) = output_metadata(&path)? else {
+                return Ok(false);
+            };
+            if !meta.is_file() || meta.len() != file.size || executable(&meta) != file.executable {
+                return Ok(false);
+            }
+
+            let mut hash = blake3::Hasher::new();
+            hash.update_reader(fs::File::open(path)?)?;
+            Ok(hash.finalize().to_hex().as_str() == file.hash)
+        })?;
+        Ok(matches.into_iter().all(|matched| matched))
+    }
+}
+
 /// Last key seen for an action id; used to explain cache misses.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Latest {

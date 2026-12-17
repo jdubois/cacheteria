@@ -32,7 +32,7 @@ record CompilerVerification(Path base, Path created, Set<Path> classes, List<Fil
                 }
             }
         }
-        // Treat Maven's list as a proposed ownership boundary only. The staged clean result
+        // Treat Maven's list as a proposed ownership boundary only. The clean manifest
         // must prove both the list itself and every one of its files before we skip javac.
         Set<Path> classes = new HashSet<>();
         for (String name : Files.readAllLines(created)) {
@@ -64,13 +64,18 @@ record CompilerVerification(Path base, Path created, Set<Path> classes, List<Fil
         return new CompilerVerification(base, created, classes, resources);
     }
 
-    void verify(Path stage, int count, List<String> state, CompilerInputs inputs) throws IOException {
+    String expectedFiles() {
+        List<String> names = new ArrayList<>(classes.size() + 1);
+        names.add(base.relativize(created).toString().replace(File.separatorChar, '/'));
+        for (Path file : classes) {
+            names.add(base.relativize(file).toString().replace(File.separatorChar, '/'));
+        }
+        return CacheteriaClient.strings(names);
+    }
+
+    void verifyTracking(int count, List<String> state, CompilerInputs inputs) throws IOException {
         if (count != classes.size() + 1) {
             throw new IllegalStateException("Compiler output count changed");
-        }
-        compare(stage, created);
-        for (Path file : classes) {
-            compare(stage, file);
         }
         List<String> expected = new ArrayList<>();
         for (String entry : state) {
@@ -86,16 +91,6 @@ record CompilerVerification(Path base, Path created, Set<Path> classes, List<Fil
                 || !Files.isRegularFile(tracked, LinkOption.NOFOLLOW_LINKS)
                 || !expected.equals(Files.readAllLines(tracked))) {
             throw new IllegalStateException("Compiler input tracking changed");
-        }
-    }
-
-    private void compare(Path stage, Path file) throws IOException {
-        Path reference = stage.resolve(base.relativize(file));
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                || !Files.isRegularFile(reference, LinkOption.NOFOLLOW_LINKS)
-                || Files.isExecutable(reference) != Files.isExecutable(file)
-                || Files.mismatch(reference, file) != -1) {
-            throw new IllegalStateException("Compiler output differs from clean build");
         }
     }
 }

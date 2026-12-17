@@ -1,8 +1,8 @@
 use crate::hash::{Component, Hasher, SharedMemo};
 use crate::pool::{open_repo, promote_overlay};
 use crate::store::{
-    Encoding, FileEntry, Manifest, Snapshot, Store, changed_files, encoding_for, par_map_init,
-    snapshot, validate_rel_path,
+    Encoding, FileEntry, LookupMode, Manifest, Snapshot, Store, changed_files, encoding_for,
+    executable, par_map_init, snapshot, validate_rel_path,
 };
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
@@ -38,6 +38,12 @@ enum Request {
     /// Older engines must reject this request instead of restoring directly to `base`.
     LookupStaged {
         stage: PathBuf,
+        #[serde(flatten)]
+        lookup: Lookup,
+    },
+    /// A distinct operation makes older engines fail closed rather than restore to live outputs.
+    VerifyOutputs {
+        expected: Vec<String>,
         #[serde(flatten)]
         lookup: Lookup,
     },
@@ -120,7 +126,7 @@ impl Server {
         }
     }
 
-    fn lookup(&mut self, lookup: Lookup, stage: Option<PathBuf>) -> Result<Value> {
+    fn lookup(&mut self, lookup: Lookup, mode: LookupMode) -> Result<Value> {
         let Lookup {
             id,
             base,
@@ -162,17 +168,14 @@ impl Server {
             }
             reply["fingerprints"] = json!(inputs);
         }
-        if let Some(m) = self.store.lookup(
-            &id,
-            &key,
-            &parts,
-            &base,
-            &outputs,
-            stage.as_deref().unwrap_or(&base),
-        )? {
+        let verify = matches!(mode, LookupMode::Verify(_));
+        if let Some(m) = self
+            .store
+            .lookup(&id, &key, &parts, &base, &outputs, &mode)?
+        {
             self.hasher.invalidate_under(&base);
             reply["hit"] = json!(true);
-            reply["files"] = json!(m.files.len());
+            reply[if verify { "verified" } else { "files" }] = json!(m.files.len());
             reply["state"] = json!(m.state);
             if timing && let Some(ns) = m.execution_ns.filter(|&ns| ns <= i64::MAX as u64) {
                 reply["execution_ns"] = json!(ns);
@@ -195,7 +198,7 @@ impl Server {
                 .collect(),
             None => vec![],
         };
-        if !read_only {
+        if !read_only && !verify {
             self.keys.insert(
                 key,
                 PendingLookup {
@@ -215,12 +218,18 @@ impl Server {
 
     fn dispatch(&mut self, req: Request) -> Result<Value> {
         match req {
-            Request::Lookup(lookup) => self.lookup(lookup, None),
+            Request::Lookup(lookup) => self.lookup(lookup, LookupMode::Restore),
             Request::LookupStaged { stage, lookup } => {
                 if !stage.is_absolute() || !stage.is_dir() || stage == lookup.base {
                     bail!("expected a separate absolute staging directory");
                 }
-                self.lookup(lookup, Some(stage))
+                self.lookup(lookup, LookupMode::Staged(stage))
+            }
+            Request::VerifyOutputs { expected, lookup } => {
+                if !lookup.base.is_absolute() || lookup.outputs.is_empty() || expected.is_empty() {
+                    bail!("verification requires an absolute base, outputs and expected files");
+                }
+                self.lookup(lookup, LookupMode::Verify(expected))
             }
             Request::Snapshot { dirs } => {
                 let id = self.next;
@@ -292,18 +301,11 @@ impl Server {
                                 hex
                             }
                         };
-                        #[cfg(unix)]
-                        let executable = {
-                            use std::os::unix::fs::PermissionsExt;
-                            meta.permissions().mode() & 0o111 != 0
-                        };
-                        #[cfg(not(unix))]
-                        let executable = false;
                         Ok(FileEntry {
                             path: rel.clone(),
                             hash,
                             size: meta.len(),
-                            executable,
+                            executable: executable(&meta),
                             encoding,
                         })
                     },

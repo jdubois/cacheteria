@@ -77,10 +77,11 @@ For fully uncached verification run `mvn -Dcacheteria.enabled=false clean verify
 
 For a project where Maven recompiles unchanged Java sources, try
 `mvn -Dcacheteria.verifyCompilers=true test` after a cached `clean test`.
-This is off by default. A `verified in place` hit means Cacheteria compared
-the existing Java classes and Maven tracking files to a matching clean
-result in temporary staging. It did not replace the checkout's files.
-Comparing files can cost more than Maven's own up-to-date check.
+This is off by default. A `verified in place` hit means Cacheteria checked
+the existing Java classes and Maven tracking files against a matching clean
+build. The engine hashes the files directly without unpacking a second copy
+or replacing the checkout's files. Checking them can cost more than Maven's
+own up-to-date check. Use matching engine and extension versions.
 
 Only `javac` executions with complete tracking, class-only outputs and
 no generated files qualify. Kotlin compilation still runs on non-clean

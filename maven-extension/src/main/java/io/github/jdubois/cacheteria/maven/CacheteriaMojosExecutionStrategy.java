@@ -340,7 +340,9 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
             }
             components.append(paths(cp)).append("}]");
 
-            String json = "{\"op\":\"lookup_staged\",\"id\":"
+            String json = "{\"op\":"
+                    + q(verifyCompiler ? "verify_outputs" : "lookup_staged")
+                    + ",\"id\":"
                     + q(id)
                     + ",\"base\":"
                     + q(base)
@@ -369,48 +371,53 @@ public class CacheteriaMojosExecutionStrategy implements MojosExecutionStrategy 
                         (configEnd - configStart) / 1000,
                         (ready - configEnd + configStart - classpath) / 1000);
             }
-            try (RestoreStage stage = new RestoreStage()) {
-                lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
-                if (expectedKey != null && !expectedKey.equals(lookup.key)) {
-                    throw new IllegalStateException("test inputs changed during wait");
-                }
+            if (verification != null) {
+                lookup = client.call("verify_outputs", json + ",\"expected\":" + verification.expectedFiles() + "}");
                 if (goal != null && goal.captureInputs()) {
                     goal.lookup(lookup);
                 }
-                if (verifyCompiler && !lookup.hit) {
-                    throw new IllegalStateException("No matching clean compiler result");
+                if (!lookup.hit) {
+                    throw new IllegalStateException("No matching clean compiler result or outputs differ");
                 }
-                if (lookup.hit) {
-                    validateState(rule, lookup.state);
-                    if (replacement != null) {
-                        replacement.validateHit(Path.of(base), stage, lookup);
+                validateState(rule, lookup.state);
+                verification.verifyTracking(lookup.files, lookup.state, compilerInputs);
+            } else {
+                try (RestoreStage stage = new RestoreStage()) {
+                    lookup = client.call("lookup", json + ",\"stage\":" + q(stage.directory.toString()) + "}");
+                    if (expectedKey != null && !expectedKey.equals(lookup.key)) {
+                        throw new IllegalStateException("test inputs changed during wait");
                     }
-                    if (compilerInputs != null) {
-                        for (String entry : lookup.state) {
-                            if (entry.startsWith("compiler_sibling:")) {
-                                compilerInputs.replay(entry.substring("compiler_sibling:".length()));
+                    if (goal != null && goal.captureInputs()) {
+                        goal.lookup(lookup);
+                    }
+                    if (lookup.hit) {
+                        validateState(rule, lookup.state);
+                        if (replacement != null) {
+                            replacement.validateHit(Path.of(base), stage, lookup);
+                        }
+                        if (compilerInputs != null) {
+                            for (String entry : lookup.state) {
+                                if (entry.startsWith("compiler_sibling:")) {
+                                    compilerInputs.replay(entry.substring("compiler_sibling:".length()));
+                                }
                             }
                         }
-                    }
-                    if (autoReports != null) {
-                        Path reports = stage.directory.resolve(
-                                toModuleRelative(Path.of(base), outs.get(0).toPath()));
-                        autoReports.validate(reports, Map.of(), rule);
-                    }
-                    if (coverage != null) {
-                        coverage.validate(stage.directory);
-                    }
-                    long publishStart = TRACE ? System.nanoTime() : 0;
-                    if (verification != null) {
-                        verification.verify(stage.directory, lookup.files, lookup.state, compilerInputs);
-                    } else {
+                        if (autoReports != null) {
+                            Path reports = stage.directory.resolve(
+                                    toModuleRelative(Path.of(base), outs.get(0).toPath()));
+                            autoReports.validate(reports, Map.of(), rule);
+                        }
+                        if (coverage != null) {
+                            coverage.validate(stage.directory);
+                        }
+                        long publishStart = TRACE ? System.nanoTime() : 0;
                         stage.publish(Path.of(base), outs, lookup.files, rule.isJar() || replacement != null);
-                    }
-                    if (TRACE) {
-                        LOG.info(
-                                "[cacheteria-trace] {}: publication {} us",
-                                label,
-                                (System.nanoTime() - publishStart) / 1000);
+                        if (TRACE) {
+                            LOG.info(
+                                    "[cacheteria-trace] {}: publication {} us",
+                                    label,
+                                    (System.nanoTime() - publishStart) / 1000);
+                        }
                     }
                 }
             }

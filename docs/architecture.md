@@ -101,11 +101,14 @@ is never an output. Inputs
 outside the checkout or missing compiler tracking files prevent reuse.
 
 With `cacheteria.verifyCompilers=true`, existing javac status selects a
-read-only staged lookup instead of the default bypass. `createdFiles.lst`
+read-only `verify_outputs` lookup instead of the default bypass. `createdFiles.lst`
 only proposes the set of class outputs to omit from the input fingerprint.
 All other existing files, including Kotlin classes, remain keyed. The
-staged clean entry must contain exactly the proposed classes and the same
-creation list, with matching bytes and executable bits. Reconstructed
+clean manifest must contain exactly the proposed classes and the creation
+list, with no duplicates. Rust checks regular files, rejects symlinks and
+compares size, Unix executability and freshly computed BLAKE3 digests in
+parallel. This needs no restore stage or output blobs, even when the
+manifest comes from a pinned read-only remote. Reconstructed
 input names must match `inputFiles.lst`. A hit replays Maven state without
 publishing files or rewriting the input list. A mismatch, extra generated
 files or an unavailable clean result runs Maven without saving. This path
@@ -535,6 +538,7 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `lookup` | `id`, absolute module `base`, `components`, optional `outputs`, `timing`, `diagnostics`, `read_only`, `expected_key` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss; optional `fingerprints` |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
+| `verify_outputs` | as `lookup`, with required `outputs` and nonempty `expected` array of module-relative file names with `/` separators | same response except `verified` replaces `files` on hit; no output writes or pending save, even on a miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
@@ -549,7 +553,7 @@ reservation. All three options are independent of the key namespace.
 
 `execution_ns` is the producer's Maven execution duration in nanoseconds,
 measured even without analysis. It is optional manifest metadata, not
-key material or restored state. Both lookup variants return it only with
+key material or restored state. All lookup variants return it only with
 `timing: true` and an available duration that fits a Java `long`. Untimed
 entries remain usable and older clients keep their response shape. Use
 matching versions: older engines may reject requests with new fields.
@@ -590,7 +594,7 @@ for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The extension uses only `lookup_staged`, so an older engine rejects the request
+The extension uses only `lookup_staged` and `verify_outputs`, so an older engine rejects an unknown request
 instead of writing directly to a live output directory. Each connection and
 exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
 client disables caching for the session, interrupts the socket operation or
@@ -604,7 +608,7 @@ publication uses temporary siblings and atomic file renames.
 
 The Java reader accepts only a complete flat object matching the outstanding
 operation. Lookup hits require a boolean `hit`, a 64-hex `key`, a nonnegative
-`files` count and a `state` string array (even when empty). Missing, duplicate,
+`files` count (`verified` for verification) and a `state` string array (even when empty). Missing, duplicate,
 mistyped or unexpected fields cause bypass, not a successful restore. Protocol
 expansion requires synchronized changes and cross-language coverage. There is
 no independent stable protocol version yet.
