@@ -2,9 +2,6 @@ name: BootUI coverage comparison
 
 on:
   workflow_dispatch:
-  push:
-    branches: [jdubois-bootui-build-performance]
-    paths: [.github/workflows/bootui-coverage.yml, scripts/bootui_coverage.py]
 
 permissions:
   contents: read

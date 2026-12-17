@@ -4,6 +4,35 @@
 [BootUI CLI study](#bootui-cli) · [Parallel builds](#working-in-parallel) ·
 [Measure your project](#estimate-the-gain-for-your-project)
 
+## BootUI fork coverage comparison
+
+On 17 December 2026 the [hosted pilot](https://github.com/jdubois/cacheteria/actions/runs/50028391010)
+compared the [pinned BootUI](https://github.com/jdubois/boot-ui/tree/48397ea9713e7378088cbbf0a1ee32585cd0fde3)
+engine and agent bridge on Ubuntu 24.04, Temurin 17 and the project's Maven
+wrapper (`-T 1C -Pcoverage -pl bootui-engine -am clean verify`). Both consumers
+restored the same run-specific 22.8 MB archive. The first forced fresh tests;
+the second opted into [numbered forks](reference.md#jacoco-coverage).
+
+| Job | Maven wall time | Whole job, including tool build and transfer | Outcome |
+|---|---:|---:|---|
+| [Producer](https://github.com/jdubois/cacheteria/actions/runs/50028391010/job/154219484799) | 282.38 s | 396 s | Saved both suites; cache save step 2 s |
+| [Fresh tests](https://github.com/jdubois/cacheteria/actions/runs/50028391010/job/154223659621) | 154.01 s | 249 s | Maven passed; exact coverage comparison failed |
+| [Restored tests](https://github.com/jdubois/cacheteria/actions/runs/50028391010/job/154223659731) | 16.17 s | 106 s | Matched producer reports, fork bytes and merged coverage |
+
+All three reported the same 15,828 test outcomes, including 13 skips, and
+passed Maven's JaCoCo checks. The independent fresh execution covered 93,135
+engine lines versus 93,127 for the producer. Both modules' coverage digests
+differed. **This is not evidence of equivalent fresh coverage.** Keep fork
+reuse opt-in. Timings describe one pair of consumer jobs (restore steps 1 s
+and 2 s respectively), not the full BootUI build or an amortized CI saving.
+The producer cost is separate.
+
+The manual [comparison workflow](../.github/workflows/bootui-coverage.yml)
+fails on any difference in sorted test outcomes, method/class counters or
+source-line coverage. The restore job also requires matching raw fork data.
+Only run it for trusted sources: it transfers test reports and coverage via
+a run-specific GitHub Actions cache. No release or BootUI change is required.
+
 ## Spring Boot builds
 
 On 15 December 2026, both applications reused their executable Spring Boot

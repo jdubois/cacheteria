@@ -36,7 +36,8 @@ def evidence(module):
                      for m in c.findall("method"))) for c in report.iter("class"))
     counters = counts(report)
     forks = sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in target.glob("jacoco-*.exec"))
-    if not classes or not counters or (module.name == "bootui-engine" and not lines) or len(forks) != 2 or not (target / "jacoco.exec").stat().st_size:
+    if (not classes or not counters or (module.name == "bootui-engine" and not lines)
+            or len(forks) != 2 or not (target / "jacoco.exec").stat().st_size):
         raise RuntimeError(f"Incomplete fork or merged coverage: {module.name}")
     print(module.name, len(outcomes), "tests,", sum(r[2] == "skipped" for r in outcomes), "skips,", counters)
     return dict(outcomes=digest(sorted(outcomes)), coverage=digest([classes, lines, counters]), forks=digest(forks))
