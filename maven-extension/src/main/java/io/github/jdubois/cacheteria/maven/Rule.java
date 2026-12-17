@@ -51,7 +51,6 @@ enum Rule {
     COMPILE("maven-compiler-plugin", "compile"),
     TEST_COMPILE("maven-compiler-plugin", "testCompile"),
     SUREFIRE("maven-surefire-plugin", "test"),
-    VITE("com.github.eirslett", "frontend-maven-plugin", "npm"),
     SPOTLESS("com.diffplug.spotless", "spotless-maven-plugin", "check"),
     CHECKSTYLE("maven-checkstyle-plugin", "check"),
     PMD("maven-pmd-plugin", "check"),
@@ -159,10 +158,7 @@ enum Rule {
             throws IOException, ExpressionEvaluationException {
         String version = mojo.getVersion();
         if (version == null
-                || !(this == VITE
-                        ? "2.0.2".equals(version)
-                        : version.startsWith(isKotlin() ? "2." : "3.")
-                                || (this == REPACKAGE && version.startsWith("4.")))) {
+                || !(version.startsWith(isKotlin() ? "2." : "3.") || (this == REPACKAGE && version.startsWith("4.")))) {
             throw new IllegalStateException("unsupported plugin version: " + version);
         }
         Path basedir = Path.of(ConfigNormalizer.canonical(p.getBasedir()));
@@ -171,9 +167,6 @@ enum Rule {
             if (!norm.startsWith(basedir) || norm.equals(basedir)) {
                 throw new IllegalStateException("output directory outside module basedir: " + outDir);
             }
-        }
-        if (this == VITE) {
-            return;
         }
         if (isJar()) {
             checkJarCacheable(mojo, session, p);
@@ -692,9 +685,6 @@ enum Rule {
     /** Classpath, excluding the directory this mojo writes to (it is an output, not an input). */
     List<File> classpath(MojoExecution mojo, MavenSession session, MavenProject p)
             throws DependencyResolutionRequiredException, ExpressionEvaluationException {
-        if (this == VITE) {
-            return List.of();
-        }
         if (isJar() && !usesRuntimeManifest(mojo.getConfiguration())) {
             return List.of();
         }
@@ -974,7 +964,6 @@ enum Rule {
     List<File> outputs(MojoExecution mojo, MavenSession session, MavenProject p) throws ExpressionEvaluationException {
         File target = new File(p.getBuild().getDirectory());
         return switch (this) {
-            case VITE -> ViteBuild.outputs(mojo, session, p);
             case SPOTLESS, CHECKSTYLE, PMD, ENFORCER -> Verification.outputs(this, target);
             case KOTLIN, KOTLIN_TEST, SHADE, REPACKAGE, QUARKUS, FAILSAFE -> Extended.outputs(this, mojo, session, p);
             case COMPILE -> {

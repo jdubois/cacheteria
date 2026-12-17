@@ -588,17 +588,6 @@ for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
 
-The explicitly declared [Vite build](reference.md#vite-production-builds)
-uses `vite-v1` for module-relative paths, declared outputs and the environment
-digest. Its `frontend` component (`name`, `paths`) takes the working directory
-and Node installation in that order. It freshly hashes relative names, Unix
-executability and file contents in parallel, excluding only declared output
-trees. Reinstalled dependency trees do not populate the persistent stat index.
-Relative `.bin` links must resolve to files inside the installed dependencies;
-other links bypass. Save recomputes the same component and rejects input
-changes. Unexpected Maven state, missing outputs or missing `dist/index.html`
-prevent reuse. Older engines reject the new component rather than skipping npm.
-
 The extension sends `ordered` components (`name`, `paths`) for source inputs,
 compiler output resources and the binary inputs of Kotlin, Shade, Spring Boot,
 Quarkus and Failsafe. Unlike `files`, positions including missing roots

@@ -33,28 +33,6 @@ source-line coverage. The restore job also requires matching raw fork data.
 Only run it for trusted sources: it transfers test reports and coverage via
 a run-specific GitHub Actions cache. No release or BootUI change is required.
 
-### BootUI frontend packaging
-
-On the same BootUI revision, the local `bootui-ui` experiment ran
-`mvn -B -ntp -pl bootui-ui -am -DskipTests clean package` on an M1 Pro,
-JDK 25 and Maven 3.10.3, using the project's Node 24.18.0 and npm 11.17.0.
-Both modes used a private engine, warm dependencies, analysis and tracing,
-and started without `dist` or `src/generated`. Only the treatment declared
-[`cacheteria.viteOutputs.bootui-ui.npm-build=dist,src/generated`](reference.md#vite-production-builds).
-
-| Mode | Wall times in seconds | Median wall time | Median `npm-build` |
-|---|---|---:|---:|
-| Run Vite | 41.865, 38.753, 40.270 | 40.270 s | 16.541 s |
-| Reuse Vite | 30.550, 25.367, 40.773 | 30.550 s | 7.934 s |
-
-The order alternated within pairs. The last pair was slower with reuse.
-These are three local pairs under variable load, not a general speedup
-estimate. Installations still ran. All 178 `dist` files matched a plain
-build by path and SHA-256, including their copies in `target/classes` and
-the JAR. Both generated icon files also matched. Adding an asset forced a
-miss and packaged 179 files; reverting restored 178. A separate warm run
-without `-DskipTests` still ran all 2,567 Vitest tests.
-
 ### BootUI restore and eviction profile
 
 One local JDK 17 warm run of the coverage reactor above restored 6,945
