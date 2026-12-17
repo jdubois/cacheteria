@@ -14,6 +14,8 @@ copying, `clean`, `install` and `deploy`, run normally.
 | Kotlin Maven 2.x | `compile`, `test-compile` | Restores Kotlin classes and module metadata. A following `javac` fingerprints the Kotlin outputs. |
 | Maven Surefire 3.x | `test` | Restores reports and supported [JaCoCo data](#jacoco-coverage) instead of executing tests. [Testcontainers modules](#testcontainers) also check Docker by default. |
 | Maven JAR 3.x | `jar`, `test-jar` | Restores the archive and reestablishes the main or attached artifact. |
+| Apache Felix Maven Bundle 6.2.0 | `manifest` | Restores the generated OSGi manifest under `target/classes/META-INF` for standard JAR projects. |
+| ModiTect 1.3.0.Final | `add-module-info` | Restores the modular main JAR, its `modules/` copy and the `moditect/` working files. |
 | Maven Shade 3.x | `shade` | Restores and attaches a separate shaded JAR. Requires `shadedArtifactAttached=true`, `createDependencyReducedPom=false`, no minimization, transformers or extra archives. |
 | Spring Boot 3.x/4.x | `repackage` | Restores the executable main JAR and its `.jar.original` backup or attaches a separate classified JAR. |
 
@@ -24,12 +26,43 @@ nonstandard output locations run normally. The exact input JAR matters:
 set `project.build.outputTimestamp` for reproducible archives. Shade still
 requires a separate classifier.
 
+Felix requires a fresh manifest and the default manifest-only configuration.
+Custom Bnd instructions, filters, archive settings, SCR export, unpacking,
+rebuild and incremental modes run normally. The JAR plugin may reference
+the generated manifest. ModiTect supports generating a descriptor for
+the plain main JAR with `moduleInfo` (`exports` and `addServiceUses`), an
+optional `--multi-release=N` argument to `jdeps` and fresh default output
+directories. External descriptors, additional modules, exclusions and
+versioned descriptor destinations are not cached.
+
 Java compiler goals can use additional source roots in sibling directories
 under the Maven project root, including those registered by `build-helper`.
 Declare them before compilation. Cacheteria fingerprints the roots and
 rebuilds Maven's input list for the current checkout. Source directories
 outside that checkout, symlinks to sibling source roots and outputs outside
 the module are not supported.
+
+### Module fast path
+
+For an unchanged Java JAR module, `MODULE HIT core (4 goals)` means a single
+lookup staged both compilations, Surefire reports and the JAR. A `test`
+build can group the first three. Maven still runs `clean` and both resource
+goals in their usual order. The summary, analysis and dashboard still count
+individual goals. A restored report does not mean the tests ran again.
+
+Cacheteria tries this automatically for a fresh output tree and the standard
+lifecycle bindings through `test`, `package` or `verify`, without test
+resource directories. A Checkstyle check at `validate` or a final ModiTect
+rewrite can run separately on either side of the group. Interleaved goals
+such as Felix manifest generation use per-goal caching instead. Custom outputs, test agents,
+Testcontainers, fresh-test policies, coordinated tests and input diagnostics
+use the usual goal path. A changed input or missing entry also falls back:
+editing a test need not invalidate main classes or the JAR.
+
+The first qualifying build learns the group. The next unchanged build can
+avoid repeated class-directory scans and engine requests. A miss adds work,
+so for frequently changing modules compare your usual build with
+`-Dcacheteria.module=false`. This disables grouping, not the goal cache.
 
 ### Verification checks
 
@@ -40,11 +73,20 @@ to run them normally without disabling other cache rules.
 |---|---|
 | Enforcer 3.x `enforce` | Java and Maven version requirements |
 | Spotless 3.x `check` | Java, UNIX line endings, only `trimTrailingWhitespace` or `endWithNewline` |
-| Checkstyle 3.x `check` | Bundled Sun or Google policies |
+| Checkstyle 3.x `check` | Bundled Sun or Google policies, or self-contained local XML using supported built-in checks |
 | PMD 3.28.0 `check` | `skipPmdError=false`, default rules and reports |
 
-Custom policies and Git-dependent formatting run normally. Reports and
-indexes containing local paths are only reused within the same checkout.
+For local Checkstyle rules, `configLocation` must resolve unambiguously in
+the module or a parent within the checkout. A single plugin dependency on
+`com.puppycrawl.tools:checkstyle` can select the Checkstyle version. The
+[supported checks](../maven-extension/src/main/java/io/github/jdubois/cacheteria/maven/CheckstyleRules.java)
+include formatting, naming, import and line-length checks. External
+suppressions, property expansion, custom checks and nonstandard report
+locations run normally. Checkstyle reports and incremental files contain
+local paths, so a different worktree runs the check again.
+
+Other custom policies and Git-dependent formatting run normally. Reports
+and indexes containing local paths are only reused within the same checkout.
 
 ### When reuse is unsafe
 
@@ -329,6 +371,7 @@ its absolute path for Maven and run `"$CACHETERIA_BIN"` instead of
 | Setting | Default | Effect |
 |---|---|---|
 | `-Dcacheteria.enabled=false` | `true` | Disable build caching and worktree repositories. Maven still has to load the extension. |
+| `-Dcacheteria.module=false` | `true` | Disable the [module fast path](#module-fast-path) and look up goals individually. |
 | `-Dcacheteria.analyze=true` | `false` | Write [local goal timings and cache decisions](performance.md#analyze-a-local-build) to `cacheteria-analysis.json` in the top-level project's build directory. |
 | `-Dcacheteria.verifyCompilers` | `auto` | [Verify existing Java classes](#verify-existing-java-classes-experimental) selectively, on every eligible run (`true`), or never (`false`). |
 | `CACHETERIA_CAPTURE_INPUTS=1` | Unset | Include diagnostic fingerprints in local analysis for [comparing two reports](performance.md#compare-two-builds). Requires analysis recording. |

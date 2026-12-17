@@ -4,7 +4,9 @@
 
 The [Apache Maven Build Cache Extension](https://maven.apache.org/extensions/maven-build-cache-extension/concepts.html)
 computes a cache key per **module** and supports local and remote caches.
-Cacheteria caches outputs locally, one **goal execution** at a time.
+Cacheteria stores each **goal execution** separately. Its
+[module fast path](reference.md#module-fast-path) can restore several goals
+in one lookup without making the whole module the unit of invalidation.
 If you change only a test, Maven can restore the module's main classes,
 recompile the tests and run them again. Unsupported goals run normally.
 See the [six-module comparison](README.md#how-does-this-compare-with-module-level-caching).

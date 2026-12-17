@@ -140,7 +140,7 @@ SUMMARY_RE = re.compile(
     r"(?:, (?P<unsupported>\d+) unsupported)?(?:, (?P<disabled>\d+) disabled)?"
     r"(?:, \d+ of (?P<goals>\d+) goals reused)?"
 )
-TRACE_RE = re.compile(r"\[cacheteria-trace\] (lookup(?:_staged)?|restore|save): \d+ calls, ([0-9.]+)(ms|s|us|µs|ns)")
+TRACE_RE = re.compile(r"\[cacheteria-trace\] (lookup(?:_staged|_module)?|restore|save(?:_module)?): \d+ calls, ([0-9.]+)(ms|s|us|µs|ns)")
 PUBLISH_RE = re.compile(r"\[cacheteria-trace\] .*: publication (\d+) us")
 
 
@@ -167,7 +167,7 @@ def trace_timings(output: str) -> dict[str, float | None]:
     timings: dict[str, float | None] = dict.fromkeys(("lookup_ms", "restore_ms", "save_ms", "publish_ms"))
     scale = {"s": 1000, "ms": 1, "us": 0.001, "µs": 0.001, "ns": 0.000001}
     for op, val, unit in TRACE_RE.findall(output):
-        key = op.removesuffix("_staged") + "_ms"
+        key = op.split("_", 1)[0] + "_ms"
         timings[key] = (timings[key] or 0) + float(val) * scale[unit]
     if times := PUBLISH_RE.findall(output):
         timings["publish_ms"] = sum(map(int, times)) / 1000

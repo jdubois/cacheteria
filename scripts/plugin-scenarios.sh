@@ -27,6 +27,15 @@ cat > pom.xml <<'EOF'
       <configuration><archive><manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile></archive></configuration>
     </plugin>
   </plugins></build>
+  <profiles><profile><id>jpms</id><build><plugins>
+    <plugin><groupId>org.moditect</groupId><artifactId>moditect-maven-plugin</artifactId><version>1.3.0.Final</version>
+      <executions><execution><phase>package</phase><goals><goal>add-module-info</goal></goals></execution></executions>
+      <configuration><overwriteExistingFiles>true</overwriteExistingFiles>
+        <module><moduleInfo><exports>*;</exports></moduleInfo></module>
+        <jdepsExtraArgs><arg>--multi-release=9</arg></jdepsExtraArgs>
+      </configuration>
+    </plugin>
+  </plugins></build></profile></profiles>
 </project>
 EOF
 echo 'package demo; public class Example { public java.util.List<String> names; }' > src/main/java/demo/Example.java
@@ -54,6 +63,75 @@ PY
   "$CACHETERIA_BIN" analyze --compare "$work/first.json" > "$work/changes.txt"
   grep -Fq 'generated git.properties' "$work/changes.txt"
 )
+
+run clean package -Pjpms > jpms.log 2>&1
+cp target/bundle-1.jar "$work/modular.jar"
+cp target/classes/META-INF/MANIFEST.MF "$work/manifest"
+run clean package -Pjpms > jpms-warm.log 2>&1
+grep -Fq 'HIT  bundle bundle:manifest' jpms-warm.log
+grep -Fq 'HIT  bundle moditect:add-module-info' jpms-warm.log
+if grep -Fq 'MODULE HIT bundle' jpms-warm.log; then exit 1; fi
+cmp "$work/manifest" target/classes/META-INF/MANIFEST.MF
+cmp "$work/modular.jar" target/bundle-1.jar
+cmp target/modules/bundle-1.jar target/bundle-1.jar
+test -s target/moditect/generated-sources/bundle/module-info.java
+unzip -p target/bundle-1.jar module-info.class > "$work/descriptor"
+test -s "$work/descriptor"
+echo 'package demo; public class Example { public java.sql.Connection c; }' > src/main/java/demo/Example.java
+run clean package -Pjpms > jpms-edit.log 2>&1
+grep -Fq 'MISS bundle bundle:manifest' jpms-edit.log
+grep -Fq 'MISS bundle moditect:add-module-info' jpms-edit.log
+grep -Fq 'java.sql' target/moditect/generated-sources/bundle/module-info.java
+run clean package -Pjpms -Dmoditect.jvmVersion=9 > versioned.log 2>&1
+grep -Fq 'cache bypassed for bundle moditect:add-module-info' versioned.log
+unzip -p target/bundle-1.jar META-INF/versions/9/module-info.class > "$work/versioned"
+test -s "$work/versioned"
+run clean process-classes -DsupportIncrementalBuild=true > incremental.log 2>&1
+grep -Fq 'unsupported bundle option: supportIncrementalBuild' incremental.log
+
+mkdir -p "$work/custom/.mvn" "$work/custom/module/src/main/java/demo"
+cd "$work/custom"
+cat > pom.xml <<'EOF'
+<project>
+  <modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>custom</artifactId><version>1</version>
+  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+  <packaging>pom</packaging><modules><module>module</module></modules>
+  <build><plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId><version>3.4.0</version>
+    <dependencies><dependency><groupId>com.puppycrawl.tools</groupId><artifactId>checkstyle</artifactId><version>9.3</version></dependency></dependencies>
+    <executions><execution><phase>validate</phase><goals><goal>check</goal></goals>
+      <configuration><configLocation>rules.xml</configLocation></configuration>
+    </execution></executions>
+  </plugin></plugins></build>
+</project>
+EOF
+cat > module/pom.xml <<'EOF'
+<project><modelVersion>4.0.0</modelVersion>
+  <parent><groupId>demo</groupId><artifactId>custom</artifactId><version>1</version></parent>
+  <artifactId>library</artifactId>
+</project>
+EOF
+cat > rules.xml <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC "-//Puppy Crawl//DTD Check Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<module name="Checker"><module name="LineLength"><property name="max" value="100"/></module></module>
+EOF
+printf 'package demo;\npublic class Example {}\n' > module/src/main/java/demo/Example.java
+run -pl module clean package > first.log 2>&1
+cp module/target/checkstyle-result.xml result.xml
+run -pl module clean package > warm.log 2>&1
+grep -Fq 'HIT  library checkstyle:check' warm.log
+grep -Fq 'MODULE HIT library (4 goals)' warm.log
+cmp rules.xml module/target/checkstyle-checker.xml
+cmp result.xml module/target/checkstyle-result.xml
+sed -i.bak 's/value="100"/value="10"/' rules.xml
+for i in 1 2; do
+  if run -pl module clean validate > violation.log 2>&1; then exit 1; fi
+  grep -Fq 'LineLength' violation.log
+done
+mv rules.xml.bak rules.xml
+printf '// %120s\n' x >> module/src/main/java/demo/Example.java
+if run -pl module clean validate > source-edit.log 2>&1; then exit 1; fi
+grep -Fq 'LineLength' source-edit.log
 
 mkdir -p "$work/checks/.mvn" "$work/checks/src/main/java/demo"
 cd "$work/checks"

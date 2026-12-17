@@ -233,7 +233,21 @@ printf 'lib-1.jar>central=\n' > "$probe/_remote.repositories"
 (cd "$M" && "${MVN:-mvn}" -B -ntp -o validate > "$WORK/offline.log" 2>&1)
 test -f "$probe/lib-1.jar"
 build "$M" $TOTAL "warm rebuild, same checkout"
+test "$(grep -Fc '[cacheteria] MODULE HIT ' "$M.build.log")" = 6
 build "$W" $TOTAL "warm rebuild, other git worktree"
+test "$(grep -Fc '[cacheteria] MODULE HIT ' "$W.build.log")" = 6
+for file in test-classes/demo/core/C1Test.class surefire-reports/TEST-demo.core.C1Test.xml core-1.0-SNAPSHOT.jar; do
+  cmp "$M/core/target/$file" "$W/core/target/$file"
+done
+build "$M" 4 "goal-only mode reuses the same actions" -pl core -Dcacheteria.module=false
+if grep -Fq 'MODULE HIT' "$M.build.log"; then exit 1; fi
+mkdir -p "$M/core/src/test/resources"
+echo 'new input' > "$M/core/src/test/resources/probe.txt"
+build "$M" 2 "test resources force ordinary goal invalidation" -pl core
+grep -Fq 'MISS core surefire:test' "$M.build.log"
+cmp "$M/core/src/test/resources/probe.txt" "$M/core/target/test-classes/probe.txt"
+rm "$M/core/src/test/resources/probe.txt"
+rmdir "$M/core/src/test/resources"
 
 # An abruptly stopped instance can leave both sockets behind with no listener.
 python3 - "$CACHETERIA_DIR/run" <<'PY'
@@ -379,6 +393,9 @@ build "$W" $ALMOST "comment-only change in root module (core)"
 reset "$W"
 echo "// comment" >> "$W/core/src/test/java/demo/core/C1Test.java"
 build "$W" $ALMOST "test-only change in root module (core)"
+grep -Fq 'MISS core compiler:testCompile' "$W.build.log"
+grep -Fq 'HIT  core jar:jar' "$W.build.log"
+if grep -Fq 'MODULE HIT core ' "$W.build.log"; then exit 1; fi
 reset "$W"
 echo "// comment" >> "$W/app/src/main/java/demo/app/C1.java"
 build "$W" $ALMOST "comment-only change in leaf module (app)"
@@ -838,6 +855,7 @@ check "Maven connected to the running instance" $status
 # reusing all 12 compiles + 6 jars + core Surefire (19 hits); second `-T 2` build hits all 24 steps.
 build "$WORK/wt2" 19 "first -T 2 verify through shared instance" -T 2
 build "$WORK/wt2" $TOTAL "warm -T 2 verify through shared instance" -T 2
+grep -Fq 'MODULE HIT app (4 goals)' "$WORK/wt2.build.log"
 # The dashboard observes the whole Maven session, not only successful cache requests.
 python3 - "$CACHETERIA_BIN" <<'PY'
 import json, subprocess, sys, urllib.request

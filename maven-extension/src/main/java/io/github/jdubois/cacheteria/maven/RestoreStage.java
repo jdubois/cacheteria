@@ -26,64 +26,105 @@ final class RestoreStage implements AutoCloseable {
     }
 
     void publish(Path base, List<File> outputs, int expected, boolean archive) throws IOException {
+        var publication = publication(base, outputs, expected, archive);
+        validate(List.of(publication));
+        publication.publish();
+    }
+
+    Publication publication(Path base, List<File> outputs, int expected, boolean archive) {
         Path module = base.toAbsolutePath().normalize();
         List<Path> roots = outputs.stream()
                 .map(file -> file.toPath().toAbsolutePath().normalize())
                 .toList();
-        List<Path> files = new ArrayList<>();
+        return new Publication(directory, module, roots, new ArrayList<>(), expected, archive);
+    }
+
+    void validate(List<Publication> publications) throws IOException {
+        Path module = publications.get(0).module;
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                 Path dest = module.resolve(directory.relativize(file));
-                if (!attrs.isRegularFile()
-                        || (archive ? !roots.contains(dest) : roots.stream().noneMatch(dest::startsWith))) {
+                Publication owner = null;
+                for (Publication publication : publications) {
+                    if (publication.contains(dest)) {
+                        if (owner != null) {
+                            throw new IOException("overlapping staged output " + file);
+                        }
+                        owner = publication;
+                    }
+                }
+                if (!attrs.isRegularFile() || owner == null) {
                     throw new IOException("unexpected staged output " + file);
                 }
-                files.add(dest);
+                owner.files.add(dest);
                 return FileVisitResult.CONTINUE;
             }
         });
-        if (files.size() != expected || (archive && expected != roots.size())) {
-            throw new IOException("incomplete staged restore");
+        for (Publication publication : publications) {
+            publication.check();
         }
-        if (archive && roots.size() == 2) {
-            // Publish the backup first so a failure still leaves Maven its plain input.
-            files.sort(Comparator.comparing(path -> path.equals(roots.get(0))));
-        }
-        List<Path> created = new ArrayList<>();
-        Path prepared = null;
-        Path moved = null;
-        try {
-            for (Path dest : files) {
-                // The walk is depth-first: a renamed subtree's remaining files are contiguous.
-                if (moved != null && dest.startsWith(moved)) {
-                    created.add(dest);
-                    continue;
+    }
+
+    record Publication(Path directory, Path module, List<Path> roots, List<Path> files, int expected, boolean archive) {
+        boolean contains(Path dest) {
+            if (archive) {
+                return roots.contains(dest);
+            }
+            for (Path root : roots) {
+                if (dest.startsWith(root)) {
+                    return true;
                 }
-                Path parent = dest.getParent();
-                Path file = directory.resolve(module.relativize(dest));
-                if (!parent.equals(prepared)) {
-                    if (!archive
-                            && roots.stream().anyMatch(parent::startsWith)
-                            && publishNewDirectory(file.getParent(), parent)) {
-                        moved = parent;
+            }
+            return false;
+        }
+
+        void check() throws IOException {
+            if (files.size() != expected || (archive && expected != roots.size())) {
+                throw new IOException("incomplete staged restore");
+            }
+            if (archive && roots.size() == 2) {
+                // Publish the backup first so a failure still leaves Maven its plain input.
+                files.sort(Comparator.comparing(path -> path.equals(roots.get(0))));
+            }
+        }
+
+        void publish() throws IOException {
+            List<Path> created = new ArrayList<>();
+            Path prepared = null;
+            Path moved = null;
+            try {
+                for (Path dest : files) {
+                    // The walk is depth-first: a renamed subtree's remaining files are contiguous.
+                    if (moved != null && dest.startsWith(moved)) {
                         created.add(dest);
                         continue;
                     }
-                    Files.createDirectories(parent);
-                    prepared = parent;
+                    Path parent = dest.getParent();
+                    Path file = directory.resolve(module.relativize(dest));
+                    if (!parent.equals(prepared)) {
+                        if (!archive
+                                && roots.stream().anyMatch(parent::startsWith)
+                                && publishNewDirectory(file.getParent(), parent)) {
+                            moved = parent;
+                            created.add(dest);
+                            continue;
+                        }
+                        Files.createDirectories(parent);
+                        prepared = parent;
+                    }
+                    boolean fresh = Files.notExists(dest, LinkOption.NOFOLLOW_LINKS);
+                    publishFile(file, dest);
+                    if (fresh) {
+                        created.add(dest);
+                    }
                 }
-                boolean fresh = Files.notExists(dest, LinkOption.NOFOLLOW_LINKS);
-                publishFile(file, dest);
-                if (fresh) {
-                    created.add(dest);
+            } catch (IOException e) {
+                for (Path file : created) {
+                    Files.deleteIfExists(file);
                 }
+                throw e;
             }
-        } catch (IOException e) {
-            for (Path file : created) {
-                Files.deleteIfExists(file);
-            }
-            throw e;
         }
     }
 

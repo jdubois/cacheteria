@@ -13,6 +13,9 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod module;
+use module::{Goal, Module};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lookup {
@@ -40,6 +43,16 @@ enum Request {
         stage: PathBuf,
         #[serde(flatten)]
         lookup: Lookup,
+    },
+    LookupModule {
+        stage: PathBuf,
+        id: String,
+        base: PathBuf,
+        goals: Vec<Goal>,
+    },
+    SaveModule {
+        base: PathBuf,
+        key: String,
     },
     /// A distinct operation makes older engines fail closed rather than restore to live outputs.
     VerifyOutputs {
@@ -87,6 +100,7 @@ pub struct Server {
     hasher: Hasher,
     snapshots: HashMap<u64, (Vec<PathBuf>, Snapshot)>,
     keys: HashMap<String, PendingLookup>,
+    modules: HashMap<PathBuf, Module>,
     repo_session: Option<(String, File)>,
     next: u64,
 }
@@ -99,6 +113,7 @@ impl Server {
             hasher,
             snapshots: HashMap::new(),
             keys: HashMap::new(),
+            modules: HashMap::new(),
             repo_session: None,
             next: 1,
         }
@@ -111,6 +126,7 @@ impl Server {
             hasher,
             snapshots: HashMap::new(),
             keys: HashMap::new(),
+            modules: HashMap::new(),
             repo_session: None,
             next: 1,
         }
@@ -173,6 +189,9 @@ impl Server {
             .store
             .lookup(&id, &key, &parts, &base, &outputs, &mode)?
         {
+            if !verify && let Some(module) = self.modules.get_mut(&base) {
+                module.record(&m, &outputs, &components);
+            }
             self.hasher.invalidate_under(&base);
             reply["hit"] = json!(true);
             reply[if verify { "verified" } else { "files" }] = json!(m.files.len());
@@ -218,6 +237,13 @@ impl Server {
 
     fn dispatch(&mut self, req: Request) -> Result<Value> {
         match req {
+            Request::LookupModule {
+                stage,
+                id,
+                base,
+                goals,
+            } => self.lookup_module(stage, id, base, goals),
+            Request::SaveModule { base, key } => self.save_module(base, key),
             Request::Lookup(lookup) => self.lookup(lookup, LookupMode::Restore),
             Request::LookupStaged { stage, lookup } => {
                 if !stage.is_absolute() || !stage.is_dir() || stage == lookup.base {
@@ -311,14 +337,18 @@ impl Server {
                     },
                 )?;
                 let n = files.len();
-                self.store.put_manifest(&Manifest {
+                let manifest = Manifest {
                     id,
                     key,
                     components,
                     files,
                     state,
                     execution_ns,
-                })?;
+                };
+                self.store.put_manifest(&manifest)?;
+                if let Some(module) = self.modules.get_mut(&base) {
+                    module.record(&manifest, &pending_outputs, &pending_components);
+                }
                 self.hasher.invalidate_under(&base);
                 Ok(json!({ "stored": n }))
             }

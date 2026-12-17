@@ -427,6 +427,57 @@ producer option, manifest exclusion or new cache rule is applied to users'
 builds. Read-only misses also reran tests that ordinary writes could reuse
 on the next build, so the default write policy is unchanged.
 
+### Module fast path
+
+The [module fast path](reference.md#module-fast-path) cut 32 goal lookups
+to eight module lookups in the synthetic Java reactor. In three rotating
+trials of `clean package` on macOS arm64 (Maven 3.10.3, OpenJDK 27), the
+median warm build took **5.3% less time** than goal-only Cacheteria. The
+median in a second worktree fell **9.2%**.
+
+| Median wall time | Goal-only (`4dfc206`) | Module fast path | Apache 1.3.0 |
+|---|---:|---:|---:|
+| Empty build cache | 6.226 s | 6.238 s | 5.828 s |
+| Warm, same worktree | 1.931 s | 1.828 s | 1.824 s |
+| Warm, second worktree | 1.853 s | 1.683 s | 1.734 s |
+
+All three matched uncached Maven for class files, normalized JAR contents,
+test outcomes and the sampled loose resource. The two module approaches
+were close on warm builds; this small fixture does not establish a general
+winner. Indexing adds work on a miss, and the warm wall-time improvement
+did not consistently reduce CPU time.
+
+```sh
+python3 -m scripts.benchmark_workflows --project synthetic --scenario warm \
+  --trials 3 --ab 4dfc206 --apache --output /tmp/module-warm.json
+```
+
+### Plugin-heavy builds
+
+The synthetic result does not predict the cost of running extra plugins.
+On the pinned OpenFeign and Druid workloads, extending **individual goal**
+coverage saved more time than grouping lookups. Neither project used the
+module shortcut in these measurements.
+
+| Warm `clean package` | Before (`3edcbc5`) | With plugin rules | Apache 1.3.0 |
+|---|---:|---:|---:|
+| OpenFeign, selected modules (JDK 25) | 5.420 s | 3.711 s | 3.109 s |
+| Druid core, selected tests (JDK 21) | 25.600 s | 8.585 s | 7.080 s |
+
+These are medians of three rotated warm runs in the same checkout per
+mode, after one fill, with Maven 3.10.3 on macOS arm64. Classes, normalized
+JARs and Surefire outcomes matched plain Maven. OpenFeign reused 46 of 97
+goals instead of 32, including seven Felix manifests and seven ModiTect
+rewrites. Its loose manifests and generated module sources also matched.
+Grouping just test compilation, Surefire and JAR after manifest generation
+was slower in a separate experiment, so that partial group is not enabled.
+
+Druid reused five of nine goals instead of four. Cacheteria restored all
+four Checkstyle files byte for byte from its fill. The Apache control
+skipped Checkstyle without restoring `checkstyle-result.xml`; the report
+outputs are **not** equivalent. The Checkstyle gain applies to repeat
+builds in the same checkout, not fresh worktrees.
+
 ### Other reproducible benchmarks
 
 The [seven-project benchmark](#clean-builds-across-seven-projects) uses

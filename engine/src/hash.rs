@@ -22,7 +22,7 @@ const STAT_FILE_NAMESPACE: &[u8] = b"cacheteria-stat-file-v3\0";
 const MAX_SHARED_MEMO_ENTRIES: usize = 32_768;
 
 /// A named part of a cache key, sent by the Maven extension.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Component {
     /// Restrict reports embedding absolute filenames to the producing checkout.
@@ -33,6 +33,8 @@ pub enum Component {
     Files { name: String, paths: Vec<PathBuf> },
     /// Raw files in resolution order (packagers may embed entire JARs).
     Ordered { name: String, paths: Vec<PathBuf> },
+    /// Ordered raw trees with nested action outputs omitted on lookup and save.
+    Tree { name: String, paths: Vec<PathBuf> },
     /// Ordered classpath: directories and archives hashed by normalized content.
     Classpath {
         name: String,
@@ -49,6 +51,7 @@ impl Component {
             Component::Text { name, .. }
             | Component::Files { name, .. }
             | Component::Ordered { name, .. }
+            | Component::Tree { name, .. }
             | Component::Classpath { name, .. } => name,
         }
     }
@@ -425,9 +428,15 @@ impl Hasher {
             Component::Text { value, .. } => {
                 h.update(value.as_bytes());
             }
-            Component::Ordered { paths, .. } => {
+            Component::Ordered { paths, .. } | Component::Tree { paths, .. } => {
+                let exclude = if matches!(c, Component::Tree { .. }) {
+                    h.update(b"tree-v1\0");
+                    exclude_dirs
+                } else {
+                    &[]
+                };
                 for (index, path) in paths.iter().enumerate() {
-                    let digest = self.tree(path)?;
+                    let digest = self.tree_inner(path, false, exclude)?;
                     h.update(digest.as_bytes());
                     h.update(&[0]);
                     details.push((format!("{index}:{}", label(base, path)), digest));
@@ -551,7 +560,9 @@ impl Hasher {
                             "key_plugin"
                         }
                         Component::Classpath { .. } => "key_classpath",
-                        Component::Ordered { .. } | Component::Files { .. } => "key_files",
+                        Component::Ordered { .. }
+                        | Component::Tree { .. }
+                        | Component::Files { .. } => "key_files",
                         _ => "key_metadata",
                     },
                 );

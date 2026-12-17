@@ -540,7 +540,7 @@ class CacheteriaClientTest {
         for (String entry : List.of("artifact:../x", "artifact:/abs", "bogus:x", "compiler_input:file", "artifact:")) {
             assertThrows(
                     IOException.class,
-                    () -> CacheteriaMojosExecutionStrategy.validateState(Rule.SUREFIRE, List.of(entry)));
+                    () -> CacheteriaMojosExecutionStrategy.validateState(Rule.SUREFIRE, List.of(entry), null));
         }
     }
 
@@ -599,6 +599,58 @@ class CacheteriaClientTest {
         CacheteriaClient.Response r = new CacheteriaClient.Response("lookup", json);
         assertEquals(List.of("path\\with\"quote\nand\u0007bell", "sources > C:\\mod\\src", "config"), r.changed);
         assertTrue(!r.hit);
+    }
+
+    @Test
+    void rejectsUntrackedInputsInLocalCheckstyleRules() {
+        for (String rule : List.of(
+                "<module name=\"SuppressionFilter\"><property name=\"file\" value=\"other.xml\"/></module>",
+                "<module name=\"my.CustomCheck\"/>",
+                "<property name=\"cacheFile\" value=\"cache.bin\"/>",
+                "<property name=\"charset\" value=\"${custom.encoding}\"/>")) {
+            String xml = "<module name=\"Checker\">" + rule + "</module>";
+            assertThrows(IllegalStateException.class, () -> CheckstyleRules.validateXml(xml));
+        }
+    }
+
+    @Test
+    void validatesAllModuleOutputsBeforePublishingInGoalOrder(@TempDir Path base) throws IOException {
+        Path classes = base.resolve("target/classes");
+        Path jar = base.resolve("target/app.jar");
+        try (var stage = new RestoreStage()) {
+            Files.createDirectories(stage.directory.resolve("target/classes"));
+            Files.writeString(stage.directory.resolve("target/classes/A.class"), "class");
+            var compile = stage.publication(base, List.of(classes.toFile()), 1, false);
+            var archive = stage.publication(base, List.of(jar.toFile()), 1, true);
+            assertThrows(IOException.class, () -> stage.validate(List.of(compile, archive)));
+            assertFalse(Files.exists(classes));
+        }
+        try (var stage = new RestoreStage()) {
+            Files.createDirectories(stage.directory.resolve("target/classes"));
+            Files.writeString(stage.directory.resolve("target/classes/A.class"), "class");
+            Files.writeString(stage.directory.resolve("target/app.jar"), "jar");
+            var compile = stage.publication(base, List.of(classes.toFile()), 1, false);
+            var archive = stage.publication(base, List.of(jar.toFile()), 1, true);
+            stage.validate(List.of(compile, archive));
+            compile.publish();
+            assertEquals("class", Files.readString(classes.resolve("A.class")));
+            assertFalse(Files.exists(jar));
+            archive.publish();
+            assertEquals("jar", Files.readString(jar));
+        }
+    }
+
+    @Test
+    void moduleHitsRequireCompleteMembersAndMatchingFileCounts() throws IOException {
+        String key = CacheteriaClient.q("a".repeat(64));
+        String member = "{\"hit\":true,\"key\":" + key + ",\"files\":1,\"state\":[\"artifact:classes\"]}";
+        String prefix = "{\"key\":" + key + ",\"files\":2,\"results\":[" + CacheteriaClient.q(member) + ",";
+        String json = prefix + CacheteriaClient.q(member) + "]}";
+        var result = new CacheteriaClient.Response("lookup_module", json);
+        assertEquals(List.of("artifact:classes"), result.results.get(1).state);
+        assertThrows(
+                IOException.class, () -> new CacheteriaClient.Response("lookup_module", json.replace(":2,", ":3,")));
+        assertThrows(IOException.class, () -> new CacheteriaClient.Response("lookup_module", prefix + "\"{}\"]}"));
     }
 
     @Test

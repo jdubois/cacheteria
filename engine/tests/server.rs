@@ -136,6 +136,110 @@ fn build(s: &mut Server, base: &Path, out: &str) -> Value {
     l
 }
 
+fn module_request(base: &Path, stage: &Path) -> Value {
+    json!({"op":"lookup_module","id":"app:module","base":base,"stage":stage,"goals":[
+        {"input":"classpath","lookup":{"id":"compile","base":base,"outputs":[base.join("classes")],
+         "components":[{"kind":"ordered","name":"sources","paths":[base.join("src")]}]}},
+        {"input":"classpath","edges":[0],"lookup":{"id":"test","base":base,"outputs":[base.join("reports")],
+         "components":[{"kind":"classpath","name":"classpath",
+             "entries":[base.join("classes"), base.join("a"), base.join("b")]}]}}
+    ]})
+}
+
+fn populate_module(s: &mut Server, base: &Path, request: &Value) -> Value {
+    let probe = call(s, request.clone());
+    assert_eq!(probe["results"], json!([]));
+    for (i, output) in ["classes/A.class", "reports/test.xml"].iter().enumerate() {
+        let mut goal = request["goals"][i]["lookup"].clone();
+        goal["op"] = json!("lookup");
+        let lookup = call(s, goal.clone());
+        if lookup["hit"] == true {
+            continue;
+        }
+        let snap = call(s, json!({"op":"snapshot","dirs":goal["outputs"]}));
+        let path = base.join(output);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, output).unwrap();
+        call(
+            s,
+            json!({"op":"save","id":goal["id"],"base":base,"snapshot":snap["snapshot"],
+            "key":lookup["key"],"state":["artifact:classes"],"execution_ns":123}),
+        );
+    }
+    json!({"op":"save_module","base":base,"key":probe["key"]})
+}
+
+#[test]
+fn module_restore_is_portable_ordered_and_pinned_to_exact_actions() {
+    let cache = tempfile::tempdir().unwrap();
+    let first = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let store = Store::open(cache.path().into()).unwrap();
+    let mut s = Server::new(store.clone());
+    for dir in [first.path(), other.path()] {
+        fs::write(dir.join("a"), "first").unwrap();
+        fs::write(dir.join("b"), "second").unwrap();
+    }
+    let save = populate_module(
+        &mut s,
+        first.path(),
+        &module_request(first.path(), stage.path()),
+    );
+    assert_eq!(call(&mut s, save)["stored"], 2);
+    let request = module_request(other.path(), stage.path());
+    let mut swapped = request.clone();
+    swapped["goals"][1]["lookup"]["components"][0]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .swap(1, 2);
+    assert_eq!(call(&mut s, swapped)["results"], json!([]));
+    assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
+    let hit = call(&mut s, request);
+    assert_eq!(hit["files"], 2);
+    let goal: Value = serde_json::from_str(hit["results"][1].as_str().unwrap()).unwrap();
+    assert_eq!(goal["state"], json!(["artifact:classes"]));
+    assert_eq!(goal["execution_ns"], 123);
+    assert!(!other.path().join("classes").exists());
+    for output in ["classes/A.class", "reports/test.xml"] {
+        assert_eq!(
+            fs::read_to_string(stage.path().join(output)).unwrap(),
+            output
+        );
+    }
+    let mut replaced = store.get_manifest(goal["key"].as_str().unwrap()).unwrap();
+    replaced.state.clear();
+    store.put_manifest(&replaced).unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    let miss = call(&mut s, module_request(other.path(), fresh.path()));
+    assert_eq!(miss["results"], json!([]));
+    assert_eq!(fs::read_dir(fresh.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn module_requires_complete_success_and_stable_inputs_and_intermediates() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let mut s = Server::new(Store::open(cache.path().into()).unwrap());
+    let request = module_request(wt.path(), stage.path());
+    let probe = call(&mut s, request.clone());
+    let save = json!({"op":"save_module","base":wt.path(),"key":probe["key"]});
+    assert!(
+        s.handle(&save.to_string())["error"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete")
+    );
+    for file in ["classes/A.class", "classes/untracked.txt", "src"] {
+        let save = populate_module(&mut s, wt.path(), &request);
+        fs::write(wt.path().join(file), "mutated").unwrap();
+        assert!(s.handle(&save.to_string())["error"].is_string());
+        fs::remove_file(wt.path().join(file)).unwrap();
+        assert_eq!(call(&mut s, request.clone())["results"], json!([]));
+    }
+}
+
 #[test]
 fn read_only_miss_cannot_publish_and_diagnostics_do_not_change_the_key() {
     let cache = tempfile::tempdir().unwrap();
@@ -197,6 +301,33 @@ fn waiting_for_a_test_does_not_restore_when_inputs_changed() {
             .contains("changed during wait")
     );
     assert!(!output.exists());
+}
+
+#[test]
+fn raw_tree_ignores_only_the_generated_manifest() {
+    let cache = tempfile::tempdir().unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    let mut server = Server::new(Store::open(cache.path().into()).unwrap());
+    let classes = wt.path().join("classes");
+    let output = classes.join("META-INF/MANIFEST.MF");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let resource = classes.join("META-INF/other");
+    fs::write(&resource, "before").unwrap();
+    let lookup = json!({"op":"lookup","id":"manifest","base":wt.path(),"outputs":[output],
+        "components":[{"kind":"tree","name":"sources","paths":[classes]}]});
+    let miss = call(&mut server, lookup.clone());
+    let snap = call(&mut server, json!({"op":"snapshot","dirs":[output]}));
+    fs::write(&output, "generated").unwrap();
+    call(
+        &mut server,
+        json!({"op":"save","id":"manifest","base":wt.path(),
+        "snapshot":snap["snapshot"],"key":miss["key"]}),
+    );
+    fs::remove_file(&output).unwrap();
+    assert_eq!(call(&mut server, lookup.clone())["hit"], true);
+    assert_eq!(fs::read(&output).unwrap(), b"generated");
+    fs::write(resource, "after").unwrap();
+    assert_eq!(call(&mut server, lookup)["hit"], false);
 }
 
 #[test]

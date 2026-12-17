@@ -54,7 +54,8 @@ analysis enabled. The hit rate uses only hits and misses; the reuse fraction
 also includes unsupported, disabled, bypassed and failed executions in its total.
 
 Default rules cover Java and Kotlin compilation, Surefire tests, JAR packaging,
-attached Shade JARs, Spring Boot repackaging and selected verification
+Felix manifest generation, ModiTect module descriptors, attached Shade JARs,
+Spring Boot repackaging and selected verification
 checks. `-Dcacheteria.extended=true` enables Quarkus and Failsafe.
 An explicit `cacheteria.failsafe` setting overrides that default for
 Failsafe alone.
@@ -176,6 +177,47 @@ Plain JAR and test-JAR keys (`jar-v2`) use the packaged directory, POM,
 manifest and project metadata, not unrelated dependency files. Class-Path,
 extension-list and index generation retain runtime coordinates and files.
 Maven's own dependency preparation still runs for the complete plan.
+
+### Module fast path
+
+Like Apache's [Maven Build Cache strategy](https://github.com/apache/maven-build-cache-extension/blob/maven-build-cache-extension-1.3.0/src/main/java/org/apache/maven/buildcache/BuildCacheMojosExecutionStrategy.java),
+Cacheteria lets Maven clean first and checks the requested lifecycle plan
+before restoring a module. Unlike a module-only cache, it indexes a sequence
+of successful goal actions rather than storing another set of outputs.
+`ModuleCache` groups the default Java JAR segment: resources, compile,
+test resources, test compile, Surefire and optionally JAR. An initial
+Checkstyle check and a final ModiTect rewrite are handled independently,
+including their normal Maven fallbacks. Interleaved custom goals such as
+Felix manifest generation keep the plan on individual lookups. The
+optimization targets three or four lookups and repeated reads of newly
+restored classes, not Maven startup.
+
+After main resources run, Java prepares the ordinary requests with the same
+dependency, plugin, configuration and policy checks. The JAR's classes
+directory can still be absent at this point. The `cacheteria-module-v1` key
+hashes the ordered goal identities, inputs, module-relative outputs and
+producer edges. External classpaths use full runtime hashes. Only an exact
+leading match for the specified producer outputs is replaced by an edge:
+main classes for test compilation and packaging, test then main classes for
+Surefire. Main resource paths and bytes remain inputs. Test resources still
+run between the two compilations; an unexpected test output abandons the
+remaining staged hits.
+
+On a miss, the ordinary goal loop runs. Only after all members were
+successfully restored or stored does Java request indexing. Rust requires
+the actual requests to agree with the plan, rechecks external inputs and
+compares intermediate files with the compiler manifests and pre-existing
+resources. The local `idx/*.module` index (sharded by identity) pins one
+sequence of action keys and manifest digests per module and plan length.
+Concurrent replacement, eviction or a missing blob costs a miss, not a
+partial module hit. No new CAS objects, remote dependencies or changes to
+individual action keys are needed.
+
+On a hit Rust verifies and stages the entire group in one batch. Java
+validates each member before publishing any files, then publishes each at
+its original lifecycle position and replays its state and events. Per-goal
+counts and original execution times are preserved; the first goal bears the
+shared lookup time. Speculative misses are not additional goal misses.
 
 ## Local analysis
 
@@ -309,7 +351,7 @@ The default is `~/.cache/cacheteria`, shared across worktrees:
 |---|---|
 | `cas/` | Sharded BLAKE3-addressed output blobs (`.zst` compressed or `.raw` archives for OS CoW) |
 | `ac/` | Action manifests: identity, key, components, file metadata and replayed Maven state |
-| `idx/` | Last key/components per identity, for miss explanations |
+| `idx/` | Last key/components per identity for miss explanations, and optional local module indexes |
 | `jar/` | Content-addressed raw-archive to normalized/compile-only digest summaries |
 | `stat/` | Non-racy Unix stat-stamp fast-path index for unchanged files and archives |
 | `m2/` | Shared read-only third-party release pool (flat Maven layout, dual 1.x/2.x tracking keys) |
@@ -557,11 +599,21 @@ Requests and snapshots are scoped to that process and are not persistent handles
 | `repo_promote` | optional `reactor_groups`, `remote_repos` | `promoted`, `promoted_bytes`, `reclaimed`, `conflicts` |
 | `lookup` | `id`, absolute module `base`, `components`, optional `outputs`, `timing`, `diagnostics`, `read_only`, `expected_key` | `hit`, `key`; `files`, `state` and optionally `execution_ns` on hit, `changed` and `first` on miss; optional `fingerprints` |
 | `lookup_staged` | as `lookup`, plus absolute private `stage` directory | same response, files written under `stage` rather than `base` |
+| `lookup_module` | `id`, absolute `base`, fresh private `stage`, ordered `goals` | module `key`, total `files`, `results` (empty on miss, otherwise one encoded lookup hit string per goal) |
+| `save_module` | `base`, module `key` from the pending miss on this connection | `stored` member count |
 | `verify_outputs` | as `lookup`, with required `outputs` and nonempty `expected` array of module-relative file names with `/` separators | same response except `verified` replaces `files` on hit; no output writes or pending save, even on a miss |
 | `snapshot` | absolute output `dirs` | numeric `snapshot` handle |
 | `save` | `id`, `key`, `base`, `snapshot`, optional `state` and `execution_ns` | `stored` file count |
 | `status` (shared instance only) | none | `running`, `pid`, `dir`, `dashboard` (private URL or null), uptime and counters |
 | `shutdown` (shared instance only) | none | `ok`, `clients` still connected |
+
+Each module goal supplies a `lookup` object, an `input` component name
+and optional `edges` (zero-based indexes of earlier producers, in order).
+Each producer's first output must match the corresponding leading input.
+Files share one private stage with disjoint output roots. The flat response reader
+validates each nested hit with the ordinary lookup schema. A module miss
+reserves no goal saves; subsequent ordinary lookups and saves on the same
+connection supply the actual member manifests.
 
 `diagnostics: true` requests component digests plus classpath and source
 entry details (alternating strings; `[truncated]` marks omitted details).
@@ -572,8 +624,9 @@ reservation. All three options are independent of the key namespace.
 
 `execution_ns` is the producer's Maven execution duration in nanoseconds,
 measured even without analysis. It is optional manifest metadata, not
-key material or restored state. All lookup variants return it only with
-`timing: true` and an available duration that fits a Java `long`. Untimed
+key material or restored state. Individual lookups and `verify_outputs`
+return it only with `timing: true`. Module hits include available timings
+for each member. Durations must fit a Java `long`. Untimed
 entries remain usable and older clients keep their response shape. Use
 matching versions: older engines may reject requests with new fields.
 
@@ -588,9 +641,32 @@ for file-based checks. PMD also keys the compile classpath. On a clean target
 the extension snapshots Checkstyle outputs, Spotless's index or PMD reports;
 the version-only Enforcer profile has no file outputs.
 
+`checkstyle-v2` keys the declared source and resource roots, parent licenses
+and the resolved rules file. For local configuration, Java accepts only
+known self-contained checks and literal properties, without fetching DTDs.
+The staged or freshly generated `checkstyle-checker.xml` must match the
+rules file byte for byte and `checkstyle-result.xml` must be present and
+nonempty. Checkstyle actions remain checkout-local.
+
+Felix uses `tree` (`name`, `paths`), an ordered raw-content component with
+a `tree-v1` digest prefix. It excludes nested declared outputs on lookup
+and save so writing `META-INF/MANIFEST.MF` does not invalidate its own
+classes tree. Other resources, class bytes, source roots, POMs, effective
+bundle headers and ordered binary dependencies remain inputs. Java requires
+a fresh destination and checks for the symbolic name and version before
+publishing. Other rules retain their existing component semantics.
+
+ModiTect keys the exact pre-rewrite JAR using `moditect-original-v1` and
+includes dependency bytes, coordinates, optional flags, configuration
+and the Maven JVM running `jdeps`. Before saving and again in staging,
+the main JAR must be modular, match the copy under `modules/` and have
+generated descriptor source under `moditect/`. A hit rechecks the live
+plain JAR digest, publishes the working files and copy before replacing
+the main artifact, and replays `artifact_file`.
+
 The extension sends `ordered` components (`name`, `paths`) for source inputs,
-compiler output resources and the binary inputs of Kotlin, Shade, Spring Boot,
-Quarkus and Failsafe. Unlike `files`, positions including missing roots
+compiler output resources and the binary inputs of Kotlin, Shade, Felix,
+ModiTect, Spring Boot, Quarkus and Failsafe. Unlike `files`, positions including missing roots
 are significant; unlike `classpath`, archives are not normalized. This covers
 Kotlin inline bodies and resources embedded by packagers. The Kotlin profile
 records the produced class paths in project context; only a matching set can
@@ -613,7 +689,8 @@ for opt-in constraints and exclusions.
 Errors return `{"error":"..."}`. The Java client logs cache failures and falls
 back to Maven execution; it does not turn a failed build into success.
 
-The extension uses only `lookup_staged` and `verify_outputs`, so an older engine rejects an unknown request
+The extension uses `lookup_staged` and `lookup_module` for restores and
+`verify_outputs` for read-only verification. Older engines reject unknown requests
 instead of writing directly to a live output directory. Each connection and
 exchange has a 30-second deadline (`cacheteria.timeoutMillis`). On timeout the
 client disables caching for the session, interrupts the socket operation or
