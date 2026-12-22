@@ -5,14 +5,31 @@
 
 # Cacheteria
 
-> [!NOTE]
-> ⚠️ Cacheteria is EXPERIMENTAL. Use it at your own risk.
->
-> ⭐️ If you like Cacheteria and want to support it, please give a star to this GitHub repo.
->
-> 🐞 If you want to fix it or improve it, [contributions](CONTRIBUTING.md) to this repository are welcome.
+> [!IMPORTANT]
+> **Cacheteria is retired.** We're archiving this repository for reference.
+> Our work on improving Maven builds continues in [BootUI](https://github.com/jdubois/boot-ui).
 
-**Fast, isolated Maven builds for developers and AI coding agents.**
+**Why is my build slow? Did my change help? Did all the tests still run?**
+BootUI helps you answer those questions in your own project, without
+installing Cacheteria or changing your POM.
+
+- **Maven Build** checks your configuration, points to the affected files
+  and suggests fixes or performance experiments. Run `bootui maven doctor`
+  before you even start the application.
+- **Maven Dashboard** shows where time went across modules and goals.
+  Record a build with `bootui maven observe -- ./mvnw verify`, then compare
+  runs to see what got faster and what work changed.
+
+BootUI helps you improve the build you already have. It doesn't cache
+outputs or replay test results. These [Maven tools](https://github.com/jdubois/boot-ui/blob/main/docs/CLI.md#maven-builds)
+were unreleased when they merged on 22 December 2026.
+
+**[Why we're retiring Cacheteria and how to improve your Maven build with BootUI →](docs/retirement.md)**
+
+<details>
+<summary>Historical Cacheteria documentation, benchmarks and setup instructions (unmaintained)</summary>
+
+## What Cacheteria did
 
 Change one application without recompiling and retesting every unchanged
 library. Cacheteria reuses classes, test results and JARs **by Maven goal**,
@@ -347,4 +364,6 @@ writing a fresh, module-local `.exec` file. JaCoCo's own goals still run.
 Existing classes, custom toolchains and untracked test inputs can limit
 reuse. See [supported configurations](docs/reference.md).
 
-[Contributing](CONTRIBUTING.md) · [Apache License 2.0](LICENSE)
+</details>
+
+[Historical documentation](docs/README.md) · [Apache License 2.0](LICENSE)

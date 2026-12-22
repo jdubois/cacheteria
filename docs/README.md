@@ -3,11 +3,13 @@
   <img align="right" src="../engine/assets/cacheteria.svg" width="96" height="80" alt="">
 </picture>
 
-# Using Cacheteria
+# Using Cacheteria (historical)
 
-Start with the [quick start](../README.md#quick-start) to add Cacheteria to
-an existing Maven project and try two clean builds. Below are the detailed
-[installation options](#install-the-tools) and [extension configuration](#enable-the-extension).
+> [!IMPORTANT]
+> Cacheteria is retired. Read [why the work continues in BootUI](retirement.md)
+> and how to diagnose and improve your Maven builds there.
+> The [original quick start](../README.md#quick-start) and the guides below
+> document the experiment, not a recommended setup for new projects.
 
 | Task | Read |
 |---|---|
